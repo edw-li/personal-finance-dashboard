@@ -1,0 +1,44 @@
+import { readFileSync } from 'node:fs'
+import path from 'node:path'
+import { describe, expect, it } from 'vitest'
+
+// Comments out, whitespace flattened (tileRowCss.test.ts's idiom): a pin survives a re-indent and a
+// comment moving, and fails only when a declaration changes. jsdom lays nothing out and resolves no
+// container query, so the stylesheet's text is what can be held to the spec.
+const CSS = readFileSync(path.join(__dirname, 'sandbox.css'), 'utf8')
+  .replace(/\/\*[\s\S]*?\*\//g, '')
+  .replace(/\s+/g, ' ')
+
+const rule = (selector: string) => {
+  const at = CSS.indexOf(`} ${selector} {`)
+  if (at < 0) throw new Error(`sandbox.css has no rule for ${selector}`)
+  return CSS.slice(at + 2, CSS.indexOf('}', at + 2) + 1)
+}
+
+describe('Keep this scenario (2026-12-16 secondary tabs spec §7)', () => {
+  it('opens the footer with a hairline and lets its controls wrap when narrow', () => {
+    const keep = rule('.sandbox-keep')
+    expect(keep).toContain('border-top: 1px solid var(--rule);')
+    expect(keep).toContain('flex-wrap: wrap;')
+    expect(rule('.sandbox-pins')).toContain('flex-wrap: wrap;')
+    expect(rule('.sandbox-pin-form')).toContain('flex-wrap: wrap;')
+  })
+
+  it('draws the label as a muted, upper-case caption that never breaks', () => {
+    const label = rule('.sandbox-keep-label')
+    expect(label).toContain('text-transform: uppercase;')
+    expect(label).toContain('color: var(--muted);')
+    expect(label).toContain('white-space: nowrap;')
+  })
+
+  it('sends the pinned count to the far end of the bar', () => {
+    expect(rule('.sandbox-pins > .drill-hint')).toContain('margin: 0 0 0 auto;')
+  })
+
+  // Below 900px the preview card dissolves (display: contents) into the sticky summary and the
+  // details box; the footer lives in the details box, so the docked summary never grows.
+  it('keeps the footer out of the sticky summary at narrow widths', () => {
+    expect(CSS).toContain('.sandbox-workspace > .sandbox-preview { display: contents; }')
+    expect(CSS).not.toMatch(/\.sandbox-summary[^{]*\.sandbox-keep/)
+  })
+})

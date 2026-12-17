@@ -1,6 +1,6 @@
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import SandboxPanel, { PinRow } from './SandboxPanel'
+import SandboxPanel, { KeepScenario, PinRow } from './SandboxPanel'
 import type { Sandbox } from './useSandbox'
 
 const toast = { success: vi.fn(), info: vi.fn(), error: vi.fn() }
@@ -104,13 +104,15 @@ describe('SandboxPanel', () => {
     expect(onToggle).toHaveBeenCalledTimes(1)
   })
 
-  it('open: presets · controls · compare · pin row · Apply, in that order; Reset resets', () => {
+  // 2026-12-16 secondary tabs spec §7: the pin row now sits inside the "Keep this scenario" footer.
+  it('open: presets · controls · compare · Keep this scenario · Apply, in that order; Reset resets', () => {
     const sb = sandbox()
     mount(sb)
-    const ids = [...document.querySelectorAll('[data-testid], .sandbox-pins, .sandbox-apply')].map(
+    const ids = [...document.querySelectorAll('[data-testid], .sandbox-keep, .sandbox-apply')].map(
       (el) => el.getAttribute('data-testid') ?? el.className,
     )
-    expect(ids).toEqual(['presets', 'controls', 'compare', 'sandbox-pins', 'sandbox-apply'])
+    expect(ids).toEqual(['presets', 'controls', 'compare', 'sandbox-keep', 'sandbox-apply'])
+    expect(screen.getByRole('group', { name: 'Keep this scenario' }).querySelector('.sandbox-pins')).toBeTruthy()
     expect(screen.getByRole('button', { name: 'Close' }).getAttribute('aria-expanded')).toBe('true')
     fireEvent.click(screen.getByRole('button', { name: 'Reset to actual' }))
     expect(sb.reset).toHaveBeenCalledTimes(1)
@@ -180,6 +182,7 @@ describe('SandboxPanel', () => {
   it('renders no pin row when asked (hidePins) and a custom reset label', () => {
     mount(sandbox(), { hidePins: true, resetLabel: 'Reset to derived' })
     expect(document.querySelector('.sandbox-pins')).toBeNull()
+    expect(screen.queryByRole('group', { name: 'Keep this scenario' })).toBeNull()
     expect(screen.getByRole('button', { name: 'Reset to derived' })).toBeTruthy()
   })
 
@@ -195,5 +198,76 @@ describe('SandboxPanel', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Reset to actual' }))
     expect(sb.reset).toHaveBeenCalledTimes(1)
     expect(onToggle).not.toHaveBeenCalled()
+  })
+
+  // 2026-12-16 secondary tabs spec §7: beside the editor, the scenario bar is the RESULT card's
+  // footer — after the comparison, outside the sticky summary — and Apply stays under the cards.
+  describe('Keep this scenario, alongside the editor', () => {
+    const alongside = {
+      compareAlongside: true,
+      defaultOpen: true,
+      summary: <div data-testid="summary" />,
+      detail: <div data-testid="detail" />,
+    }
+
+    it('closes the result card: a labelled group holding the same controls, in the same order', () => {
+      mount(sandbox(), alongside)
+      const keep = screen.getByRole('group', { name: 'Keep this scenario' })
+      expect(keep.closest('.card.sandbox-preview .sandbox-details')).toBeTruthy()
+      expect(keep.closest('.sandbox-summary')).toBeNull()
+      expect(keep.previousElementSibling?.contains(screen.getByTestId('compare'))).toBe(true)
+      expect(keep.nextElementSibling).toBeNull()
+      const controls = [...keep.querySelectorAll('input, button')].map(
+        (el) => el.getAttribute('aria-label') ?? el.textContent,
+      )
+      expect(controls).toEqual(['Pin label', 'Pin this scenario', 'Copy link'])
+      expect(keep.textContent).toContain('0/3 pinned')
+      const apply = screen.getByRole('button', { name: 'Apply 1 override' })
+      expect(apply.closest('.sandbox-preview')).toBeNull()
+      expect(apply.closest('.sandbox-actions')).toBeTruthy()
+      // The full-width detail still follows both columns, and Apply follows it.
+      const order = [...document.querySelectorAll('.sandbox-workspace, [data-testid="detail"], .sandbox-actions')]
+      expect(order.map((el) => el.className || el.getAttribute('data-testid'))).toEqual(['sandbox-workspace', 'detail', 'sandbox-actions'])
+    })
+
+    it('keeps pins, the pin limit and the unpin chips in the footer', () => {
+      const sb = sandbox({ pins: [1, 2, 3].map((n) => ({ id: `p${n}`, label: `Pin ${n}`, createdAt: 't', entries: ['a:1'] })) })
+      mount(sb, alongside)
+      const keep = screen.getByRole('group', { name: 'Keep this scenario' })
+      expect(keep.textContent).toContain('Unpin one to pin another')
+      expect(keep.textContent).toContain('3/3 pinned')
+      fireEvent.click(screen.getByRole('button', { name: 'Unpin Pin 2' }))
+      expect(sb.unpin).toHaveBeenCalledWith('p2')
+    })
+
+    it('leaves no empty actions strip under the cards when there is nothing to apply', () => {
+      mount(sandbox({ empty: true, entries: [], scenario: {} }), alongside)
+      expect(screen.getByRole('group', { name: 'Keep this scenario' })).toBeTruthy()
+      expect(document.querySelector('.sandbox-actions')).toBeNull()
+    })
+
+    it('shows the footer while the run fails or loads, as the row did', () => {
+      mount(sandbox({ result: null, error: 'no paycheck profiles' }), alongside)
+      expect(screen.getByRole('alert').textContent).toBe('no paycheck profiles')
+      expect(screen.getByRole('group', { name: 'Keep this scenario' })).toBeTruthy()
+    })
+
+    it('has no footer while the first body is held back, or when the page hides pins', () => {
+      mount(sandbox(), { ...alongside, initialLoading: 'Loading scenario controls…' })
+      expect(screen.queryByRole('group', { name: 'Keep this scenario' })).toBeNull()
+      cleanup()
+      mount(sandbox(), { ...alongside, hidePins: true })
+      expect(screen.queryByRole('group', { name: 'Keep this scenario' })).toBeNull()
+      expect(screen.getByRole('button', { name: 'Apply 1 override' })).toBeTruthy()
+    })
+  })
+})
+
+describe('KeepScenario', () => {
+  it('names its group with the visible label and keeps the pin row inside it', () => {
+    render(<KeepScenario sandbox={sandbox()} />)
+    const keep = screen.getByRole('group', { name: 'Keep this scenario' })
+    expect(keep.querySelector('.sandbox-keep-label')?.textContent).toBe('Keep this scenario')
+    expect(keep.querySelector('.sandbox-pins')).toBeTruthy()
   })
 })

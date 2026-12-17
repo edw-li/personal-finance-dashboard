@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
+import { useEffect, useId, useRef, useState, useSyncExternalStore } from 'react'
 import BusyButton from '../components/feedback/BusyButton'
 import { PIN_LIMIT } from './pins'
 import type { ReactNode } from 'react'
@@ -13,7 +13,8 @@ import './sandbox.css'
 // ("— nothing is saved"), a header toggle with aria-expanded (omitted under
 // `defaultOpen`, where the tab is the gate — 2026-09-13 polish spec §8), Reset to actual (disabled when
 // the scenario is empty), then — open — presets · controls · the compare region (through
-// Feed, so loading and stale states are the shell's) · the pin row · the Apply slot, which
+// Feed, so loading and stale states are the shell's) · the "Keep this scenario" footer (the pin
+// row, on the result card when it stands beside the editor) · the Apply slot, which
 // renders only when the scenario is non-empty and the page provides one. Nothing here
 // posts; Apply is the PAGE's button, handed in as a node.
 export interface SandboxPanelProps<S extends object, R> {
@@ -135,12 +136,10 @@ export default function SandboxPanel<S extends object, R extends NonNullable<unk
       </div>
     </div>
   )
-  const actions = (
-    <>
-      {!hidePins && <PinRow sandbox={sandbox} />}
-      {!sandbox.empty && apply !== undefined && <div className="sandbox-apply">{apply}</div>}
-    </>
-  )
+  // The scenario bar closes the card it acts on (2026-12-16 secondary tabs spec §7); Apply is the
+  // page's own step and stays under the cards.
+  const keep = !hidePins && <KeepScenario sandbox={sandbox} />
+  const applySlot = !sandbox.empty && apply !== undefined && <div className="sandbox-apply">{apply}</div>
   if (compareAlongside && isOpen && initialLoading === undefined) {
     return (
       <section className="sandbox-card sandbox-split">
@@ -152,11 +151,13 @@ export default function SandboxPanel<S extends object, R extends NonNullable<unk
           </div>
           <div className="card sandbox-preview">
             {summary && <PreviewSummary>{summary}</PreviewSummary>}
-            <div className="sandbox-details">{comparison}</div>
+            {/* In the details, not the card: below 900px the card dissolves into the sticky
+                summary and this box, and the docked summary must not carry the bar. */}
+            <div className="sandbox-details">{comparison}{keep}</div>
           </div>
         </div>
         {detail}
-        <div className="sandbox-actions">{actions}</div>
+        {applySlot && <div className="sandbox-actions">{applySlot}</div>}
       </section>
     )
   }
@@ -172,15 +173,29 @@ export default function SandboxPanel<S extends object, R extends NonNullable<unk
           {presets}
           {controls}
           {comparison}
-          {actions}
+          {keep}
+          {applySlot}
         </>
       )}
     </section>
   )
 }
 
+/** The result card's footer (2026-12-16 secondary tabs spec §7): a hairline, the visible label
+ *  "Keep this scenario" that also names the group, then the pin row. Projection's comparison
+ *  card mounts it too. */
+export function KeepScenario<S extends object, R>({ sandbox }: { sandbox: Sandbox<S, R> }) {
+  const labelId = useId()
+  return (
+    <div className="sandbox-keep" role="group" aria-labelledby={labelId}>
+      <span id={labelId} className="sandbox-keep-label">Keep this scenario</span>
+      <PinRow sandbox={sandbox} />
+    </div>
+  )
+}
+
 /** Label box · Pin this scenario · pinned chips · Copy link (spec §8.5). Pins are never part
- *  of a link; Copy link copies the LIVE scenario's URL. Exported for the page tests. */
+ *  of a link; Copy link copies the LIVE scenario's URL. Exported for its focus tests. */
 export function PinRow<S extends object, R>({ sandbox }: { sandbox: Sandbox<S, R> }) {
   const [label, setLabel] = useState('')
   const pinRowRef = useRef<HTMLDivElement>(null)

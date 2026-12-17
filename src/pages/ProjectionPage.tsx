@@ -15,7 +15,7 @@ import Segmented from '../components/shell/Segmented'
 import PageFrame from '../components/shell/PageFrame'
 import { LocalSectionNav, LocalSectionPanel, useLocalSections } from '../components/shell/LocalSections'
 import { useSandbox, type SandboxSpec } from '../sandbox/useSandbox'
-import { PinRow } from '../sandbox/SandboxPanel'
+import { KeepScenario } from '../sandbox/SandboxPanel'
 import CompareTable from '../sandbox/CompareTable'
 import type { HouseholdOut, PersonOut, ProjectionOut } from '../types/api'
 import type { ChartSelection } from '../types/metrics'
@@ -190,7 +190,7 @@ export default function ProjectionPage() {
               <CompareTable<ProjectionOut> rows={COMPARE_ROWS} baseline={sandbox.baseline} scenario={sandbox.result} valueOf={projectionValue}
                 pins={sandbox.pins.map((pin) => ({ id: pin.id, label: pin.label, result: sandbox.pinResults[pin.id] }))}
                 onUnpin={sandbox.unpin} caption="Headline figures — baseline against the live scenario and any pins" />
-              <PinRow sandbox={sandbox} />
+              <KeepScenario sandbox={sandbox} />
               {/* The assumptions' fine print closes the card (spec §12): the knobs column is controls
                   only, and the sentences about entering them sit beside the figures they produce. */}
               <ScenarioHints people={roster} vests={data.vests ?? null} />

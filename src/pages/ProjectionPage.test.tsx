@@ -844,7 +844,10 @@ describe('ProjectionPage', () => {
     renderPage('/projection?whatif=annual_return%3A0.06')
     await loaded()
 
-    fireEvent.click(screen.getByRole('button', { name: 'Pin this scenario' }))
+    // 2026-12-16 secondary tabs spec §7: the scenario bar is the comparison card's labelled footer.
+    const keep = screen.getByRole('group', { name: 'Keep this scenario' })
+    expect(keep.closest('.projection-comparisons')).toBeTruthy()
+    fireEvent.click(within(keep).getByRole('button', { name: 'Pin this scenario' }))
 
     const chart = await screen.findByLabelText(/Projected investable balance over the next/)
     await waitFor(() => expect(seriesOf(chart)).toContain('Return 6%'))
