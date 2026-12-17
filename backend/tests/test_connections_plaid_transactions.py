@@ -701,3 +701,43 @@ async def test_the_sandbox_helper_is_refused_outside_the_sandbox(fake, plaid):
         await plaid.sandbox_create_transactions(TOKEN, [SANDBOX_TXN])
     assert caught.value.code == "sandbox_only"
     assert fake.requests == []
+
+
+# --- entries that could not be stored ------------------------------------------------------
+
+
+async def test_a_nul_in_any_text_is_removed(fake, plaid):
+    queue(
+        fake,
+        plaid_sync_page(
+            added=[
+                txn(
+                    "t-\x001",
+                    name="EXAMPLE\x00 MARKET",
+                    merchant_name="Example\x00 Market",
+                    detailed="FOOD_AND_DRINK_\x00GROCERIES",
+                )
+            ]
+        ),
+    )
+    (only,) = (await plaid.transactions(TOKEN, None)).added
+    assert (only.external_id, only.description, only.merchant, only.pfc_detailed) == (
+        "t-1",
+        "EXAMPLE MARKET",
+        "Example Market",
+        "FOOD_AND_DRINK_GROCERIES",
+    )
+
+
+async def test_an_id_that_is_only_nul_or_longer_than_its_column_is_skipped(fake, plaid):
+    """bank_transactions.external_id is String(120): a longer id could never be stored, and one
+    such entry would fail the whole update every day."""
+    queue(
+        fake,
+        plaid_sync_page(
+            added=[txn("t-1"), txn("x" * 121), txn("\x00\x00"), txn("y" * 120)],
+        ),
+    )
+    update = await plaid.transactions(TOKEN, None)
+    assert [t.external_id for t in update.added] == ["t-1", "y" * 120]
+    assert update.skipped == 2

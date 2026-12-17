@@ -120,6 +120,8 @@ SYNC_STATUSES = {
     "HISTORICAL_UPDATE_COMPLETE": "complete",
 }
 # bank_transactions' column lengths (spending-from-transactions spec §4.1): text is cut to fit.
+# An id cannot be cut (a cut id would name another transaction), so a longer one is skipped.
+EXTERNAL_ID_LENGTH = 120
 DESCRIPTION_LENGTH = 255
 MERCHANT_LENGTH = 160
 PFC_PRIMARY_LENGTH = 64
@@ -419,6 +421,8 @@ def _parse_transaction(raw: object) -> ProviderTransaction | None:
     posted_on = _parse_date(raw.get("date"))
     amount = parse_money(raw.get("amount"))
     if external_id is None or account_id is None or posted_on is None or amount is None:
+        return None
+    if len(external_id) > EXTERNAL_ID_LENGTH:
         return None
     if abs(amount) >= MAX_ABS_AMOUNT:
         return None

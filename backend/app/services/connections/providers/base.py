@@ -122,14 +122,16 @@ def parse_money(value: object) -> Decimal | None:
 def optional_str(value: object) -> str | None:
     """A provider's text field, or None when it is missing, blank or not text.
 
-    Integers are kept as text: some providers send ids as numbers.
+    Integers are kept as text: some providers send ids as numbers. A NUL character is removed:
+    Postgres text cannot hold one, and a single row carrying it would fail the whole write.
     """
     if isinstance(value, bool):
         return None
     if isinstance(value, int):
         return str(value)
-    if isinstance(value, str) and value.strip():
-        return value.strip()
+    if isinstance(value, str):
+        cleaned = value.replace("\x00", "").strip()
+        return cleaned or None
     return None
 
 
