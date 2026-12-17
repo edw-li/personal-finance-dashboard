@@ -47,10 +47,16 @@ export function setAfterResponseHook(hook: (() => void) | null): void {
 
 export class ApiError extends Error {
   status: number
+  /** A coded refusal's code — `{"detail": {"code", "message", …}}` — for the caller that answers it. */
+  code?: string
+  /** The coded detail's other keys (a duplicate's `connection_id`); empty otherwise. */
+  info: Record<string, unknown>
 
-  constructor(message: string, status: number) {
+  constructor(message: string, status: number, code?: string, info: Record<string, unknown> = {}) {
     super(message)
     this.status = status
+    this.code = code
+    this.info = info
   }
 }
 
@@ -274,20 +280,27 @@ async function requestWithHeaders<T>(
     // HTTP/2 and /3 carry no reason phrase, so `statusText` is '' on every response the
     // production nginx serves — the status itself is the last-resort message.
     let detail = res.statusText || `HTTP ${res.status}`
+    let code: string | undefined
+    let info: Record<string, unknown> = {}
     try {
-      // FastAPI errors use {detail} (a string, or an ARRAY for 422 validation errors);
-      // slowapi's 429 rate-limit body uses {error}
+      // FastAPI errors use {detail} (a string, or an ARRAY for 422 validation errors, or a
+      // coded object {code, message, …}); slowapi's 429 rate-limit body uses {error}
       const body = (await res.json()) as { detail?: unknown; error?: unknown }
       const raw = body.detail ?? body.error
       if (typeof raw === 'string') {
         detail = raw
       } else if (Array.isArray(raw)) {
         detail = raw.map((d) => (d as { msg?: string }).msg ?? 'Invalid input').join('; ')
+      } else if (raw !== null && typeof raw === 'object' && typeof (raw as { code?: unknown }).code === 'string') {
+        const { code: rawCode, message, ...rest } = raw as { code: string; message?: unknown }
+        code = rawCode
+        info = rest
+        if (typeof message === 'string') detail = message
       }
     } catch {
       // non-JSON error body
     }
-    throw new ApiError(detail, res.status)
+    throw new ApiError(detail, res.status, code, info)
   }
   // Sliding renewal (spec §10) hangs off any successful authenticated response. /auth/* is
   // excluded so the renew call cannot re-enter itself, and that covers /auth/me BY DESIGN,

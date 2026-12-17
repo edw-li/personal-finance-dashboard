@@ -51,6 +51,26 @@ it('joins FastAPI 422 validation arrays into one message', async () => {
   expect((error as ApiError).message).toBe('field a is bad; field b is bad')
 })
 
+// A coded refusal (2026-12-17 account connections spec §10): the sentence is the message, and the
+// code and the rest of the object ride along so a caller can answer the one it knows.
+it('reads a coded detail object into the message, its code and its other keys', async () => {
+  mockFetchFailure(409, {
+    detail: { code: 'duplicate_institution', message: 'You already have a login there.', connection_id: 4 },
+  })
+  const error = (await api('/anything').catch((e: unknown) => e)) as ApiError
+  expect(error.status).toBe(409)
+  expect(error.message).toBe('You already have a login there.')
+  expect(error.code).toBe('duplicate_institution')
+  expect(error.info).toEqual({ connection_id: 4 })
+})
+
+it('leaves code and info unset for a plain string detail', async () => {
+  mockFetchFailure(422, { detail: 'Name is required' })
+  const error = (await api('/anything').catch((e: unknown) => e)) as ApiError
+  expect(error.code).toBeUndefined()
+  expect(error.info).toEqual({})
+})
+
 it('reads slowapi 429 bodies from the error key', async () => {
   mockFetchFailure(429, { error: 'Rate limit exceeded: 10 per 1 minute' })
   const error = (await api('/anything').catch((e: unknown) => e)) as ApiError
