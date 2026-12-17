@@ -958,7 +958,10 @@
 
 /* The head, the accounts table and three disclosures, one under the other. The body may shrink with
    the card and a long institution or account name breaks rather than pushing the card wider. */
-.connections-spending-body { display: grid; gap: 0.9rem; min-width: 0; }
+/* One column that may shrink below its widest part: a grid item's own minimum is its content's, so
+   without the 0 the category list's table (wider than a phone) widens the card and the page with it
+   instead of scrolling sideways inside its box. */
+.connections-spending-body { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0.9rem; min-width: 0; }
 .connections-spending-head { margin: 0; overflow-wrap: anywhere; }
 /* Each table scrolls inside its own box, sideways too on a narrow screen: never the page. The box is
    also the containing block of what scrolls in it: a visually hidden phrase in a cell (the comparison's

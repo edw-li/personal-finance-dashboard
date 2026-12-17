@@ -31,6 +31,9 @@ describe('settings.css — the Spending card', () => {
     const body = declarationsFor(section, '.connections-spending-body')
     expect(body).toContain('display: grid;')
     expect(body).toContain('min-width: 0;')
+    // Its one column may shrink below its widest part, so a wide table scrolls in its box instead of
+    // widening the card (the category list did, by 27px on a 390px phone).
+    expect(body).toContain('grid-template-columns: minmax(0, 1fr);')
     const head = declarationsFor(section, '.connections-spending-head')
     expect(head).toContain('overflow-wrap: anywhere;')
     expect(head).toContain('margin: 0;')
