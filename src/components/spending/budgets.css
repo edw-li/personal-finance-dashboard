@@ -105,19 +105,22 @@
   background: var(--text);
 }
 
-/* The meters' legend, above the list. */
+/* The meters' legend, above the list: a list (each item read on its own), drawn as one row. */
 .budget-key {
   display: flex;
   flex-wrap: wrap;
   gap: 0.2rem 1.2rem;
   align-items: center;
   margin: 0 0 0.5rem;
+  padding: 0;
+  list-style: none;
   font-size: 0.75rem;
   color: var(--muted);
 }
-.budget-key > span { white-space: nowrap; }
+.budget-key > li { white-space: nowrap; }
 .budget-key i { display: inline-block; width: 1.6em; height: 0.5em; border-radius: 3px; margin-right: 0.45em; vertical-align: 0.05em; }
-.budget-key-within { background: color-mix(in srgb, var(--negative) 38%, transparent); }
+/* Spent within the limit is the accent of a row under budget and the pale red of one past it: both. */
+.budget-key-within { background: linear-gradient(90deg, var(--accent) 0 50%, color-mix(in srgb, var(--negative) 38%, transparent) 50% 100%); }
 .budget-key-past { background: var(--negative); }
 .budget-key .budget-key-limit { width: 2px; height: 1em; border-radius: 1px; vertical-align: -0.15em; background: var(--text); }
 
@@ -293,9 +296,13 @@
 /* The selection's marker (2026-12-16 secondary tabs §6.2): the selected row's wash with a 3px accent edge
    at the list's left, one element that glides from row to row. Behind the rows (its own stacking
    context), so the wash never tints their ink; the rows step in from the edge it draws. The card sets
-   its height and place. --t-glide is zeroed under reduced motion, so there it lands at once. */
+   its height and place. --t-glide is zeroed under reduced motion, so there it lands at once. The wash is
+   the accent's own 10%, not --accent-wash: in dark that token is --fill, the meter track's ink, and the
+   selected row's track would vanish into it. */
 .budget-rows.has-marker { position: relative; isolation: isolate; }
 .budget-rows.has-marker .budget-row { padding-inline: .75rem .5rem; }
+/* The list of categories without a budget, under it, steps in by the same measure: one left edge. */
+.budget-workspace:has(.budget-rows.has-marker) ~ .budget-unbudgeted .budget-row { padding-inline: .75rem .5rem; }
 .budget-marker {
   position: absolute;
   top: 0;
@@ -303,7 +310,7 @@
   right: 0;
   z-index: -1;
   border-radius: 4px;
-  background: var(--accent-wash);
+  background: color-mix(in srgb, var(--accent) 10%, transparent);
   box-shadow: inset 3px 0 var(--accent);
   pointer-events: none;
 }
