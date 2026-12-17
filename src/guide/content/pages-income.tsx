@@ -97,7 +97,7 @@ export const INCOME_CARDS: GuideCard[] = [
         where: 'Paycheck → Profiles → Withholding split (optional)',
         steps: [
           'Press **+ New profile** (or a row’s **Edit**), open the disclosure and type **Federal withholding %** and **State withholding %** from a paystub.',
-          'Taxes then splits its balance into **Federal balance**, **California balance** and **Payroll taxes**, each with its own remedy.',
+          'Taxes then answers **Will I owe?** per jurisdiction — **Federal** and **California**, each with its own remedy — with a **Payroll taxes** line under them.',
         ],
         to: '/paycheck?section=profiles',
         watch: ['Blank here means not entered, not zero — the only two boxes on this form that work that way.'],
@@ -551,12 +551,12 @@ export const INCOME_CARDS: GuideCard[] = [
         title: 'See whether you will owe',
         where: 'Taxes → Summary → Will I owe?',
         steps: [
-          'Read the projected tax, the projected withholding and the balance between them.',
-          'With a withholding split on the paycheck profile, the balance splits into **Federal balance**, **California balance** and **Payroll taxes**.',
-          'Each side then names its own remedy per remaining check — W-4 line 4c federally, DE 4 for California.',
+          'Read the projected balance first, then the tax less the withholding under it, and the bar of what is withheld so far and still to come.',
+          'With a withholding split on the paycheck profile, the balance splits into **Federal** and **California**, each with its own bar, and a **Payroll taxes** line.',
+          '**To close the gap**, beside the balance, names the amount per remaining check — W-4 line 4c federally, DE 4 for California.',
           'Open **How this is estimated** for the safe-harbour notes and the assumptions behind the figure.',
           'Under it, **Your inputs vs your records** sets each typed input beside what Paycheck, RSU grants and ESPP lots project.',
-          'A line badged **differs** moves more than $250 of tax — fix it in Inputs; nothing is written for you.',
+          'Only lines moving more than $250 of tax show, with an amber rule — press one to fix it in Inputs; nothing is written for you.',
         ],
         to: '/taxes',
         watch: [

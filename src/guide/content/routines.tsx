@@ -362,7 +362,7 @@ export const ROUTINE_CARDS: GuideCard[] = [
         steps: [
           'Open **Will I owe?** through the year.',
           'Its **Apply** chip writes this year’s vest income into the W-2 inputs.',
-          'The remedy line gives the figure to add on **W-4 line 4c** or **DE 4**.',
+          '**To close the gap** gives the figure to add on **W-4 line 4c** or **DE 4**.',
         ],
         to: '/taxes?section=summary',
       },
