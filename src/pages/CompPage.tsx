@@ -209,9 +209,8 @@ export default function CompPage() {
   // The Vesting tab's "next Mar 17" (2026-12-16 secondary tabs §5): the schedule's own next vest,
   // spelled by the app's one day label. Nothing while it loads or when no vest is ahead.
   const nextVest = schedule?.tiles.next_vest?.vest_date
-  const tabBadges = nextVest === undefined ? undefined : {
-    vesting: { text: `next ${dayName(nextVest)}`, tone: 'info' as const, description: `Next vest ${dayName(nextVest)}` },
-  }
+  const nextDay = nextVest === undefined ? null : dayName(nextVest)
+  const tabBadges = nextDay === null ? undefined : { vesting: { text: `next ${nextDay}`, description: `Next vest ${nextDay}` } }
 
   return (
     <div className="page comp-page refined-page">
