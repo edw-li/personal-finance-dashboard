@@ -423,6 +423,26 @@ describe('ConnectionsCard — recording and recent reads (§11.5, §11.6)', () =
     await waitFor(() => expect(toggle.checked).toBe(false))
   })
 
+  it('keeps its own saved answer over an overview read that started before the save', async () => {
+    vi.mocked(syncConnections).mockResolvedValue({
+      at: '2027-01-01T14:00:00+00:00', trigger: 'manual', ok: true, duration_ms: 900, month: null, error: null, connections: [],
+    })
+    vi.mocked(putConnectionSettings).mockResolvedValue({ auto_record: false })
+    mount()
+    const toggle = await screen.findByRole('switch', { name: 'Record each month’s balances on the 1st' }) as HTMLInputElement
+    // A read starts, and its answer (from before the switch moved) is slow to come.
+    let late: (value: ReturnType<typeof overview>) => void = () => {}
+    vi.mocked(fetchConnections).mockImplementationOnce(() => new Promise((resolve) => { late = resolve }))
+    fireEvent.click(screen.getByRole('button', { name: 'Read balances now' }))
+    await waitFor(() => expect(fetchConnections).toHaveBeenCalledTimes(2))
+    fireEvent.click(toggle)
+    await waitFor(() => expect(putConnectionSettings).toHaveBeenCalledWith({ auto_record: false }))
+    await waitFor(() => expect(toggle.checked).toBe(false))
+    late(overview({ auto_record: true }))
+    expect(await screen.findByText('No logins to read yet')).toBeTruthy()
+    expect(toggle.checked).toBe(false)
+  })
+
   it('puts the switch back when the save is refused', async () => {
     vi.mocked(putConnectionSettings).mockRejectedValue(new ApiError('Could not save the setting.', 422))
     mount()

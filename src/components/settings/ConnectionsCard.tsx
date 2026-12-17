@@ -68,6 +68,8 @@ export default function ConnectionsCard({
   const [syncing, setSyncing] = useState(false)
   const [adding, setAdding] = useState(false)
   const seqRef = useRef(0)
+  // The recording switch's last saved answer, and the last read that had started when it came.
+  const recordSaved = useRef<{ through: number; value: boolean } | null>(null)
   const addRef = useRef<HTMLButtonElement>(null)
   const reconciled = useRef(false)
   const toast = useToast()
@@ -83,8 +85,12 @@ export default function ConnectionsCard({
       source(WARM.accounts, fetchAccounts),
       source(WARM.household, fetchHousehold),
     ])
-      .then(([current, roster, household]) => {
+      .then(([read, roster, household]) => {
         if (seq !== seqRef.current) return null
+        // A read that started before the recording switch's save was answered may carry the old
+        // setting: the switch's own saved answer wins over it.
+        const kept = recordSaved.current
+        const current = kept !== null && seq <= kept.through ? { ...read, auto_record: kept.value } : read
         setOverview(current)
         setAccounts(roster)
         setPeople(household.people)
@@ -269,9 +275,10 @@ export default function ConnectionsCard({
           <CoverageTable overview={overview} accounts={accounts} onChanged={reload} />
           <RecordingSwitch
             autoRecord={overview.auto_record}
-            onSaved={(autoRecord) =>
+            onSaved={(autoRecord) => {
+              recordSaved.current = { through: seqRef.current, value: autoRecord }
               setOverview((current) => (current === null ? current : { ...current, auto_record: autoRecord }))
-            }
+            }}
           />
           <RecentReads runs={overview.runs} />
           <AddLoginDialog
