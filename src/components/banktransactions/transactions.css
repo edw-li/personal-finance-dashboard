@@ -1,0 +1,138 @@
+/* The transactions list (2026-12-17 spending from transactions spec §11.4, §12): dense rows a reader
+   scans once a month. The merchant leads; the account and Plaid's category are one quiet line under
+   it; the select is the row's one control; the amount is right-aligned in tabular figures (the house
+   .data-table .num). Tokens only, so both themes and both densities hold. */
+
+.txn-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+  margin-bottom: 0.75rem;
+}
+
+.txn-search {
+  flex: 1 1 10rem;
+  min-width: 0;
+  max-width: 18rem;
+}
+
+.txn-filters {
+  margin-bottom: 0.5rem;
+}
+
+.txn-table {
+  table-layout: auto;
+}
+
+.txn-table td {
+  vertical-align: top;
+}
+
+.txn-date {
+  white-space: nowrap;
+  color: var(--muted);
+}
+
+.txn-what {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.txn-name {
+  display: block;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.txn-meta {
+  display: block;
+  font-size: 0.75rem;
+  color: var(--muted);
+}
+
+/* The date rides the quiet line only where its column is folded away (below). */
+.txn-date-inline {
+  display: none;
+}
+
+.txn-where {
+  width: 1%;
+  min-width: 9rem;
+}
+
+.txn-where select {
+  width: 100%;
+  min-width: 0;
+  max-width: 16rem;
+}
+
+.txn-how {
+  display: block;
+  margin-top: 0.15rem;
+  font-size: 0.75rem;
+  color: var(--muted);
+}
+
+/* What needs the reader says so in words; the tone only adds to them. */
+.txn-how-attention {
+  color: var(--warn);
+  font-weight: 600;
+}
+
+.txn-amount {
+  white-space: nowrap;
+}
+
+.txn-note-row td {
+  padding-top: 0;
+  font-size: 0.8rem;
+}
+
+.txn-offer {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.txn-moved {
+  color: var(--muted);
+}
+
+.txn-empty {
+  color: var(--muted);
+  margin: 0.75rem 0;
+}
+
+.txn-more {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  margin-top: 0.75rem;
+}
+
+.txn-more-count {
+  font-size: 0.8rem;
+  color: var(--muted);
+}
+
+/* A phone: the date folds into the quiet line, so the merchant, the select and the amount share the
+   width and nothing runs sideways at 390 px. */
+@media (max-width: 600px) {
+  .txn-table .txn-date {
+    display: none;
+  }
+
+  .txn-date-inline {
+    display: inline;
+  }
+
+  .txn-where {
+    min-width: 7rem;
+  }
+
+  .txn-search {
+    max-width: none;
+  }
+}
