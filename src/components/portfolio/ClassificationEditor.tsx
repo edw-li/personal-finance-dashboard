@@ -1,5 +1,5 @@
 import { ChevronDown } from 'lucide-react'
-import { useEffect, useId, useImperativeHandle, useRef, useState } from 'react'
+import { useEffect, useId, useImperativeHandle, useLayoutEffect, useRef, useState } from 'react'
 import type { Ref } from 'react'
 import { ASSET_CLASSES, GEOGRAPHIES, saveClassification, UNCLASSIFIED_LABEL } from '../../api/allocation'
 import type { ClassificationInput, SecurityClassification } from '../../api/allocation'
@@ -50,8 +50,8 @@ export default function ClassificationEditor({ classifications, onChanged, previ
   // from them on every render rather than frozen by a useState initializer; a chip click or the
   // classify action pins an explicit choice.
   const [chosen, setChosen] = useState<ClassificationFilter | null>(null)
-  // Closed at rest — unless the page landed on the card's own anchor, which asks for the card itself.
-  const [open, setOpen] = useState(() => typeof window !== 'undefined' && window.location.hash === `#${CLASSIFICATION_CARD_ID}`)
+  // Closed at rest (2026-12-16 secondary tabs spec §4).
+  const [open, setOpen] = useState(false)
   const bodyId = useId()
   const filter = chosen ?? defaultClassificationFilter(classifications)
   const [search, setSearch] = useState('')
@@ -60,9 +60,32 @@ export default function ClassificationEditor({ classifications, onChanged, previ
   // The capped box — TableScroll's ref-as-prop (2026-09-24 table-scroll spec §2.1). Null while the
   // list is empty: the box renders only with rows.
   const boxRef = useRef<HTMLDivElement>(null)
+  // Where the capped box stood when the reader closed the card. A hidden body has no box
+  // (display: none), and a browser may drop a scroll container's offset while it has none — so the
+  // place is taken down on the close and put back as the card opens, before it paints.
+  const savedScroll = useRef<{ top: number; left: number } | null>(null)
+  const toggle = () => {
+    if (open) {
+      const box = boxRef.current
+      savedScroll.current = box ? { top: box.scrollTop, left: box.scrollLeft } : null
+    }
+    setOpen(!open)
+  }
+  useLayoutEffect(() => {
+    const saved = savedScroll.current
+    const box = boxRef.current
+    if (!open || saved === null) return
+    savedScroll.current = null
+    if (box) {
+      box.scrollTop = saved.top
+      box.scrollLeft = saved.left
+    }
+  }, [open])
   useImperativeHandle(ref, () => ({
     open() { setOpen(true) },
     focusUnclassified() {
+      // This path places the box itself (the focus effect below), so the reader's old place is not restored.
+      savedScroll.current = null
       setOpen(true)
       setChosen('unclassified')
       setSearch('')
@@ -117,7 +140,7 @@ export default function ClassificationEditor({ classifications, onChanged, previ
         <p className="allocation-coverage-sentence allocation-upkeep-state">{boldNumbers(coverageSentence(classifications))}</p>
       </div>
       <button type="button" className="button allocation-upkeep-toggle" aria-expanded={open} aria-controls={bodyId}
-        onClick={() => setOpen((value) => !value)}>
+        onClick={toggle}>
         <span>{open ? 'Hide classifications' : 'Review classifications'}</span>
         <ChevronDown size={15} aria-hidden="true" />
       </button>
@@ -142,7 +165,7 @@ export default function ClassificationEditor({ classifications, onChanged, previ
               <th scope="col">Industry</th><th scope="col">Note</th><th scope="col">Source</th>
             </tr></thead>
             <tbody>{rows.map((row) => <ClassificationRow key={row.security_id} row={row} onChanged={onChanged}
-              preview={preview?.(row.security_id)} />)}</tbody>
+              onFailed={() => setOpen(true)} preview={preview?.(row.security_id)} />)}</tbody>
           </table></TableScroll>}
     </div>
   </section>
@@ -199,8 +222,12 @@ const bodyOf = (fields: Fields): ClassificationInput => ({
 // caret, and the classify path is a keyboard walk down this table. The row is aria-busy instead,
 // and a second edit inside one round-trip is QUEUED behind the first rather than dropped, so the
 // PATCHes land in the order the user made them.
-function ClassificationRow({ row, onChanged, preview }: {
-  row: SecurityClassification; onChanged: () => void; preview?: RowPreview
+function ClassificationRow({ row, onChanged, onFailed, preview }: {
+  row: SecurityClassification; onChanged: () => void
+  /** A save failed: the card opens, so the reverted control and its alert are on screen even when
+   *  the reader closed the card while the save was on the wire (spec §4). */
+  onFailed: () => void
+  preview?: RowPreview
 }) {
   const [draft, setDraft] = useState(() => draftOf(row))
   // Adjust-during-render (the codebase's prop→state idiom): the fold happens before anything paints.
@@ -227,6 +254,7 @@ function ClassificationRow({ row, onChanged, preview }: {
       onChanged()
     } catch (err) {
       setError(errorDetail(err))
+      onFailed()
       // Only the fields this request carried go back to the truth — a later queued edit to another
       // field is still on its way and must not be reverted with them.
       setDraft((current) => {

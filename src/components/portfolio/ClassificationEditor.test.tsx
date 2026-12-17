@@ -252,7 +252,6 @@ describe('Security classifications card at rest (secondary tabs spec §4)', () =
     const note = screen.getByRole('textbox', { name: 'NVDA note' }) as HTMLInputElement
     fireEvent.change(note, { target: { value: 'half typed' } })
     const box = screen.getByRole('region', { name: 'Security classifications table' })
-    box.scrollTop = 120
     fireEvent.click(toggleOf())
     fireEvent.click(toggleOf())
     // The same element, not a fresh one: nothing unmounted on the close.
@@ -260,8 +259,53 @@ describe('Security classifications card at rest (secondary tabs spec §4)', () =
     expect(note.value).toBe('half typed')
     expect(screen.getByRole('button', { name: /^All/ }).getAttribute('aria-pressed')).toBe('true')
     expect(screen.getByRole('region', { name: 'Security classifications table' })).toBe(box)
-    expect(box.scrollTop).toBe(120)
     expect(saveClassification).not.toHaveBeenCalled()
+  })
+
+  // A hidden body has no box, and a browser may drop a scroll container's offset meanwhile: the card takes
+  // the place down as it closes and puts it back as it opens.
+  it('puts the box back where the reader left it when the card opens again', () => {
+    render(<ClassificationEditor classifications={[fund, stock]} onChanged={vi.fn()} />)
+    openCard()
+    fireEvent.click(screen.getByRole('button', { name: /^All/ }))
+    const box = screen.getByRole('region', { name: 'Security classifications table' })
+    box.scrollTop = 120
+    box.scrollLeft = 40
+    fireEvent.click(toggleOf())
+    // What a browser may do to a display:none scroll container.
+    box.scrollTop = 0
+    box.scrollLeft = 0
+    fireEvent.click(toggleOf())
+    expect(box.scrollTop).toBe(120)
+    expect(box.scrollLeft).toBe(40)
+  })
+
+  it('does not restore the old place when Classify opens the card: that path starts the box at its top', () => {
+    const handle = createRef<ClassificationEditorHandle>()
+    render(<ClassificationEditor ref={handle} classifications={[fund, stock]} onChanged={vi.fn()} />)
+    openCard()
+    fireEvent.click(screen.getByRole('button', { name: /^All/ }))
+    const box = screen.getByRole('region', { name: 'Security classifications table' })
+    box.scrollTop = 120
+    fireEvent.click(toggleOf())
+    act(() => handle.current?.focusUnclassified())
+    expect(box.scrollTop).toBe(0)
+    expect(document.activeElement).toBe(screen.getByRole('combobox', { name: 'FUND asset class' }))
+  })
+
+  it('opens itself when a save fails while it is closed, so the reverted row and its alert are on screen', async () => {
+    let fail: (error: Error) => void = () => {}
+    vi.mocked(saveClassification).mockImplementation(() => new Promise((_, reject) => { fail = reject }))
+    render(<ClassificationEditor classifications={[fund]} onChanged={vi.fn()} />)
+    openCard()
+    fireEvent.change(screen.getByRole('combobox', { name: 'FUND asset class' }), { target: { value: 'bonds' } })
+    await waitFor(() => expect(saveClassification).toHaveBeenCalledTimes(1))
+    fireEvent.click(toggleOf())
+    expect(toggleOf().getAttribute('aria-expanded')).toBe('false')
+    await act(async () => { fail(new Error('Connection interrupted')) })
+    expect(toggleOf().getAttribute('aria-expanded')).toBe('true')
+    expect(screen.getByRole('alert').textContent).toBe('Connection interrupted')
+    expect((screen.getByRole('combobox', { name: 'FUND asset class' }) as HTMLSelectElement).value).toBe('')
   })
 
   it('focusUnclassified() opens the closed card before it puts the caret on the first select', () => {
@@ -279,15 +323,5 @@ describe('Security classifications card at rest (secondary tabs spec §4)', () =
     act(() => handle.current?.open())
     expect(toggleOf().getAttribute('aria-expanded')).toBe('true')
     expect(screen.getByRole('button', { name: /^Unclassified/ }).getAttribute('aria-pressed')).toBe('true')
-  })
-
-  it('a landing on the card’s anchor finds it open', () => {
-    window.history.replaceState(null, '', '#security-classifications')
-    try {
-      render(<ClassificationEditor classifications={[fund, stock]} onChanged={vi.fn()} />)
-      expect(toggleOf().getAttribute('aria-expanded')).toBe('true')
-    } finally {
-      window.history.replaceState(null, '', window.location.pathname)
-    }
   })
 })
