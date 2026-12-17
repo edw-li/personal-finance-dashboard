@@ -1703,11 +1703,19 @@ describe('SpendingPage — the Transactions view', () => {
     expect(document.querySelectorAll('.page-skeleton .skeleton-body')).toHaveLength(1)
   })
 
-  it('asks nothing of the transactions until the view is opened', async () => {
+  it('asks nothing of the transactions until the view is opened, and nothing once it is left', async () => {
     renderPage('/spending')
     await screen.findByText('Where Jul 2026 went')
     expect(fetched).not.toHaveBeenCalled()
     await openView('Transactions')
     await screen.findByText('Example Market')
+    await openView('Overview')
+    const asked = fetched.mock.calls.length
+    fireEvent.click(screen.getByRole('button', { name: /^Jun 2026/ }))
+    await waitFor(() => expect(location().searchParams.get('month')).toBe('2026-06'))
+    expect(fetched.mock.calls.length).toBe(asked)
+    // Back on the view, the drilled month is the page's month, read afresh.
+    await openView('Transactions')
+    await waitFor(() => expect(lastQuery()).toMatchObject({ month: '2026-06-01' }))
   })
 })

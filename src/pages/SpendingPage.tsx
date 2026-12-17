@@ -1233,7 +1233,9 @@ export default function SpendingPage() {
           </div>
           )}
         </LocalSectionPanel>
-        <LocalSectionPanel state={views} section="transactions" className="card-grid">
+        {/* Not kept mounted: the list is read fresh on every visit (spec §9.8), and a hidden one would
+            re-read for every month the other views drill into. */}
+        <LocalSectionPanel state={views} section="transactions" className="card-grid" keepMounted={false}>
           <TransactionsView
             month={scope.month}
             onMonth={(month) => setScope({ month })}
