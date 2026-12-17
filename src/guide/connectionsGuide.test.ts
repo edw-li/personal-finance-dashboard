@@ -46,6 +46,26 @@ describe('the Connections guide entry', () => {
     expect(text(card)).toMatch(/Read from a linked account Estimated By rule/)
   })
 
+  // Spending from transactions (2026-12-17 spec §13.3): the card gains a task for the Spending card,
+  // and the Recording task names the second switch.
+  it('has a task for the Spending card and names the spending switch', () => {
+    const spending = card?.tasks.find((task) => task.id === 'connections-spending')
+    expect(spending).toBeDefined()
+    const words = [...(spending?.steps ?? []), ...(spending?.watch ?? [])].join(' ')
+    for (const label of [
+      '**Counts as spending**',
+      '**How Plaid’s categories become yours**',
+      '**Ask me each time**',
+      '**Suggested**',
+      '**Your rules**',
+      '**How it compares with what you entered**',
+    ]) {
+      expect(words, label).toContain(label)
+    }
+    expect(words).toContain('neither listed nor counted until you tick it')
+    expect(text(card)).toContain('**Record each month’s spending on the 5th**')
+  })
+
   it('is no longer described as part of Settings', () => {
     expect(SETTINGS_MAP_ROWS.some((row) => /connections/i.test(`${row.to} ${row.place}`))).toBe(false)
     const settings = cards.find((entry) => entry.id === 'page-settings-data')

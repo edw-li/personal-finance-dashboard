@@ -443,7 +443,7 @@ export const TRACKING_CARDS: GuideCard[] = [
     id: 'page-spending',
     title: 'Spending',
     purpose:
-      'Where the money went by month and category, the savings rates, and category budgets. The entries themselves come from the monthly update.',
+      'Where the money went by month and category, the savings rates, category budgets, and the transactions read from linked accounts. The month’s amounts themselves are saved in the monthly update.',
     to: '/spending',
     views: ['Overview', 'Trends', 'Budgets', 'History', 'Transactions'],
     keywords: ['spending', 'budget', 'categories', 'savings rate', 'expenses'],
@@ -453,7 +453,7 @@ export const TRACKING_CARDS: GuideCard[] = [
         title: 'Enter a month’s spending',
         where: 'Monthly update → Spending',
         steps: [
-          'Spending is typed in the monthly update — **Enter month** opens it; the routine is in this guide’s Routines chapter.',
+          'Spending is entered in the monthly update — **Enter month** opens it; the routine is in this guide’s Routines chapter.',
         ],
         to: '/update?step=spending',
         keywords: ['enter spending', 'record spending'],
@@ -546,6 +546,26 @@ export const TRACKING_CARDS: GuideCard[] = [
       },
     ],
     more: [
+      {
+        id: 'spending-transactions',
+        title: 'Place a month’s transactions',
+        where: 'Spending → Transactions',
+        steps: [
+          'Step through the months with the arrows beside the month; they stop at the first and last that hold a transaction.',
+          'Filter with **All**, **To place**, **Counted** or **Not counted**, or type in the search box.',
+          'Pick a category, **Take-home pay** or **Not counted** in a row’s **Where it goes**; it saves at once.',
+          'When the dashboard offers “Always put Example Market in Groceries?”, press **Always** to make it a rule for the others too.',
+          '**Back to automatic** undoes your choice and lets your rules and the category list place it again.',
+          'Press **Add a transaction** for cash or a card that is not linked; one you added has **Edit** and **Remove** in its row’s menu.',
+        ],
+        to: '/spending?section=transactions',
+        watch: [
+          'Placing transactions saves no amount: the month’s spending is still saved in the Monthly update.',
+          'A long month lists 200 at a time; **Show more** brings the next.',
+          'With nothing linked yet, the view says so and offers **Open Connections**.',
+        ],
+        keywords: ['transactions', 'categorize', 'place', 'rule', 'add transaction', 'bank transactions'],
+      },
       {
         id: 'spending-yearly',
         title: 'Read the yearly rollups',

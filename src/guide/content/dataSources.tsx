@@ -3,14 +3,14 @@ import type { GuideCard } from '../types'
 
 const SOURCES = [
   { number: 'Net worth and account balances', source: 'Balances for the 1st of each month, read from linked accounts or entered by you. Component accounts add up to a derived parent.', place: 'Monthly update', to: '/update', when: 'Monthly; use account statements for that date.' },
-  { number: 'Living spending, tax paid and cash savings', source: 'Category totals and actual take-home you enter. Category kinds decide what counts as Living, Tax or Transfer.', place: 'Monthly update', to: '/update?step=spending', when: 'After each month ends. Take-home is actual received pay, not the Paycheck estimate.' },
+  { number: 'Living spending, tax paid and cash savings', source: 'Category totals and actual take-home: filled from the transactions of linked bank and card accounts, or entered by you for what is not linked and for cash. Category kinds decide what counts as Living, Tax or Transfer.', place: 'Monthly update', to: '/update?step=spending', when: 'After each month ends; you confirm it even when it was filled on the 5th. Take-home is actual received pay, not the Paycheck estimate.' },
   { number: 'Portfolio holdings and value', source: 'Securities and dated transactions you record, valued with refreshed prices. Private assets use manual prices.', place: 'Portfolio → Manage', to: '/portfolio?section=manage', when: 'When holdings change; market prices refresh on the saved schedule.' },
   { number: 'Budget comparisons', source: 'Your category budgets, effective from a chosen month. They do not fill in actual spending.', place: 'Spending → Budgets', to: '/spending?section=budgets', when: 'When a budget changes; earlier months keep their previous budget.' },
   { number: 'Paycheck estimates and contribution pace', source: 'Effective-dated pay profiles, payroll deductions, compensation, and the year’s contribution limits.', place: 'Paycheck → Profiles', to: '/paycheck?section=profiles', when: 'When pay or elections change. Compare the estimate with a pay stub.' },
   { number: 'Stock compensation and ESPP', source: 'Grants, comp reviews, offerings and lots you record, plus market quotes and plan assumptions.', place: 'Comp → Manage', to: '/comp?section=manage', when: 'When an award, raise, offering or purchase occurs; ESPP has its own editors.' },
   { number: 'Tax estimate and projected balance', source: 'The selected year’s inputs, filing status and tax tables (brackets plus each status’ deductions and credits). Missing tables can prevent an estimate.', place: 'Taxes → Inputs', to: '/taxes?section=inputs', when: 'Set up each tax year, then update inputs as new information arrives.' },
   { number: 'FI target and Projection', source: 'Entered spending, assets, income and planning assumptions. Temporary scenario overrides are carried in the link.', place: 'Projection', to: '/projection', when: 'Recomputed from your records. Save long-term defaults in Settings → Planning.' },
-  { number: 'Credit card recommendations and rewards', source: 'Your card roster, reward rules and category spending. They are not a feed of bank transactions.', place: 'Credit cards → Manage', to: '/credit-cards?section=manage', when: 'When you open, close or change a card, or its rewards change.' },
+  { number: 'Credit card recommendations and rewards', source: 'Your card roster, reward rules and monthly category spending. They do not read individual transactions.', place: 'Credit cards → Manage', to: '/credit-cards?section=manage', when: 'When you open, close or change a card, or its rewards change.' },
   { number: 'Calendar amounts and due dates', source: 'Dates and estimates from your saved records, plus custom events and any actual amounts you enter.', place: 'Calendar', to: '/calendar', when: 'As source records change. Read each amount’s basis before treating it as confirmed.' },
 ]
 
@@ -22,7 +22,7 @@ export const DATA_REFERENCE_CARDS: GuideCard[] = [
     tasks: [],
     searchText: SOURCES.map((row) => Object.values(row).join(' ')).join(' '),
     body: <>
-      <p className="guide-body">Linked accounts can fill each month’s balances for you (the Connections page); you supply everything else below, and the dashboard combines it into charts and estimates. A figure’s <b className="guide-label">About this number</b> receipt explains its calculation.</p>
+      <p className="guide-body">Linked accounts can fill each month’s balances, and their transactions its spending and take-home, for you (the Connections page); you supply what is not linked and everything else below, and the dashboard combines it into charts and estimates. A figure’s <b className="guide-label">About this number</b> receipt explains its calculation.</p>
       <div className="guide-source-table"><table className="data-table guide-map">
         <thead><tr><th>Information</th><th>Source</th><th>Update here</th><th>When / what to check</th></tr></thead>
         <tbody>{SOURCES.map((row) => <tr key={row.number}><th scope="row">{row.number}</th><td>{row.source}</td><td><Link to={row.to}>{row.place}</Link></td><td>{row.when}</td></tr>)}</tbody>

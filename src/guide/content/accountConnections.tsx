@@ -2,7 +2,8 @@ import { Link } from 'react-router-dom'
 import type { GuideCard } from '../types'
 
 // Page card: Connections (2026-12-17 account connections spec §11.7) — what it does, how to add a
-// login, what the Monthly update's marks mean and what stays typed. Read off the page itself
+// login, what the Monthly update's marks mean and what stays typed; since spending from
+// transactions (2026-12-17 spec §13.3), the Spending card and the second recording switch. Read off the page itself
 // (src/pages/ConnectionsPage.tsx and components/settings/connections/): every **label** is its
 // on-screen text. It sits in the Pages chapter between Calendar and Settings, the sidebar's order.
 
@@ -13,7 +14,7 @@ export const CONNECTIONS_PAGE_CARD: GuideCard = {
   id: 'page-connections',
   title: 'Connections',
   purpose:
-    'Links the dashboard to your banks and brokerages, so the 1st of each month arrives filled in for you to review instead of typed.',
+    'Links the dashboard to your banks and brokerages, so each month’s balances and spending arrive filled in for you to review instead of typed.',
   to: TO,
   keywords: ['plaid', 'snaptrade', 'link bank', 'bank sync', 'automatic balances', 'account connections', 'linked accounts'],
   tasks: [
@@ -87,22 +88,48 @@ export const CONNECTIONS_PAGE_CARD: GuideCard = {
       keywords: ['sign in again', 'expired login', 'consent'],
     },
     {
+      id: 'connections-spending',
+      title: 'Choose what counts as spending',
+      where: `${WHERE} → Spending`,
+      steps: [
+        'Tick **Counts as spending** where purchases are spending. Cards, checking, cash management, prepaid and PayPal accounts start ticked.',
+        'Open **How Plaid’s categories become yours** and send each of Plaid’s categories to one of yours, **Take-home pay**, **Not counted** or **Ask me each time**.',
+        '**Suggested** marks a line the dashboard matched for you; it goes once you choose, even the same category.',
+        '**Your rules** lists the rules you made with **Always** and how many each places; **Remove** one from its row’s menu.',
+        'Open **How it compares with what you entered** to see the last six months you entered beside what their transactions come to.',
+        'When some wait for you, the card says how many need a category; **Place them →** opens them on the Spending page.',
+      ],
+      to: TO,
+      watch: [
+        'An account that does not count keeps its transactions, but they are neither listed nor counted until you tick it.',
+        'An account also linked through another login is counted once, from that one; the note under it says so.',
+        'An authorised user’s card has its own number, so it is never matched to the main card: untick one of the two.',
+        'Transfers between your accounts, card payments and money in that is not pay are not spending.',
+      ],
+      keywords: ['transactions', 'spending categories', 'category list', 'rules', 'counts as spending', 'compare'],
+    },
+    {
       id: 'connections-recording',
-      title: 'Let the 1st record itself',
-      where: WHERE,
+      title: 'Let the 1st and the 5th record themselves',
+      where: `${WHERE} → Recording`,
       steps: [
         'Leave **Record each month’s balances on the 1st** on to have the month filled from what was read.',
-        'You still review and confirm the month in the Monthly update.',
+        'Leave **Record each month’s spending on the 5th** on to have last month’s spending and take-home filled from your transactions.',
+        'Each switch works alone; you still review and confirm the month in the Monthly update.',
         'Press **Read balances now** to read every login outside the daily read.',
       ],
       to: TO,
-      watch: ['A month you typed in or closed is never changed.'],
-      keywords: ['automatic recording', 'auto record', 'read now'],
+      watch: [
+        'A month you typed in or closed is never changed.',
+        'Spending is recorded for last month only, from the 5th through the 15th, once every login is caught up.',
+        'A recorded month reads as partly entered until you save it or confirm it is complete.',
+      ],
+      keywords: ['automatic recording', 'auto record', 'read now', 'record spending'],
     },
   ],
   watch: [
     'The dashboard never sees a bank password: you type it into Plaid’s or SnapTrade’s own page.',
-    'Each figure on the page is the provider’s, as read; none is worked out in the browser.',
+    'Each balance on the page is the provider’s, as read; none is worked out in the browser.',
   ],
   body: (
     <>
@@ -117,8 +144,14 @@ export const CONNECTIONS_PAGE_CARD: GuideCard = {
         you type a different amount, and comes back if you type the same one again.
       </p>
       <p className="guide-body">
-        What stays typed: a card no free service can read, an account a provider does not list, and anything you
-        ignore. The page’s second card lists every account and how it updates — open{' '}
+        The daily read also takes the posted transactions of each linked bank and card login and puts each one in
+        your categories: your own choice first, then your rules, then the list that turns Plaid’s categories into
+        yours. What none of them can place waits for you. On the 5th the dashboard can fill in last month’s spending
+        and take-home from them; you still confirm the month.
+      </p>
+      <p className="guide-body">
+        What stays typed: a card no free service can read, an account a provider does not list, cash, and anything
+        you ignore. The page’s second card lists every account and how it updates — open{' '}
         <Link to={TO}>Connections</Link>, between Guide and Settings in the sidebar.
       </p>
       <p className="guide-body">
@@ -128,5 +161,5 @@ export const CONNECTIONS_PAGE_CARD: GuideCard = {
     </>
   ),
   searchText:
-    'Read from a linked account Estimated By rule marks Monthly update stays typed Plaid SnapTrade lifetime logins reconnect needs attention',
+    'Read from a linked account Estimated By rule marks Monthly update stays typed Plaid SnapTrade lifetime logins reconnect needs attention transactions spending categories rules take-home the 5th',
 }

@@ -484,6 +484,35 @@ describe('guide content — the input pages redesign (2026-12-08 spec §5)', () 
   })
 })
 
+// Spending from transactions (2026-12-17 spec §11, §12, §13.3): the Spending step's marks, Review
+// transactions and Use the transactions; the Spending page's Transactions view as one task in `more`;
+// and no line that has the dashboard confirm a month for you.
+describe('guide content — spending from transactions (2026-12-17 spec §13.3)', () => {
+  it('the Spending step names the marks, Review transactions and Use the transactions', () => {
+    expect(taskText('update-spending')).toContain('**Review transactions**')
+    expect(taskText('update-spending')).toContain('**Use the transactions**')
+    expect(taskText('update-spending')).toContain('“31 transactions”')
+    expect(taskText('update-spending')).toContain('It is still yours to save or confirm.')
+  })
+
+  it('the Spending page lists the Transactions view, with its task under More', () => {
+    const card = allCards.find(({ card }) => card.id === 'page-spending')?.card
+    expect(card?.views).toContain('Transactions')
+    expect(card?.more?.some((task) => task.id === 'spending-transactions')).toBe(true)
+    expect(card?.tasks.some((task) => task.id === 'spending-transactions')).toBe(false)
+    expect(taskText('spending-transactions')).toContain('**Where it goes**')
+    expect(taskText('spending-transactions')).toContain('**Always**')
+    expect(taskText('spending-transactions')).toContain('**Add a transaction**')
+  })
+
+  it('no line has the dashboard confirm or close a month by itself', () => {
+    const ids = ['update-spending', 'update-confirm-spending', 'spending-transactions', 'connections-spending', 'connections-recording']
+    for (const id of ids) {
+      expect(taskText(id), id).not.toMatch(/(dashboard|job) (confirms|closes|reviews)/)
+    }
+  })
+})
+
 // The user's coverage list (spec §5.4). Live since lane V retired the pending list: every
 // content lane has landed, so a missing id is a hole in the guide, not a lane still working.
 describe('guide content — required coverage (spec §5.4)', () => {

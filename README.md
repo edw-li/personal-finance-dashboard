@@ -156,12 +156,103 @@ login in again — no new Plaid slot — and reads it straight after.
 from a phone app, and anything a linked login does not list. 401(k) balances by contribution
 source are never reported by any aggregator: they are **estimated** from the plan total and the
 paycheck, and marked as estimates. The page's **How each account updates** table lists every active
-account with its mechanism, so "is everything covered" has one answer. Spending stays typed (a later
-phase).
+account with its mechanism, so "is everything covered" has one answer. Spending can be filled from
+transactions too; see below.
 
 **Never sent anywhere:** the provider keys and the access tokens stay on the server (tokens encrypted
 in the database, never in a response, a log line or the export ZIP); Plaid is told only the app's name
 and a fixed user id, no name, email or address.
+
+### Spending from transactions
+
+The Monthly update's other part, the month's spending by category and its take-home pay, can be worked
+out from the transactions of the bank and card logins already linked. As with balances, the machine
+fills and you confirm: it never marks a month's spending entered or reviewed, and never closes a month.
+Design record:
+[`docs/superpowers/specs/2026-12-17-spending-from-transactions-design.md`](docs/superpowers/specs/2026-12-17-spending-from-transactions-design.md).
+
+**What is read.** The posted transactions of every linked Plaid bank and card login, once a day with the
+daily balance read (Plaid's own `/transactions/sync`; no new login and no new Plaid slot, since each bank
+login asked for transactions when it was linked). Pending transactions are skipped until they post. The
+first read after a login is linked brings up to two years of history, and may take a few minutes.
+Nothing is ever sent to the bank: the dashboard only reads. SnapTrade logins are not involved: brokerage
+activity is not spending.
+
+**Which accounts count.** By default, cards, and checking, cash management, prepaid and PayPal depository
+accounts; not savings, money market, CDs, investments or loans (their traffic is almost all transfers).
+The **Counts as spending** box on the Connections page's **Spending** card changes it either way, one
+account at a time. A transaction on an account that does not count is stored, but neither listed nor
+counted anywhere until that account's box is ticked, which brings every stored one back.
+
+**How a transaction is placed.** Each one goes to one of your spending categories, to take-home pay, or
+to not counted. The first of these that applies decides:
+
+1. its account does not count: not counted;
+2. it is not in US dollars: not counted (add the dollar amount by hand);
+3. your own choice for that transaction (**Where it goes** in the transactions list);
+4. one of your rules (made with **Always** after you place a transaction, listed under **Your rules**);
+5. the category list, **How Plaid's categories become yours**, which turns each of Plaid's categories
+   into one of yours, take-home pay, not counted, or "ask me each time". Its lines start as suggested
+   matches (marked **Suggested**) until you choose;
+6. otherwise it waits for you, and the card and the Monthly update say how many need a category.
+
+**Money is counted once.** Transfers between your own accounts, card payments (either side) and money
+coming in that is not pay are not spending; the category list starts them as not counted (a cash
+withdrawal, a wire or a payment-app transfer waits for you instead, since it may be spending). One real
+account reached through two logins (a joint account under both partners' logins, or a bank linked again
+after its login was removed) is counted from one of them; the other fills only the days before the first
+one's stored transactions begin, so linking again loses nothing. The page notes such an account under its
+name. The one case the dashboard cannot see is an authorised user's card with its own card number: its
+two views do not look like the same account, so turn one of the two off.
+
+**The 5th.** From the 5th through the 15th of each month, the daily read records last month's spending
+itself when all of these hold: nothing is entered for that month yet (no spending and no take-home),
+every login that counts is caught up (read since the 5th, its history reaching the month), and there is
+something to record. It writes one amount per category, and take-home by the rule below, as one change
+labelled in Activity (and undoable there), and keeps the month in step with its transactions as they
+arrive or are placed, until you save it, confirm it or close it, or anything else writes to it (an edit,
+an import, a restore, an undo). It never touches a month you typed in or closed, never marks anything
+reviewed, and never records any month but the last one. The month reads as **partly entered** until you
+save it again or confirm it is complete: the Monthly update's Spending step opens on the figures, each
+with a quiet mark ("31 transactions") that opens the transactions behind it, and **Review transactions**
+opens the whole list. On a month you typed yourself, **Use the transactions** offers the figures that
+differ, as edits you can still change, and saves nothing.
+
+**Take-home.** Pay deposits (Plaid's salary and wages categories, or whatever you place as take-home)
+give take-home. In a household of one, the job records the household figure. In a household of two or
+more, it records each person's figure only when every pay deposit has a person and every member either
+has pay in the month or was at 0 in your last month entered person by person (so one earner's pay is not
+recorded as the household's while the other's lands in an account the dashboard cannot see). Otherwise
+take-home is left for you; the Monthly update still offers the figure it can see (per person once every
+pay deposit has one; it says how many have no person yet).
+
+**Two switches.** The Connections page's **Recording** card has **Record each month's balances on the
+1st** and **Record each month's spending on the 5th**. Both are on by default, and each can be turned off
+or on without the other. With spending recording off, the Monthly update still fills its boxes from the
+transactions when you open it; nothing is written until you save.
+
+**What stays typed, and why.**
+
+- Anything at a bank or card that is not linked. Plaid's free Trial plan allows ten Production logins for
+  the lifetime of the Plaid account, and removing one does not give it back, so not every card earns one.
+- Cash, and money sent person to person: a withdrawal or an app transfer says nothing about what it bought.
+- Anything Plaid does not report, including history older than it gives (up to two years before the
+  login was linked).
+
+**Add a transaction**, in the transactions list (the Spending page's **Transactions** view, or the
+Monthly update's transactions dialog), covers those; or type the month's figure as before.
+
+**Privacy and storage.** Transactions live in the dashboard's own database (six new tables). They are
+left out of the export files and snapshots, as the connection tables are; their descriptions are never
+written to the logs; and the Plaid access tokens stay encrypted on the server and never reach the
+browser. Only your own browser is ever sent a transaction.
+
+**For the operator.** Nothing new to configure: the same Plaid keys. The migration adds six tables
+(`bank_transactions`, `bank_transaction_feeds`, `spending_feed_accounts`, `spending_rules`,
+`spending_category_map`, `spending_sync_months`) at revision `f12026121702`; it changes no existing table.
+To roll back, step the revision back first with the new image (`alembic downgrade f12026121701`, which
+drops the six tables and everything in them; `alembic stamp f12026121701` keeps them instead), then check
+out the previous commit and rebuild: old code cannot boot on a revision it does not know.
 
 ## Time model
 
