@@ -9,7 +9,7 @@
 
 /* The actions cell is a real table cell (spec §3.1): no `display: flex` on the td, which stepped the
    hairlines of the rows beside it. It takes no more width than its group needs. */
-td.row-actions:has(> .row-actions-group) {
+td.row-actions:has(.row-actions-group) {
   width: 1%;
   text-align: right;
   white-space: nowrap;
@@ -27,7 +27,7 @@ td.row-actions:has(> .row-actions-group) {
 /* The row takes the hover wash while hovered, focused within or while its menu is open — the pinned
    actions cell too (--accent-wash is opaque, so a pinned cell stays opaque over the columns scrolled
    beneath it). A row in edit, lifted by a drag or leaving keeps its own ground. */
-tbody > tr:has(> td > .row-actions-group):is(:hover, :focus-within, :has(.row-action-menu:popover-open)):not(.is-editing, [data-reorder='lifted'], [data-leaving]) > td {
+tbody > tr:has(> td.row-actions .row-actions-group):is(:hover, :focus-within, :has(.row-action-menu:popover-open)):not(.is-editing, [data-reorder='lifted'], [data-leaving]) > td {
   background: var(--accent-wash);
 }
 

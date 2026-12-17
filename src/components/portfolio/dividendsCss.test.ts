@@ -31,12 +31,15 @@ describe('the dividend ledger by month (dividends.css)', () => {
 })
 
 // Quiet rows (2026-12-16 secondary tabs UX spec §3): an entry's Edit and kebab ride the actions cell's glide
-// block (DividendsPanel's Cell), one level below where rowActions.css looks for them.
+// block (DividendsPanel's Cell); rowActions.css finds the group at any depth inside `td.row-actions`.
 describe('an entry’s row actions (dividends.css, spec §3)', () => {
-  it('washes an entry while hovered, focused within or while its menu is open, as rowActions.css does a plain row', () => {
-    expect(CSS).toContain(
-      ".dividend-table tbody > tr.dividend-entry:is(:hover, :focus-within, :has(.row-action-menu:popover-open)):not(.is-editing, [data-leaving]) > td { background: var(--accent-wash); }",
-    )
+  it('leaves the row wash to rowActions.css: the ledger keeps no copy of it', () => {
+    expect(CSS).not.toMatch(/tr\.dividend-entry:is\(:hover/)
+    expect(CSS).not.toMatch(/\.dividend-table tbody > tr[^{]*\{ background: var\(--accent-wash\)/)
+  })
+
+  it('pads the row’s buttons without a margin rule of its own', () => {
+    expect(CSS).toContain('.dividend-table .row-actions .button { padding: .35rem; }')
   })
 
   it('lays the group at the cell’s end, and stacks it when the ledger is narrow', () => {

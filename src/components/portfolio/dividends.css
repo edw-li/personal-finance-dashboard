@@ -59,14 +59,7 @@
 .dividend-table .dividend-month-toggle { flex-wrap: wrap; row-gap: 2px; text-align: left; }
 .dividend-table .dividend-month-count { font-size: .74rem; }
 .dividend-table .row-actions .dividend-cell { display: flex; align-items: center; justify-content: end; }
-.dividend-table .row-actions .button { padding: .35rem; margin: 0; }
-/* An entry's Edit and kebab (RowActions, 2026-12-16 secondary tabs UX spec §3) sit in the actions cell's
-   glide block, one level below the cell child rowActions.css keys its row wash on: the ledger says it for
-   its entries — hovered, focused within or while the menu is open; a row in edit or leaving keeps its own
-   ground. The pinned actions cell takes it too (--accent-wash is opaque). */
-.dividend-table tbody > tr.dividend-entry:is(:hover, :focus-within, :has(.row-action-menu:popover-open)):not(.is-editing, [data-leaving]) > td {
-  background: var(--accent-wash);
-}
+.dividend-table .row-actions .button { padding: .35rem; }
 .dividend-source, .dividend-basis, .dividend-notes {
   display: block;
   color: var(--muted);

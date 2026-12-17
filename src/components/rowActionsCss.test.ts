@@ -21,16 +21,22 @@ const ruleOf = (selector: string) => {
 
 describe('rowActions.css — the cell and the row (spec §3.1)', () => {
   it('keeps the actions cell a real table cell: nothing here makes a td flex', () => {
-    const cell = ruleOf('td.row-actions:has(> .row-actions-group)')
+    // Any depth inside the actions cell: Dividends keeps the group in its cell's glide block.
+    const cell = ruleOf('td.row-actions:has(.row-actions-group)')
     expect(cell).toContain('width: 1%;')
+    expect(cell).toContain('text-align: right;')
+    expect(cell).toContain('vertical-align: middle;')
     expect(cell).toContain('white-space: nowrap;')
     expect(cell).not.toContain('display')
     expect(SHEET).not.toMatch(/td[^{]*\{[^}]*display: (inline-)?flex/)
   })
 
+  // Anchored on the row's own actions cell, at any depth inside it (Dividends' glide block), so an outer
+  // expansion row holding a nested table — Comp's review detail, ESPP's lot detail — never matches.
   it('washes the row on hover, focus within and while its menu is open — never a row in edit, lifted or leaving', () => {
+    expect(SHEET).not.toContain('> td > .row-actions-group')
     expect(ruleOf(
-      "tbody > tr:has(> td > .row-actions-group):is(:hover, :focus-within, :has(.row-action-menu:popover-open)):not(.is-editing, [data-reorder='lifted'], [data-leaving]) > td",
+      "tbody > tr:has(> td.row-actions .row-actions-group):is(:hover, :focus-within, :has(.row-action-menu:popover-open)):not(.is-editing, [data-reorder='lifted'], [data-leaving]) > td",
     )).toContain('background: var(--accent-wash);')
   })
 })
