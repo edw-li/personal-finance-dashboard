@@ -10,8 +10,9 @@ const EDGE = 8
 /**
  * Where the open menu goes when CSS anchor positioning is not there (spec §3.2): `position: fixed`,
  * under the kebab with its right edge on the kebab's (the anchored rule's `bottom span-left`), flipped
- * above when it does not fit below and does fit above, and kept inside the viewport's sides. Pure:
- * viewport coordinates in, `top` / `left` out.
+ * above when it does not fit below and does fit above, and kept inside the viewport's sides. A menu
+ * taller than the viewport is pinned to the top margin. Pure: viewport coordinates in (the viewport as
+ * `documentElement.clientWidth` / `clientHeight`, scrollbars excluded), `top` / `left` out.
  */
 export function placeRowMenu(
   anchor: MenuAnchor,
@@ -21,7 +22,7 @@ export function placeRowMenu(
   const below = anchor.bottom + GAP
   const above = anchor.top - GAP - menu.height
   const fitsBelow = below + menu.height <= viewport.height - EDGE
-  const top = !fitsBelow && above >= EDGE ? above : below
+  const top = menu.height > viewport.height - 2 * EDGE ? EDGE : !fitsBelow && above >= EDGE ? above : below
   const right = viewport.width - EDGE - menu.width
   const left = Math.max(EDGE, Math.min(anchor.right - menu.width, right))
   return { top, left }

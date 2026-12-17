@@ -1,4 +1,4 @@
-import { Children, cloneElement, isValidElement, useEffect, useId, useRef } from 'react'
+import { Children, Fragment, cloneElement, isValidElement, useEffect, useId, useRef } from 'react'
 import type { KeyboardEvent, ReactElement, ReactNode } from 'react'
 import { Ellipsis } from 'lucide-react'
 import BusyButton from './feedback/BusyButton'
@@ -37,7 +37,8 @@ import './rowActions.css'
  *   `Link` with `.button` for a navigation item — with their accessible names, handlers, `data-*` hooks,
  *   `aria-haspopup`, busy and inert states. The component only arranges them and adds its classes
  *   (`row-action-primary`, `row-action-item`, `row-action-danger`) to their `className`. Pass each item
- *   as a direct element (no fragments); `false` / `null` children (an item not offered) are skipped.
+ *   as a direct element (no fragments: one is unwrapped, its children taken as items, with a warning in
+ *   development); `false` / `null` children and a `false` / `null` danger (not offered) are skipped.
  * - Children are the menu's ordinary items, in the order given; `danger` is optional and always last,
  *   after a separator (drawn only when both are there). With neither, no kebab and no menu are drawn.
  * - The kebab carries `data-row-more`: a caller's caret hand-back (a delete's `focusAfter`, an Undo's
@@ -53,12 +54,15 @@ import './rowActions.css'
  *   — so an action chosen from the menu leaves the caret on the kebab, and useDeleteWithUndo, which
  *   records the index of the focused control among the row's, lands a delete's neighbour and an Undo's
  *   restored row on their kebabs. ArrowUp / ArrowDown / Home / End move between items; ArrowDown /
- *   ArrowUp on the kebab open the menu on its first / last item.
+ *   ArrowUp on the kebab open the menu on its first / last item. Without the Popover API these keys do
+ *   nothing: the inline items behave as rows did before.
  * - Locked: the kebab is QUIET (aria-disabled, BusyButton's grammar), never natively disabled — a
  *   disabled button cannot hold the caret a delete hands it. The quiet press is swallowed, which also
- *   cancels the native popovertarget toggle, and a menu open when its row locks is closed.
+ *   cancels the native popovertarget toggle, and a menu open when its row locks or goes busy is closed.
  * - Without CSS anchor positioning the open menu is placed `position: fixed` under the kebab by
- *   `placeRowMenu`, and follows it on scroll and resize. Without the Popover API (`@supports not
+ *   `placeRowMenu`, and follows it on scroll and resize. It is hidden (`visibility: hidden`) from
+ *   `beforetoggle` until it has been placed, so it never paints a frame at the popover's default place.
+ *   Without the Popover API (`@supports not
  *   selector(:popover-open)` in rowActions.css) the items render inline after the primary, as rows did
  *   before, and the kebab is hidden.
  *
@@ -73,8 +77,9 @@ export interface RowActionsProps {
   primary: ReactElement
   /** The menu's ordinary items, in order. */
   children?: ReactNode
-  /** The destructive action, last in the menu after a separator, in --negative ink. */
-  danger?: ReactElement
+  /** The destructive action, last in the menu after a separator, in --negative ink. `null` / `false`:
+   *  none (a conditional `danger={cond ? <X /> : null}`). */
+  danger?: ReactElement | null | false
   /** The table's own lock for this row (busy / lifted / pending): the kebab is quiet and opens nothing. */
   locked?: boolean
   /** One of this row's menu actions is in flight: the kebab shows the busy spinner. */
@@ -88,11 +93,25 @@ function anchorsSupported(): boolean {
   return typeof CSS !== 'undefined' && typeof CSS.supports === 'function' && CSS.supports('position-area', 'bottom span-left')
 }
 
-function withClass(node: ReactElement, extra: string): ReactElement {
-  if (!isValidElement<{ className?: string }>(node)) return node
+/** The caller's element with `extra` added to its className. A Fragment takes no className: it is
+ *  unwrapped, its own elements classed, with a warning in development (the documented rule is "no
+ *  fragments"). */
+function withClass(node: ReactNode, extra: string): ReactNode {
+  if (!isValidElement<{ className?: string; children?: ReactNode }>(node)) return node
+  if (node.type === Fragment) {
+    if (import.meta.env.DEV) {
+      console.error('RowActions: pass each action as a direct element, not inside a Fragment — its items were unwrapped.')
+    }
+    return Children.map(node.props.children, (child) => withClass(child, extra))
+  }
   const own = node.props.className
   return cloneElement(node, { className: own ? `${own} ${extra}` : extra })
 }
+
+/** The Popover API is there: without it the menu's items are inline (rowActions.css) and the arrow keys
+ *  are the page's, as they were before the menu. */
+const popoverSupported = (menu: PopoverElement | null): menu is PopoverElement & { showPopover: () => void } =>
+  menu !== null && typeof menu.showPopover === 'function'
 
 /** The menu's items that can take the caret, in order. */
 function itemsOf(menu: HTMLElement | null): HTMLElement[] {
@@ -104,23 +123,30 @@ export default function RowActions({ name, primary, children, danger, locked = f
   const menuId = useId()
   const moreRef = useRef<HTMLButtonElement>(null)
   const menuRef = useRef<PopoverElement>(null)
+  /** Places the open menu now (the fallback path only), for a keyboard open that focuses into it at once. */
+  const placeNow = useRef<(() => void) | null>(null)
   const items = Children.toArray(children).filter(isValidElement)
-  const hasMenu = items.length > 0 || danger !== undefined
+  const dangerItem = isValidElement(danger) ? danger : null
+  const hasMenu = items.length > 0 || dangerItem !== null
 
-  // A menu open when its row locks (a request started, a row lifted) closes: nothing in it may run now.
+  // A menu open when its row locks (a request started, a row lifted) or goes busy closes: nothing in it
+  // may run now.
   useEffect(() => {
-    if (!locked) return
+    if (!locked && !busy) return
     try {
       menuRef.current?.hidePopover?.()
     } catch {
       // Not showing, or no Popover API: nothing to close.
     }
-  }, [locked])
+  }, [locked, busy])
 
   // The fallback placement (spec §3.2): only where the stylesheet cannot anchor the menu to the kebab.
   useEffect(() => {
     const menu = menuRef.current
     if (menu === null || anchorsSupported()) return
+    // Placed, then shown: `beforetoggle` (synchronous, before the popover shows) hides it, and the place
+    // clears that once the menu stands under the kebab. `toggle` is a queued task — on its own the browser
+    // could paint the open menu one frame at the popover's default place or the last row's.
     const place = () => {
       const more = moreRef.current
       if (more === null) return
@@ -129,24 +155,36 @@ export default function RowActions({ name, primary, children, danger, locked = f
       const box = menu.getBoundingClientRect()
       const { top, left } = placeRowMenu(more.getBoundingClientRect(), box, {
         width: document.documentElement.clientWidth,
-        height: window.innerHeight,
+        height: document.documentElement.clientHeight,
       })
       menu.style.top = `${top}px`
       menu.style.left = `${left}px`
+      menu.style.visibility = ''
     }
     const stop = () => {
       window.removeEventListener('scroll', place, true)
       window.removeEventListener('resize', place)
     }
+    const stateOf = (event: Event) => (event as Event & { newState?: string }).newState
+    const onBeforeToggle = (event: Event) => {
+      if (stateOf(event) === 'open') menu.style.visibility = 'hidden'
+    }
     const onToggle = (event: Event) => {
       stop()
-      if ((event as Event & { newState?: string }).newState !== 'open') return
+      if (stateOf(event) !== 'open') {
+        menu.style.visibility = ''
+        return
+      }
       place()
       window.addEventListener('scroll', place, true)
       window.addEventListener('resize', place)
     }
+    placeNow.current = place
+    menu.addEventListener('beforetoggle', onBeforeToggle)
     menu.addEventListener('toggle', onToggle)
     return () => {
+      placeNow.current = null
+      menu.removeEventListener('beforetoggle', onBeforeToggle)
       menu.removeEventListener('toggle', onToggle)
       stop()
     }
@@ -165,6 +203,7 @@ export default function RowActions({ name, primary, children, danger, locked = f
   }
 
   const moveIn = (event: KeyboardEvent<HTMLDivElement>) => {
+    if (!popoverSupported(menuRef.current)) return
     const list = itemsOf(menuRef.current)
     if (list.length === 0) return
     const at = list.indexOf(document.activeElement as HTMLElement)
@@ -180,14 +219,18 @@ export default function RowActions({ name, primary, children, danger, locked = f
 
   const openFrom = (event: KeyboardEvent<HTMLButtonElement>) => {
     if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return
+    const menu = menuRef.current
+    if (!popoverSupported(menu)) return
     event.preventDefault()
     if (locked || busy) return
-    const menu = menuRef.current
     try {
-      menu?.showPopover?.()
+      menu.showPopover()
     } catch {
       // Already showing: the caret still moves in.
     }
+    // Without anchor positioning the menu waits hidden for its place (beforetoggle): place it now, or the
+    // caret could not land in it.
+    placeNow.current?.()
     const list = itemsOf(menu)
     ;(event.key === 'ArrowDown' ? list[0] : list[list.length - 1])?.focus()
   }
@@ -222,8 +265,8 @@ export default function RowActions({ name, primary, children, danger, locked = f
             onKeyDown={moveIn}
           >
             {items.map((item) => withClass(item, 'row-action-item'))}
-            {items.length > 0 && danger !== undefined && <div className="row-action-separator" role="separator" />}
-            {danger !== undefined && withClass(danger, 'row-action-item row-action-danger')}
+            {items.length > 0 && dangerItem !== null && <div className="row-action-separator" role="separator" />}
+            {dangerItem !== null && withClass(dangerItem, 'row-action-item row-action-danger')}
           </div>
         </>
       )}
