@@ -125,7 +125,9 @@ describe('ghost parity (motion spec §7; 2026-09-25 polish spec §4.6)', () => {
     expect(page('NetWorthPage')).toContain('ghostCardBody(chartCardBox(stackHeight, { controls: true, readout: true }) + LEDE_ROW)')
     expect(page('NetWorthPage')).toContain('const stackHeight = useRoomyHeight(STACK_HEIGHT, STACK_RESERVE)')
     expect(page('NetWorthPage')).toContain('ghostCardBody(chartCardBox(255, { controls: true }))')
-    expect(page('NetWorthPage')).toContain('ghostCardBody(chartCardBox(280, { footer: true }))')
+    // The Accounts drill card (2026-12-16 secondary tabs spec §2): plot, lede and the selection
+    // read-out under it, each from its named figure.
+    expect(page('NetWorthPage')).toContain('ghostCardBody(chartCardBox(280) + LEDE_ROW + COMPARE_READOUT)')
   })
 
   it('exports the one ghost tile so a page can ghost a single slot of a mixed row', () => {

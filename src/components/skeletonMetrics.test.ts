@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs'
 import path from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { CARD_CHROME, CHART_CARD_ROWS, COMPARE_READOUT, FEED_SKELETON, OWNER_STRIP, READOUT_BLOCK, SCOPE_ROW, STAT_TILE, TABLE_ROW, chartCardBox, ghostCardBody } from './skeletonMetrics'
+import { CARD_CHROME, CHART_CARD_ROWS, COMPARE_READOUT, COMPARE_READOUT_PARTS, FEED_SKELETON, OWNER_STRIP, READOUT_BLOCK, SCOPE_ROW, STAT_TILE, chartCardBox, ghostCardBody } from './skeletonMetrics'
 
 const CSS = readFileSync(path.join(__dirname, 'panels.css'), 'utf8')
 const SHELL = readFileSync(path.join(__dirname, 'shell', 'shell.css'), 'utf8')
@@ -40,9 +40,10 @@ describe('skeletonMetrics', () => {
     expect(READOUT_BLOCK).toBe(86)
     expect(chartCardBox(360, { controls: true, readout: true })).toBe(476 + 86)
     expect(chartCardBox(660, { controls: true, readout: true })).toBe(776 + 86)
-    // Net worth's comparison read-out (2026-12-16 secondary tabs spec §2): frame, head row, table margin,
-    // a two-line head and one seeded row.
-    expect(COMPARE_READOUT).toBe(Math.round(14.4 + 1 + 12.8 + 24.4 + 5.6 + 43 + TABLE_ROW))
+    // Net worth's comparison read-out (2026-12-16 secondary tabs spec §2): the box measured with a
+    // one-line column head, the second head line, and the box's own top margin outside it.
+    expect(COMPARE_READOUT_PARTS).toEqual({ margin: 14.4, measuredBox: 118, secondHeadLine: 13.9 })
+    expect(COMPARE_READOUT).toBe(146)
     expect([FEED_SKELETON.paycheckBreakdown, FEED_SKELETON.paycheckProfiles, FEED_SKELETON.compVesting, FEED_SKELETON.compEvents, FEED_SKELETON.compGrants, FEED_SKELETON.esppLots, FEED_SKELETON.esppOfferings, FEED_SKELETON.taxesFiling]).toEqual([396, 333, 41, 285, 418, 790, 276, 750])
   })
   it('pins the scope row and its ghost to ONE height, and leaves `:empty` able to hide the row', () => {

@@ -802,9 +802,10 @@ export default function NetWorthPage() {
         }}
         skeleton={views.section === 'accounts' ? {
           cards: [
-            // The drill card stands its selection read-out under the plot (2026-12-16 secondary tabs
-            // spec §2); wide, NetWorthPage.css stands the two ghosts side by side as the cards stand.
-            { span: 12, height: ghostCardBody(chartCardBox(280, { footer: true }) + COMPARE_READOUT) },
+            // The drill card: its plot, the lede over it, and its selection read-out under it (2026-12-16
+            // secondary tabs spec §2); wide, NetWorthPage.css stands the two ghosts side by side, ending
+            // on one line as the cards do.
+            { span: 12, height: ghostCardBody(chartCardBox(280) + LEDE_ROW + COMPARE_READOUT) },
             { span: 12, height: 280 },
           ],
         } : {
