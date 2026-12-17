@@ -21,7 +21,18 @@ describe('Keep this scenario (2026-12-16 secondary tabs spec §7)', () => {
     expect(keep).toContain('border-top: 1px solid var(--rule);')
     expect(keep).toContain('flex-wrap: wrap;')
     expect(rule('.sandbox-pins')).toContain('flex-wrap: wrap;')
-    expect(rule('.sandbox-pin-form')).toContain('flex-wrap: wrap;')
+  })
+
+  // The bar is one line at desktop widths: inside the form the name box flexes rather than the
+  // button wrapping under it; only the pin-limit hint may break onto its own line.
+  it('keeps the name box and Pin this scenario on one line, the limit hint on its own', () => {
+    expect(rule('.sandbox-pin-form')).toContain('flex-wrap: nowrap;')
+    const box = rule('.sandbox-pin-form .field-input')
+    expect(box).toContain('flex: 1 1 10rem;')
+    expect(box).toContain('min-width: 7rem;')
+    expect(rule('.sandbox-pins .field-input')).toContain('max-width: 220px;')
+    expect(rule('.sandbox-pin-form:has(> .drill-hint)')).toContain('flex-wrap: wrap;')
+    expect(rule('.sandbox-pin-form > .drill-hint')).toContain('flex-basis: 100%;')
   })
 
   it('draws the label as a muted, upper-case caption that never breaks', () => {

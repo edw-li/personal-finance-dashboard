@@ -241,7 +241,15 @@
   margin-top: 0.75rem;
 }
 
-.sandbox-pin-form { display: flex; align-items: center; flex-wrap: wrap; gap: 0.5rem; }
+/* One line in the Keep this scenario bar (2026-12-16 spec §7): the form never wraps and the name box
+   flexes instead. Wrapping let the box's width: 100% resolve to its 220px cap after the form had been
+   sized around the box's intrinsic width, which pushed the button under it. The bar and the pin row
+   still wrap between their items. At the pin limit the form may wrap, and only so the limit hint
+   takes a line of its own under the box and the button. */
+.sandbox-pin-form { display: flex; align-items: center; flex-wrap: nowrap; gap: 0.5rem; }
+.sandbox-pin-form .field-input { flex: 1 1 10rem; min-width: 7rem; }
+.sandbox-pin-form:has(> .drill-hint) { flex-wrap: wrap; }
+.sandbox-pin-form > .drill-hint { flex-basis: 100%; }
 
 /* Paycheck and Taxes use one live summary and one editor. On a narrow page the
    summary separates from the details, leaving the form immediately below it. */
