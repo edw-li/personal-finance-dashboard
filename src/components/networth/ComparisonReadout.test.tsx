@@ -121,7 +121,10 @@ describe('ComparisonReadout (2026-12-16 secondary tabs spec §2)', () => {
       expect(document.querySelector('tr[data-account="1"]')).toBeNull()
     })
 
-    it('draws a leaving row from its last figures, whatever the data does meanwhile', () => {
+    // Proves only that a data change DURING the exit leaves the leaving row alone and never prints
+    // "undefined". A change just BEFORE the removal is not picked up (the snapshot refreshes on a
+    // selection change only, by design): accepted for the length of the exit.
+    it('leaves a leaving row undisturbed by a data change during its exit', () => {
       const { rerender, props } = renderReadout([ALPHA, BETA])
       rerender(<ComparisonReadout {...props} rows={[BETA]} />)
       // A new month lands while Alpha rolls up: Beta's figures change, Alpha is in no row any more.

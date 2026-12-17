@@ -58,7 +58,9 @@ export default function ComparisonReadout({ rows, limit, changeHeader, onRemove,
   const heading = useRef<HTMLHeadingElement>(null)
   const body = useRef<HTMLTableSectionElement>(null)
   // The rows as of the last render, so a row that just left can still be drawn while it rolls up.
-  // Adjusted during render (the page's pattern), never from an effect.
+  // Adjusted during render (the page's pattern), never from an effect. The snapshot is refreshed only
+  // when the selection changes, by design: a row whose figures changed just before it was removed
+  // rolls up showing the figures it had when the selection last changed (accepted for the 180ms exit).
   const [seen, setSeen] = useState({ key: key(rows), rows })
   const [leaving, setLeaving] = useState<Leaving[]>([])
   const nextKey = key(rows)
