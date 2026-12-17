@@ -112,6 +112,24 @@ describe('ConnectionsCard — the head (§11.1)', () => {
     expect(screen.queryByRole('button', { name: /Read balances now/ })).toBeNull()
   })
 
+  it('still lists the logins that exist when neither provider is set up any more', async () => {
+    vi.mocked(fetchConnections).mockResolvedValue(overview({
+      providers: {
+        plaid: { configured: false, environment: 'production', items_used: 3, items_limit: 10, missing: ['PLAID_SECRET'] },
+        snaptrade: { configured: false, missing: ['SNAPTRADE_CONSUMER_KEY'] },
+      },
+      connections: [login({ institution_name: 'Example Bank' })],
+    }))
+    mount()
+    expect(await screen.findByText('Not set up on this server.')).toBeTruthy()
+    expect(within(card()).getByText('PLAID_SECRET').tagName).toBe('CODE')
+    const table = screen.getByRole('table', { name: 'Logins and their accounts' })
+    expect(within(table).getByRole('rowheader', { name: /^Example Bank/ })).toBeTruthy()
+    // Nothing that would call a provider is offered from the head.
+    expect(screen.queryByRole('button', { name: 'Read balances now' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Add a login' })).toBeNull()
+  })
+
   it('reads every login now and says how many were read', async () => {
     vi.mocked(syncConnections).mockResolvedValue({
       at: at(2027, 1, 1), trigger: 'manual', ok: true, duration_ms: 900, month: null, error: null,

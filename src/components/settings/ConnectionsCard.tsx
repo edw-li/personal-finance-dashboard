@@ -169,6 +169,21 @@ export default function ConnectionsCard({
   const attention = (overview?.connections ?? []).filter((login) => login.status !== 'active').length
   const counts = overview?.counts
   const linkBusy = linking.linking !== null
+  const loginsTable = (current: ConnectionsOverviewOut) => (
+    <LoginsTable
+      logins={current.connections}
+      people={people}
+      accounts={accounts}
+      coverage={current.coverage}
+      busyLogin={typeof linking.linking === 'number' ? linking.linking : null}
+      onReconnect={linking.reconnect}
+      onAccountSaved={(saved) => {
+        setOverview((now) => (now === null ? now : withAccount(now, saved)))
+        void load()
+      }}
+      onChanged={reload}
+    />
+  )
 
   return (
     <section className="card span-12" id="connections" role="region" aria-label="Account connections">
@@ -213,6 +228,9 @@ export default function ConnectionsCard({
           </p>
         </div>
       )}
+      {/* Logins made before a key was taken out of the server's settings are still the reader's: listed,
+          under the sentence that says why nothing can read them now. */}
+      {overview !== null && nothingConfigured && overview.connections.length > 0 && loginsTable(overview)}
       {overview !== null && !nothingConfigured && (
         <>
           <div className="connections-head">
@@ -258,19 +276,7 @@ export default function ConnectionsCard({
           {overview.connections.length === 0 ? (
             <p className="empty-note">No logins yet. Add one to start reading balances.</p>
           ) : (
-            <LoginsTable
-              logins={overview.connections}
-              people={people}
-              accounts={accounts}
-              coverage={overview.coverage}
-              busyLogin={typeof linking.linking === 'number' ? linking.linking : null}
-              onReconnect={linking.reconnect}
-              onAccountSaved={(saved) => {
-                setOverview((current) => (current === null ? current : withAccount(current, saved)))
-                void load()
-              }}
-              onChanged={reload}
-            />
+            loginsTable(overview)
           )}
           <CoverageTable overview={overview} accounts={accounts} onChanged={reload} />
           <RecordingSwitch
