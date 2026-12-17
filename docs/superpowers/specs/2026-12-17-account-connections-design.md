@@ -557,6 +557,22 @@ lost.
 
 The duplicate check runs before the exchange, so declining it creates no access token.
 
+**The exchange can be repeated.** The browser offers to save again when the save fails after a successful
+sign-in (a second sign-in could spend a second login). The server remembers, in memory only, a SHA-256 of the
+last few public tokens it exchanged and the login each produced: a repeat with the same public token answers
+201 with that login and asks nothing of Plaid. The public token itself is never kept.
+
+**A provider's failure is coded.** Every route that reaches a provider answers its failure as
+`{"detail": {"code", "message"}}` with a sentence written for the reader, and the browser shows that sentence:
+
+- 502 `provider_unavailable`: the provider could not be reached, timed out or is rate limiting. Nothing changed.
+- 502 `provider_error`: the provider answered with a refusal (for example a public token it does not accept).
+- A login that needs signing in again is not a failure of `refresh`: the login is answered with status
+  `needs_reconnect`.
+
+Run triggers (§7) are `scheduled` (the daily job), `catch_up` (the boot catch-up) and `manual` (**Read
+balances now**).
+
 ### 10.3 Mapping and rules
 
 `PUT /connections/accounts/{id}/mapping`
