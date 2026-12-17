@@ -11,7 +11,7 @@ from sqlalchemy import event, text
 from sqlalchemy.engine import make_url
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
-from app.config import settings
+from app.config import PROVIDER_FIELDS, settings
 from app.database import Base, get_db
 from app.main import app
 from app.models import User
@@ -285,6 +285,16 @@ def _isolated_data_dir(tmp_path, monkeypatch):
     # gets its own empty tree so one test's ZIPs never read as another's, and nothing lands
     # in ./data. Restored by monkeypatch; settings is the module singleton the code reads.
     monkeypatch.setattr(settings, "data_dir", str(tmp_path / "data"))
+
+
+@pytest.fixture(autouse=True)
+def _no_provider_settings(monkeypatch):
+    # The account-connection settings (2026-12-17 account connections spec §5.1, §14) are read
+    # from backend/.env, which on a developer's box holds real Plaid and SnapTrade keys: every
+    # test starts with none of them, so no test is ever configured to reach a provider unless
+    # it sets the fake values it needs itself. Restored by monkeypatch.
+    for field in PROVIDER_FIELDS:
+        monkeypatch.setattr(settings, field, None)
 
 
 @pytest.fixture(autouse=True)

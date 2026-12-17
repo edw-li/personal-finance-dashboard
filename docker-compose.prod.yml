@@ -13,6 +13,17 @@ services:
       ADMIN_PASSWORD: ${ADMIN_PASSWORD:?Set ADMIN_PASSWORD in .env}
       # Optional — no :? guard: the app boots fully without the assistant.
       NVIDIA_API_KEY: ${NVIDIA_API_KEY:-}
+      # The site's own origin: calendar event links, and an allowed return address for the
+      # SnapTrade connection portal. Optional.
+      PUBLIC_URL: ${PUBLIC_URL:-}
+      # Account connections (2026-12-17 spec §5.1). Optional, like the assistant: an unset
+      # provider is simply absent, and a blank value counts as unset. PLAID_ENV is not passed:
+      # outside dev it is production, the only environment real books may read.
+      PLAID_CLIENT_ID: ${PLAID_CLIENT_ID:-}
+      PLAID_SECRET: ${PLAID_SECRET:-}
+      SNAPTRADE_CLIENT_ID: ${SNAPTRADE_CLIENT_ID:-}
+      SNAPTRADE_CONSUMER_KEY: ${SNAPTRADE_CONSUMER_KEY:-}
+      CONNECTIONS_KEY: ${CONNECTIONS_KEY:-}
       # Nightly logical snapshots + restore points (data-lifecycle spec §8) live on a
       # named volume so they survive a rebuild; the app writes, never the host cron.
       DATA_DIR: /data

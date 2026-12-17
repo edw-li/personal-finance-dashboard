@@ -2,7 +2,7 @@ import os
 from datetime import date
 from pathlib import Path
 
-from pydantic import model_validator
+from pydantic import field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from app.services.clock import PRODUCT_TODAY_ENV
@@ -15,6 +15,20 @@ DEV_ADMIN_PASSWORD = "changeme123"
 MIN_SECRET_KEY_BYTES = 32
 MIN_PASSWORD_BYTES = 8
 MAX_PASSWORD_BYTES = 72
+
+PLAID_ENVIRONMENTS = ("production", "sandbox")
+# The account-connection settings (2026-12-17 account connections spec §5.1). Listed once:
+# the blank-is-unset validator and the test suite's fixture that clears them both read it.
+PROVIDER_FIELDS = (
+    "plaid_client_id",
+    "plaid_secret",
+    "plaid_sandbox_secret",
+    "plaid_env",
+    "snaptrade_client_id",
+    "snaptrade_consumer_key",
+    "connections_ca_bundle",
+    "connections_key",
+)
 
 
 class Settings(BaseSettings):
@@ -52,9 +66,80 @@ class Settings(BaseSettings):
     # inside ICS descriptions so a phone can open them. Unset → bare paths.
     public_url: str | None = None
 
+    # ── Account connections (2026-12-17 account connections spec §5.1) ────────────────
+    # Every one optional: an unconfigured provider is simply absent (no job work, no errors,
+    # and the Settings card names the variables still needed). A blank value is unset,
+    # because compose passes `${NAME:-}` (_blank_is_unset below).
+    plaid_client_id: str | None = None
+    plaid_secret: str | None = None  # the production secret
+    plaid_sandbox_secret: str | None = None  # dev only
+    # `production` | `sandbox`. Unset: sandbox in dev, production everywhere else
+    # (resolved_plaid_env). Sandbox outside dev refuses to start: sandbox data never
+    # reaches real books (spec §3.7).
+    plaid_env: str | None = None
+    snaptrade_client_id: str | None = None
+    snaptrade_consumer_key: str | None = None
+    # Dev-box only: PEM bundle when a TLS-intercepting proxy sits in front of the providers
+    # (the yfinance_ca_bundle precedent).
+    connections_ca_bundle: str | None = None
+    # Key material for the access-token encryption (services/connections/crypto.py); unset
+    # means SECRET_KEY. Set it to the OLD SECRET_KEY before rotating that key, or every stored
+    # Plaid token becomes unreadable and re-linking spends lifetime Plaid slots.
+    connections_key: str | None = None
+
+    @field_validator(*PROVIDER_FIELDS, mode="before")
+    @classmethod
+    def _blank_is_unset(cls, value: object) -> object:
+        if isinstance(value, str):
+            value = value.strip()
+            return value or None
+        return value
+
     @property
     def cors_origin_list(self) -> list[str]:
         return [o.strip() for o in self.cors_origins.split(",") if o.strip()]
+
+    @property
+    def resolved_plaid_env(self) -> str:
+        if self.plaid_env is not None:
+            return self.plaid_env
+        return "sandbox" if self.environment == "dev" else "production"
+
+    @property
+    def plaid_active_secret(self) -> str | None:
+        """The Plaid secret of the resolved environment: each environment has its own."""
+        if self.resolved_plaid_env == "sandbox":
+            return self.plaid_sandbox_secret
+        return self.plaid_secret
+
+    @property
+    def plaid_configured(self) -> bool:
+        return not self.plaid_missing
+
+    @property
+    def plaid_missing(self) -> list[str]:
+        """The variables still needed for Plaid in the resolved environment, in the order the
+        Settings card lists them."""
+        missing = []
+        if self.plaid_client_id is None:
+            missing.append("PLAID_CLIENT_ID")
+        if self.plaid_active_secret is None:
+            sandbox = self.resolved_plaid_env == "sandbox"
+            missing.append("PLAID_SANDBOX_SECRET" if sandbox else "PLAID_SECRET")
+        return missing
+
+    @property
+    def snaptrade_configured(self) -> bool:
+        return not self.snaptrade_missing
+
+    @property
+    def snaptrade_missing(self) -> list[str]:
+        missing = []
+        if self.snaptrade_client_id is None:
+            missing.append("SNAPTRADE_CLIENT_ID")
+        if self.snaptrade_consumer_key is None:
+            missing.append("SNAPTRADE_CONSUMER_KEY")
+        return missing
 
     @model_validator(mode="after")
     def _validate_safety(self) -> "Settings":
@@ -85,6 +170,10 @@ class Settings(BaseSettings):
                 raise ValueError(
                     f"ADMIN_PASSWORD must be {MIN_PASSWORD_BYTES}-{MAX_PASSWORD_BYTES} bytes"
                 )
+        if self.plaid_env is not None and self.plaid_env not in PLAID_ENVIRONMENTS:
+            raise ValueError("PLAID_ENV must be production or sandbox")
+        if self.plaid_env == "sandbox" and self.environment != "dev":
+            raise ValueError("PLAID_ENV=sandbox is dev-only: unset it outside dev")
         if "*" in self.cors_origin_list:
             raise ValueError("CORS_ORIGINS must list explicit origins, not '*'")
         return self
