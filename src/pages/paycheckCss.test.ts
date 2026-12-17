@@ -108,7 +108,6 @@ describe('PaycheckPage.css — the profile form in a dialog (2026-12-09 dialog s
       '.paycheck-page .card',
       '.paycheck-page .drill-hint:not(.form-rules)',
       '.paycheck-page .form-rules',
-      '.paycheck-page .row-actions',
       '.paycheck-page .row-actions .button',
       '.paycheck-page tr.is-editing td',
     ])
@@ -167,8 +166,13 @@ describe('PaycheckPage.css — the history’s rows move (2026-12-09 dialog poli
     expect(declarationsFor('.paycheck-scroll .data-table:has(td.row-actions) th:last-child')).toContain(
       'box-shadow: -1px 0 0 transparent;',
     )
-    // Pinned actions fill the row even when a date carries a second status line.
-    expect(declarationsFor('.paycheck-page .row-actions')).toContain('display: table-cell;')
+    // Pinned actions fill the row even when a date carries a second status line: the cell is a plain table
+    // cell, which nothing here restyles — RowActions' own sheet sizes it and lays its group out (2026-12-16
+    // secondary tabs UX spec §3.1), so the old inline spacing between two buttons is gone too.
+    expect(() => declarationsFor('.paycheck-page .row-actions')).toThrow()
     expect(() => declarationsFor('.paycheck-scroll .data-table td.row-actions')).toThrow()
+    expect(() => declarationsFor('.paycheck-scroll .row-actions button + button')).toThrow()
+    // A hovered row takes the shared row wash; the page's own hover ground would only ever lose to it.
+    expect(() => declarationsFor('.paycheck-scroll tbody tr:not([data-compared]):hover > td')).toThrow()
   })
 })

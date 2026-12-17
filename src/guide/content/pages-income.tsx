@@ -122,8 +122,8 @@ export const INCOME_CARDS: GuideCard[] = [
         title: 'Edit or delete a profile',
         where: 'Paycheck → Profiles → Profile history',
         steps: [
-          'Press **Edit** on a row, change it, and press **Save profile**.',
-          '**Delete** removes the profile immediately; the page falls back to the profile in force.',
+          'Press **Edit** on a row — it shows when you point at or tab into the row — change it, and press **Save profile**.',
+          '**Delete**, in the row’s ⋯ menu, removes the profile immediately; the page falls back to the profile in force.',
           'Use the toast’s **Undo** to restore it, or find the change in Settings → Data → Activity.',
         ],
         to: '/paycheck?section=profiles',

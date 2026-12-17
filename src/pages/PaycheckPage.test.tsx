@@ -501,7 +501,8 @@ it('restores the original profile id and focuses it after its reload', async () 
   await screen.findByText('Restored the profile effective Jan 1, 2025')
   const row = screen.getByRole('button', { name: 'Edit the profile effective Jan 1, 2025' }).closest('tr')!
   expect(row.getAttribute('data-profile-id')).toBe('2')
-  expect(row.contains(document.activeElement)).toBe(true)
+  // The restored row's kebab: Delete sat in its menu (2026-12-16 secondary tabs UX spec §3.2).
+  expect(document.activeElement).toBe(screen.getByRole('button', { name: 'More actions for the profile effective Jan 1, 2025' }))
   expect(row.hasAttribute('data-flash')).toBe(true)
   expect(undoBatch).toHaveBeenCalledWith('profile-batch')
   expect(createProfile).not.toHaveBeenCalled()
@@ -2036,9 +2037,10 @@ describe('PaycheckPage — the profile form in a dialog (2026-12-09 dialog surfa
     expect(document.activeElement).toBe(newProfileSlot())
   })
 
-  // Only that fallback moves: with a neighbour row left, a delete keeps today's landing, the
-  // neighbour's Delete (useRecordFeedback.focusAfterDelete), though the form is closed.
-  it('lands a delete on the neighbour row’s Delete with the form closed, not on the slot', async () => {
+  // Only that fallback moves: with a neighbour row left, a delete lands on the neighbour's kebab
+  // (useRecordFeedback.focusAfterDelete) — its Delete sits in the row's menu, which a browser cannot focus
+  // while it is closed (2026-12-16 secondary tabs UX spec §3.2) — though the form is closed.
+  it('lands a delete on the neighbour row’s kebab with the form closed, not on the slot', async () => {
     vi.mocked(fetchProfiles).mockResolvedValueOnce(PROFILES).mockResolvedValueOnce([profile2025])
     renderPage('/paycheck?section=profiles', { toasts: true })
     const remove = await screen.findByRole('button', { name: 'Delete the profile effective Jan 1, 2026' })
@@ -2047,7 +2049,7 @@ describe('PaycheckPage — the profile form in a dialog (2026-12-09 dialog surfa
     fireEvent.click(remove)
     await screen.findByText('Deleted the profile effective Jan 1, 2026')
     expect(profileForm().hidden).toBe(true)
-    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Delete the profile effective Jan 1, 2025' }))
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'More actions for the profile effective Jan 1, 2025' }))
   })
 
   // Spec D10 again: the emptied history no longer opens the form. The delete's fallback, the parked
@@ -3042,5 +3044,53 @@ describe('PaycheckPage — the Summary tile row (2026-09-25 polish spec §4.5)',
     const ghosts = row.querySelectorAll('.stat-tile.skeleton-tile')
     expect(ghosts).toHaveLength(3)
     expect(ghosts[0].classList.contains('stat-tile-hero')).toBe(true)
+  })
+})
+
+// Quiet rows (2026-12-16 secondary tabs UX spec §3): Edit on hover, Delete behind the row's kebab.
+describe('PaycheckPage — a profile row’s actions (spec §3.4)', () => {
+  const FIRST = 'the profile effective Jan 1, 2025'
+
+  it('puts Edit first and Delete alone in the menu', async () => {
+    renderPage('/paycheck?section=profiles')
+    const more = await screen.findByRole('button', { name: `More actions for ${FIRST}` })
+    const cell = more.closest('td.row-actions') as HTMLElement
+    expect([...cell.children].map((child) => child.className)).toEqual(['row-actions-group'])
+    const edit = within(cell).getByRole('button', { name: `Edit ${FIRST}` })
+    expect(edit.classList.contains('row-action-primary')).toBe(true)
+    expect(edit.nextElementSibling).toBe(more)
+    const menu = within(cell).getByRole('group', { name: `More actions for ${FIRST}` })
+    expect(more.getAttribute('popovertarget')).toBe(menu.id)
+    const items = [...menu.querySelectorAll('button')]
+    expect(items.map((item) => item.getAttribute('aria-label'))).toEqual([`Delete ${FIRST}`])
+    expect(items[0]?.classList.contains('row-action-danger')).toBe(true)
+  })
+
+  it('never takes a press on the kebab or inside its menu for choosing the row to compare', async () => {
+    renderPage('/paycheck?section=profiles')
+    const first = await screen.findByRole('radio', { name: 'Compare profile effective Jan 1, 2025' })
+    expect((first as HTMLInputElement).checked).toBe(false)
+    fireEvent.click(screen.getByRole('button', { name: `More actions for ${FIRST}` }))
+    fireEvent.click(screen.getByRole('group', { name: `More actions for ${FIRST}` }))
+    expect((first as HTMLInputElement).checked).toBe(false)
+    expect(first.closest('tr')?.hasAttribute('data-compared')).toBe(false)
+    // The rest of the row still chooses it.
+    fireEvent.click(first.closest('tr')!.querySelector('td.num')!)
+    expect((first as HTMLInputElement).checked).toBe(true)
+  })
+
+  it('shuts the kebabs while a delete is in flight: the menu cannot open', async () => {
+    let finish!: (value: { batchId: string | null }) => void
+    vi.mocked(deleteProfile).mockReturnValueOnce(new Promise((resolve) => { finish = resolve }))
+    renderPage('/paycheck?section=profiles', { toasts: true })
+    const more = await screen.findByRole('button', { name: `More actions for ${FIRST}` })
+    expect(more.getAttribute('aria-disabled')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Delete the profile effective Jan 1, 2026' }))
+    expect(more.getAttribute('aria-disabled')).toBe('true')
+    const press = new MouseEvent('click', { bubbles: true, cancelable: true })
+    more.dispatchEvent(press)
+    expect(press.defaultPrevented).toBe(true)
+    await act(async () => finish({ batchId: null }))
+    await waitFor(() => expect(more.getAttribute('aria-disabled')).toBeNull())
   })
 })

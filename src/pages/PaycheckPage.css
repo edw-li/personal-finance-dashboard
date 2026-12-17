@@ -236,11 +236,6 @@
   margin-bottom: 0.5rem;
 }
 
-.paycheck-page .row-actions {
-  display: table-cell;
-  vertical-align: middle;
-}
-
 .paycheck-page .row-actions .button {
   padding: 0.3rem 0.6rem;
   font-size: 0.78rem;
@@ -335,11 +330,11 @@
   .profile-comparison { position: sticky; top: calc(var(--sticky-inset, 0px) + .75rem); }
 }
 
-/* Selection and hover reach the pinned cells too. Keep the action cell the full row height. */
-.paycheck-scroll .row-actions button + button { margin-left: .4rem; }
+/* Selection and hover reach the pinned cells too: a hovered row takes the shared row wash (rowActions.css,
+   2026-12-16 secondary tabs UX spec §3.1), the compared row keeps its accent rule. The action cell is a
+   plain table cell, the full row height; RowActions lays its buttons out. */
 .paycheck-scroll tbody tr { cursor: pointer; }
 .paycheck-scroll tbody td.row-actions { cursor: auto; }
-.paycheck-scroll tbody tr:not([data-compared]):hover > td { background: var(--surface-2); }
 .paycheck-scroll tbody tr[data-compared] > td { background: var(--accent-wash); }
 .paycheck-scroll tbody tr[data-compared] > td.col-identity { box-shadow: inset 3px 0 var(--accent); }
 .profile-identity { display: grid; grid-template-columns: auto 1fr; gap: .1rem .35rem; align-items: center; }
