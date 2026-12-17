@@ -7,11 +7,12 @@ fundamental one: not a ZIP / not ours (400) → table set differs (422) → sche
 takes the column default. Every value parses through services.snapshot.parse_cell, the
 inverse of the export's json_cell, so the two spellings cannot drift.
 
-The apply is ONE transaction after the restore point: this server's five operational
+The apply is ONE transaction after the restore point: this server's seven operational
 app_settings rows are read, every exported table is TRUNCATEd, rows insert in FK order
 with the accounts self-reference fixed up afterwards, sequences resume past max(id), the
-preserved rows come back, and a summary change-log row plus a `restore` run record it.
-Any exception rolls the transaction back; the restore point (its own committed run) stays.
+account connections' references are relinked by name, the preserved rows come back, and a
+summary change-log row plus a `restore` run record it. Any exception rolls the transaction
+back; the restore point (its own committed run) stays.
 """
 
 import asyncio
@@ -36,6 +37,8 @@ from app.models import AppSetting, ChangeLog, LifecycleRun
 from app.schemas.lifecycle import RestoreReport, RestoreSchema, RestoreTableDiff
 from app.schemas.spending import SpendingMonthUpsert
 from app.services.assistant_models import KEY_SETTING
+from app.services.connections.books import mapped_account_names, relink_after_restore
+from app.services.connections.keys import LAST_SYNC_KEY, SYNC_RUNS_KEY
 from app.services.price_service import LAST_REFRESH_KEY, REFRESH_RUNS_KEY
 from app.services.snapshot import (
     EXPORTED_TABLES,
@@ -61,11 +64,20 @@ APP_MARKER = "personal-finance-dashboard"
 # while bounding the memory a crafted archive can demand.
 MAX_MEMBER_BYTES = 64 * 1024 * 1024
 
-# The five app_settings rows that describe THIS server, never the snapshot's (spec §7 step
+# The seven app_settings rows that describe THIS server, never the snapshot's (spec §7 step
 # 2): a snapshot never carries the assistant key (redacted), and the backup/refresh markers
-# say what this box's cron and scheduler did.
+# and the account-connection run records (2026-12-17 account connections spec §4.8) say what
+# this box's cron and scheduler did.
 RESTORE_PRESERVED_SETTINGS = frozenset(
-    {KEY_SETTING, BACKUP_STATUS_KEY, BACKUP_RUNS_KEY, REFRESH_RUNS_KEY, LAST_REFRESH_KEY}
+    {
+        KEY_SETTING,
+        BACKUP_STATUS_KEY,
+        BACKUP_RUNS_KEY,
+        REFRESH_RUNS_KEY,
+        LAST_REFRESH_KEY,
+        LAST_SYNC_KEY,
+        SYNC_RUNS_KEY,
+    }
 )
 
 # Columns that point at the SAME table: inserted null, then one UPDATE per row that had a
@@ -496,6 +508,10 @@ async def apply_restore(
     ]
     preserved_keys = sorted(key for key, _ in preserved_rows)
     tables = await diff_tables(db, parsed)  # what this restore changes, measured first
+    # The account connections' references to accounts, by name (2026-12-17 account
+    # connections spec §4.7): their tables are not exported, so they outlive the truncate,
+    # but the ids they hold may name other accounts once the snapshot's rows are in.
+    linked_names = await mapped_account_names(db)
     # (3) One statement. CASCADE reaches nothing outside the set: the trails and users have
     # no FKs INTO the exported tables (user_preferences points the other way, at users).
     names = ", ".join(f'"{name}"' for _, name in EXPORTED_TABLES)
@@ -537,6 +553,8 @@ async def apply_restore(
                 f"COALESCE((SELECT MAX({auto.key}) FROM {name}), 0) + 1, false)"
             )
         )
+    # Each connection reference keeps its id, follows its account's name, or is cleared.
+    await relink_after_restore(db, linked_names)
     # (6) This server's rows come back.
     if preserved_rows:
         await db.execute(

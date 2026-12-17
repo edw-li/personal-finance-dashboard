@@ -382,6 +382,9 @@ async def test_apply_restore_preserves_this_servers_operational_settings(db, see
             "backup_runs",
             "refresh_runs",
             "last_refresh",
+            # The account-connection job's run records (2026-12-17 spec §4.8).
+            "connections_last_sync",
+            "connections_sync_runs",
         }
     # A preserved row is never written from the file, so it is not part of the identity
     # either: the drill's `verify` passes right after this restore even though this

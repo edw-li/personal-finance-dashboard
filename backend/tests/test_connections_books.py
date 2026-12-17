@@ -1,0 +1,393 @@
+"""Soft references and the restore (2026-12-17 account connections spec §4, §4.7, §4.8).
+
+The six connection tables hold plain-integer references to `accounts.id`: prune_dangling
+clears the ones whose account is gone, and a restore re-checks every one by NAME, so a mapping
+can never land on a different account after restoring another server's snapshot. The restore
+cases run the real apply_restore over a real export, edited the way another server's ids
+would differ. Invented names and figures only."""
+
+import io
+import json
+import zipfile
+from collections.abc import Callable
+from datetime import date
+from decimal import Decimal
+
+import pytest
+from sqlalchemy import func, select
+
+from app.lifecycle.restore import RESTORE_PRESERVED_SETTINGS, apply_restore, load_snapshot
+from app.models import (
+    Account,
+    AccountRule,
+    AppSetting,
+    BalanceReading,
+    Connection,
+    ConnectionAccount,
+    ConnectionSplitMember,
+    SyncMonth,
+)
+from app.services.connections.books import (
+    mapped_account_names,
+    prune_dangling,
+    relink_after_restore,
+)
+from app.services.connections.keys import AUTO_RECORD_KEY, LAST_SYNC_KEY, SYNC_RUNS_KEY
+from app.services.snapshot import build_snapshot_zip
+
+ACCOUNTS = (  # (id, name): the ids the create order gives them
+    (1, "Everyday Checking"),
+    (2, "Rainy Day Savings"),
+    (3, "Example Plan Pre-tax"),
+    (4, "Example Plan Roth"),
+    (5, "Example Brokerage"),
+    (6, "Example Plan Match"),
+)
+
+
+async def _accounts(db) -> None:
+    for index, (account_id, name) in enumerate(ACCOUNTS):
+        account = Account(
+            name=name, slug=name.lower().replace(" ", "-"), group="cash", sort_order=index
+        )
+        db.add(account)
+        await db.flush()
+        assert account.id == account_id
+    await db.commit()
+
+
+async def _external(db, login: Connection, external_id: str, **values) -> ConnectionAccount:
+    row = ConnectionAccount(
+        connection_id=login.id,
+        external_id=external_id,
+        name=f"External {external_id}",
+        kind=values.pop("kind", "depository"),
+        **values,
+    )
+    db.add(row)
+    await db.flush()
+    return row
+
+
+async def _links(db) -> dict[str, int]:
+    """A login whose accounts fill the dashboard every way there is: two directs, a split
+    across three members, an ignored and an unmapped account; plus two rules, a reading and
+    a recorded month. Returns the external accounts' ids by label."""
+    login = Connection(
+        provider="plaid",
+        environment="production",
+        external_id="item-1",
+        institution_name="Example Bank",
+        secret="ciphertext-not-a-real-token",
+    )
+    db.add(login)
+    await db.flush()
+    checking = await _external(db, login, "chk", mapping_mode="direct", account_id=1)
+    savings = await _external(db, login, "sav", mapping_mode="direct", account_id=2)
+    plan = await _external(db, login, "plan", kind="investment", mapping_mode="split")
+    ignored = await _external(db, login, "ign", mapping_mode="ignored")
+    unmapped = await _external(db, login, "new")
+    db.add_all(
+        [
+            ConnectionSplitMember(connection_account_id=plan.id, account_id=3, kind="pre_tax"),
+            ConnectionSplitMember(connection_account_id=plan.id, account_id=4, kind="roth"),
+            ConnectionSplitMember(
+                connection_account_id=plan.id, account_id=6, kind="employer_match"
+            ),
+            AccountRule(account_id=5, kind="carry_forward"),
+            AccountRule(account_id=2, kind="monthly_step", amount=Decimal("-50.00")),
+            BalanceReading(
+                connection_account_id=checking.id,
+                reading_date=date(2027, 1, 1),
+                balance=Decimal("1500.25"),
+                currency="USD",
+            ),
+            SyncMonth(month=date(2027, 1, 1)),
+        ]
+    )
+    await db.commit()
+    return {
+        "checking": checking.id,
+        "savings": savings.id,
+        "plan": plan.id,
+        "ignored": ignored.id,
+        "unmapped": unmapped.id,
+    }
+
+
+async def _mapping(db, external_id: int) -> tuple[str, int | None]:
+    row = await db.get(ConnectionAccount, external_id, populate_existing=True)
+    return row.mapping_mode, row.account_id
+
+
+async def _members(db, external_id: int) -> dict[int, str]:
+    rows = await db.execute(
+        select(ConnectionSplitMember.account_id, ConnectionSplitMember.kind).where(
+            ConnectionSplitMember.connection_account_id == external_id
+        )
+    )
+    return dict(rows.all())
+
+
+async def _rules(db) -> dict[int, tuple[str, Decimal | None]]:
+    rows = await db.execute(select(AccountRule.account_id, AccountRule.kind, AccountRule.amount))
+    return {account_id: (kind, amount) for account_id, kind, amount in rows}
+
+
+async def _counts(db) -> dict[str, int]:
+    out = {}
+    for model in (
+        Connection,
+        ConnectionAccount,
+        ConnectionSplitMember,
+        BalanceReading,
+        AccountRule,
+        SyncMonth,
+    ):
+        out[model.__tablename__] = (
+            await db.execute(select(func.count()).select_from(model))
+        ).scalar_one()
+    return out
+
+
+# ── prune_dangling ───────────────────────────────────────────────────────────────────
+
+
+async def test_prune_leaves_references_to_existing_accounts_alone(db):
+    await _accounts(db)
+    ids = await _links(db)
+    assert await prune_dangling(db) == 0
+    assert await _mapping(db, ids["checking"]) == ("direct", 1)
+    assert await _members(db, ids["plan"]) == {3: "pre_tax", 4: "roth", 6: "employer_match"}
+    assert set(await _rules(db)) == {2, 5}
+
+
+async def test_prune_clears_every_reference_to_a_deleted_account(db):
+    await _accounts(db)
+    ids = await _links(db)
+    for account_id in (1, 3, 5):
+        await db.delete(await db.get(Account, account_id))
+    await db.commit()
+
+    # The direct mapping is unmapped (1), one member is deleted (1), the rule goes (1).
+    assert await prune_dangling(db) == 3
+    assert await _mapping(db, ids["checking"]) == ("unmapped", None)
+    assert await _mapping(db, ids["savings"]) == ("direct", 2)
+    # Two members remain, so the split stands.
+    assert await _mapping(db, ids["plan"]) == ("split", None)
+    assert await _members(db, ids["plan"]) == {4: "roth", 6: "employer_match"}
+    assert await _rules(db) == {2: ("monthly_step", Decimal("-50.00"))}
+
+
+async def test_prune_unmaps_a_split_left_with_fewer_than_two_members(db):
+    await _accounts(db)
+    ids = await _links(db)
+    for account_id in (3, 4):
+        await db.delete(await db.get(Account, account_id))
+    await db.commit()
+
+    # Two members deleted, then the split unmapped with its last member removed.
+    assert await prune_dangling(db) == 4
+    assert await _mapping(db, ids["plan"]) == ("unmapped", None)
+    assert await _members(db, ids["plan"]) == {}
+
+
+async def test_prune_does_not_commit(db):
+    await _accounts(db)
+    ids = await _links(db)
+    await db.delete(await db.get(Account, 1))
+    await db.commit()
+    assert await prune_dangling(db) == 1
+    await db.rollback()
+    assert await _mapping(db, ids["checking"]) == ("direct", 1)
+
+
+# ── mapped_account_names ─────────────────────────────────────────────────────────────
+
+
+async def test_mapped_account_names_names_every_referenced_account_that_exists(db):
+    await _accounts(db)
+    await _links(db)
+    db.add(AccountRule(account_id=99, kind="carry_forward"))  # dangling: no account 99
+    await db.commit()
+    assert await mapped_account_names(db) == {
+        1: "Everyday Checking",
+        2: "Rainy Day Savings",
+        3: "Example Plan Pre-tax",
+        4: "Example Plan Roth",
+        5: "Example Brokerage",
+        6: "Example Plan Match",
+    }
+
+
+async def test_relink_unmaps_a_reference_it_has_no_name_for(db):
+    """An id that named no account before the restore must not land on whichever account
+    the restore puts at that id."""
+    await _accounts(db)
+    ids = await _links(db)
+    await relink_after_restore(db, {2: "Rainy Day Savings"})
+    assert await _mapping(db, ids["checking"]) == ("unmapped", None)
+    assert await _mapping(db, ids["savings"]) == ("direct", 2)
+    assert await _mapping(db, ids["plan"]) == ("unmapped", None)
+    assert await _rules(db) == {2: ("monthly_step", Decimal("-50.00"))}
+
+
+# ── apply_restore ────────────────────────────────────────────────────────────────────
+
+
+def _edited(payload: bytes, edit: Callable[[dict], None]) -> bytes:
+    """A copy of an export ZIP with its JSON tables edited: how another server's book,
+    holding the same accounts under other ids, would arrive."""
+    src = zipfile.ZipFile(io.BytesIO(payload))
+    export = json.loads(src.read("finance-export.json"))
+    edit(export["tables"])
+    out = io.BytesIO()
+    with zipfile.ZipFile(out, "w") as dst:
+        for name in src.namelist():
+            if name == "finance-export.json":
+                dst.writestr(name, json.dumps(export))
+            else:
+                dst.writestr(name, src.read(name))
+    return out.getvalue()
+
+
+def _renumber(tables: dict, ids: dict[int, int]) -> None:
+    for row in tables["accounts"]:
+        row["id"] = ids.get(row["id"], row["id"])
+
+
+async def _restore(db, payload: bytes, user_id: int) -> None:
+    await apply_restore(
+        db,
+        load_snapshot(payload),
+        user_id=user_id,
+        actor="me@example.com",
+        server_head=None,
+        source_name="finance-export.zip",
+        size_bytes=len(payload),
+    )
+
+
+async def _book(db, seeded_user) -> tuple[dict[str, int], bytes, int]:
+    user_id = seeded_user.id  # read before the export expires the instance
+    await _accounts(db)
+    ids = await _links(db)
+    snap = await build_snapshot_zip(db)
+    return ids, snap.payload, user_id
+
+
+async def test_a_restore_keeps_the_six_tables_and_every_mapping_whose_account_kept_its_name(
+    db, seeded_user
+):
+    ids, payload, user_id = await _book(db, seeded_user)
+    before = await _counts(db)
+    assert all(before.values())
+
+    await _restore(db, payload, user_id)
+    assert await _counts(db) == before  # TRUNCATE … CASCADE never reached them
+    login = (await db.execute(select(Connection))).scalar_one()
+    assert login.secret == "ciphertext-not-a-real-token"
+    assert await _mapping(db, ids["checking"]) == ("direct", 1)
+    assert await _mapping(db, ids["savings"]) == ("direct", 2)
+    assert await _mapping(db, ids["plan"]) == ("split", None)
+    assert await _members(db, ids["plan"]) == {3: "pre_tax", 4: "roth", 6: "employer_match"}
+    assert await _mapping(db, ids["ignored"]) == ("ignored", None)
+    assert await _mapping(db, ids["unmapped"]) == ("unmapped", None)
+    assert await _rules(db) == {
+        2: ("monthly_step", Decimal("-50.00")),
+        5: ("carry_forward", None),
+    }
+
+
+async def test_a_restore_follows_each_name_to_its_new_id(db, seeded_user):
+    ids, payload, user_id = await _book(db, seeded_user)
+    # Another server's book: the same names, the ids swapped pairwise (1<->2, 3<->4) and the
+    # brokerage at a fresh id. The swaps re-point two split members onto each other's ids and
+    # a rule onto an id another rule held, so nothing may be moved one row at a time.
+    payload = _edited(payload, lambda tables: _renumber(tables, {1: 2, 2: 1, 3: 4, 4: 3, 5: 9}))
+
+    await _restore(db, payload, user_id)
+    assert await _mapping(db, ids["checking"]) == ("direct", 2)
+    assert await _mapping(db, ids["savings"]) == ("direct", 1)
+    assert await _mapping(db, ids["plan"]) == ("split", None)
+    assert await _members(db, ids["plan"]) == {4: "pre_tax", 3: "roth", 6: "employer_match"}
+    assert await _rules(db) == {
+        1: ("monthly_step", Decimal("-50.00")),
+        9: ("carry_forward", None),
+    }
+
+
+async def test_a_restore_unmaps_a_reference_whose_name_is_gone(db, seeded_user):
+    ids, payload, user_id = await _book(db, seeded_user)
+
+    def edit(tables: dict) -> None:
+        for row in tables["accounts"]:
+            # Id 1 still exists in the restored book, under another name: the mapping must
+            # not stay on it. The brokerage's name is gone altogether.
+            if row["id"] == 1:
+                row["name"], row["slug"] = "Other Checking", "other-checking"
+            if row["id"] == 5:
+                row["name"], row["slug"] = "Other Brokerage", "other-brokerage"
+
+    await _restore(db, _edited(payload, edit), user_id)
+    assert await _mapping(db, ids["checking"]) == ("unmapped", None)
+    assert await _mapping(db, ids["savings"]) == ("direct", 2)
+    assert await _rules(db) == {2: ("monthly_step", Decimal("-50.00"))}
+
+
+async def test_a_restore_unmaps_a_split_left_under_two_members(db, seeded_user):
+    ids, payload, user_id = await _book(db, seeded_user)
+
+    def drop(tables: dict) -> None:
+        tables["accounts"] = [row for row in tables["accounts"] if row["id"] not in (3, 4)]
+
+    await _restore(db, _edited(payload, drop), user_id)
+    assert await _mapping(db, ids["plan"]) == ("unmapped", None)
+    assert await _members(db, ids["plan"]) == {}
+    assert await _mapping(db, ids["checking"]) == ("direct", 1)
+
+
+async def test_a_restore_keeps_this_servers_run_records_and_restores_the_preference(
+    db, seeded_user
+):
+    assert {LAST_SYNC_KEY, SYNC_RUNS_KEY} <= RESTORE_PRESERVED_SETTINGS
+    assert AUTO_RECORD_KEY not in RESTORE_PRESERVED_SETTINGS
+    user_id = seeded_user.id
+    db.add_all(
+        [
+            AppSetting(key=AUTO_RECORD_KEY, value={"value": False}),
+            AppSetting(key=LAST_SYNC_KEY, value={"at": "2027-01-01T14:00:00+00:00"}),
+            AppSetting(key=SYNC_RUNS_KEY, value=[{"at": "2027-01-01T14:00:00+00:00"}]),
+        ]
+    )
+    await db.commit()
+    snap = await build_snapshot_zip(db)
+    server = {
+        AUTO_RECORD_KEY: {"value": True},
+        LAST_SYNC_KEY: {"at": "2027-02-01T14:00:00+00:00"},
+        SYNC_RUNS_KEY: [{"at": "2027-02-01T14:00:00+00:00"}],
+    }
+    for key, value in server.items():
+        (await db.get(AppSetting, key)).value = value
+    await db.commit()
+
+    await _restore(db, snap.payload, user_id)
+    stored = {s.key: s.value for s in (await db.execute(select(AppSetting))).scalars()}
+    assert stored[AUTO_RECORD_KEY] == {"value": False}  # a preference: the snapshot's
+    assert stored[LAST_SYNC_KEY] == server[LAST_SYNC_KEY]  # this server's job: kept
+    assert stored[SYNC_RUNS_KEY] == server[SYNC_RUNS_KEY]
+
+
+async def test_a_failed_restore_relinks_nothing(db, seeded_user, monkeypatch):
+    ids, payload, user_id = await _book(db, seeded_user)
+    payload = _edited(payload, lambda tables: _renumber(tables, {1: 2, 2: 1}))
+
+    def explode(*args, **kwargs):
+        raise RuntimeError("disk on fire")
+
+    monkeypatch.setattr("app.lifecycle.restore.LifecycleRun", explode)
+    with pytest.raises(RuntimeError, match="disk on fire"):
+        await _restore(db, payload, user_id)
+    await db.rollback()  # what the router does
+    assert await _mapping(db, ids["checking"]) == ("direct", 1)  # same transaction, undone
+    assert await _mapping(db, ids["savings"]) == ("direct", 2)
