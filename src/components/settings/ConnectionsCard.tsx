@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
-import { describeError, errorDetail } from '../../api/client'
+import { describeError } from '../../api/client'
 import {
   fetchConnections,
   syncConnections,
@@ -22,7 +22,7 @@ import LoginsTable from './connections/LoginsTable'
 import RecentReads from './connections/RecentReads'
 import RecordingSwitch from './connections/RecordingSwitch'
 import { useLinking } from './connections/useLinking'
-import { headSentence, syncResult } from './connections/words'
+import { failureWords, headSentence, syncResult } from './connections/words'
 import './settings.css'
 import SettingsGhost from './SettingsGhost'
 import { SettingStatus } from './SettingsSummary'
@@ -110,7 +110,7 @@ export default function ConnectionsCard({ returning = false }: { returning?: boo
         if (result.ok) toast.success(result.text)
         else toast.error(result.text)
       })
-      .catch((err: unknown) => toast.error(errorDetail(err)))
+      .catch((err: unknown) => toast.error(failureWords(err)))
       .finally(() => setSyncing(false))
   }
 

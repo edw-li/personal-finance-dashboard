@@ -15,7 +15,7 @@ import { useConfirm } from '../../feedback/confirm'
 import { useToast } from '../../ToastProvider'
 import FillsControl from './FillsControl'
 import { directTargets, splitTargets } from './targets'
-import { consentWords, statusWords, whenWords } from './words'
+import { consentWords, failureWords, statusWords, whenWords } from './words'
 
 const PROVIDER_LABELS = { plaid: 'Plaid', snaptrade: 'SnapTrade' } as const
 
@@ -88,7 +88,7 @@ export default function LoginsTable({
       await onChanged()
     } catch (err) {
       // A 502: the provider could not be reached, and the login was kept (spec §10.2).
-      toast.error(errorDetail(err))
+      toast.error(failureWords(err))
     } finally {
       setRemoving(null)
     }

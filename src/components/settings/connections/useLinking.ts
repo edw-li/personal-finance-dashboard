@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { ApiError, errorDetail } from '../../../api/client'
+import { ApiError } from '../../../api/client'
 import {
   createPlaidLinkToken,
   exchangePlaidToken,
@@ -12,6 +12,7 @@ import { useConfirm } from '../../feedback/confirm'
 import { useToast } from '../../ToastProvider'
 import { PlaidScriptError, openPlaidLink } from './plaidLink'
 import { markReturning, snaptradeReturnUrl } from './returning'
+import { failureWords } from './words'
 
 /** What the Add a login dialog hands over: which of its three choices, and whose login it is. */
 export type LoginChoice = 'bank' | 'investment' | 'snaptrade'
@@ -49,7 +50,7 @@ export function useLinking(reload: () => Promise<void>) {
     work()
       .catch((err: unknown) => {
         if (err instanceof PlaidScriptError) setScriptFailed(() => again)
-        else toast.error(errorDetail(err))
+        else toast.error(failureWords(err))
       })
       .finally(() => setLinking(null))
   }
@@ -94,7 +95,7 @@ export function useLinking(reload: () => Promise<void>) {
         const retry = await ask({
           anchor,
           title: 'You signed in, but the login was not saved',
-          body: `Reason: ${errorDetail(err)}. Starting over may use another Plaid login, so try saving again first.`,
+          body: `Reason: ${failureWords(err)}. Starting over may use another Plaid login, so try saving again first.`,
           confirmLabel: 'Try saving again',
           cancelLabel: 'Stop',
           tone: 'default',

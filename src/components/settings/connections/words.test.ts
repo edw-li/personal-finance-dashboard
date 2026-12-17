@@ -1,8 +1,10 @@
 import { afterEach, describe, expect, it } from 'vitest'
 import type { ConnectionOut, ConnectionsOverviewOut, CoverageRowOut, SyncRunOut } from '../../../api/connections'
+import { ApiError } from '../../../api/client'
 import { resetServerTodayForTests, setServerToday } from '../../../utils/productToday'
 import {
   consentWords,
+  failureWords,
   headSentence,
   mechanismWords,
   ruleWords,
@@ -161,5 +163,21 @@ describe('syncResult', () => {
       ok: false,
       text: 'The read stopped early.',
     })
+  })
+})
+
+describe('failureWords', () => {
+  it('says a coded failure in the server’s own sentence, even on a 502', () => {
+    const coded = new ApiError('Example Bank could not be reached. The login was kept.', 502, 'provider_unavailable')
+    expect(failureWords(coded)).toBe('Example Bank could not be reached. The login was kept.')
+    expect(failureWords(new ApiError('A read is already running.', 409, 'sync_busy'))).toBe('A read is already running.')
+  })
+
+  it('words everything else as the rest of the app does', () => {
+    // A proxy's own 502 carries no sentence written for the reader.
+    expect(failureWords(new ApiError('Bad Gateway', 502))).toBe('the server had a problem (HTTP 502)')
+    expect(failureWords(new ApiError('Request failed', 0))).toBe("you're offline or the server is unreachable")
+    expect(failureWords(new ApiError('That account is unknown.', 422))).toBe('That account is unknown.')
+    expect(failureWords(new ApiError('', 502, 'provider_unavailable'))).toBe('the server had a problem (HTTP 502)')
   })
 })
