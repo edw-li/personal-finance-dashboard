@@ -75,7 +75,16 @@ def nothing(_person, _start, _end):
     return dict.fromkeys(("pre_tax", "roth", "after_tax", "employer_match"), D("0"))
 
 
-def propose(accounts, *, prior=None, prior_as_of=DEC, feeds=(), rules=(), contributions=nothing):
+def propose(
+    accounts,
+    *,
+    prior=None,
+    prior_as_of=DEC,
+    feeds=(),
+    rules=(),
+    contributions=nothing,
+    awaiting=True,
+):
     return build_proposal(
         month=JAN,
         accounts=accounts,
@@ -84,6 +93,7 @@ def propose(accounts, *, prior=None, prior_as_of=DEC, feeds=(), rules=(), contri
         feeds=feeds,
         rules=rules,
         contributions=contributions,
+        awaiting=awaiting,
     )
 
 
@@ -277,6 +287,37 @@ def test_a_gone_account_or_a_login_needing_a_reconnect_simply_has_no_reading():
         D("10.00"),
         "No reading yet from Example Bank",
     )
+
+
+def test_a_missing_reading_is_said_only_while_one_may_still_arrive():
+    # Once the month's window has shut (or before it opens) "no reading yet" is not true and
+    # would sit on every month from before the account was linked. The row still falls
+    # through; a problem with a reading that did arrive is still said.
+    feeds = [
+        direct(100, 1, None),
+        direct(101, 1, reading(date(2027, 1, 2), "1.00", "EUR"), institution="Sample Bank"),
+        direct(102, 2, None),
+    ]
+    rows = by_id(
+        propose(
+            [acct(1), acct(2)],
+            prior={1: D("10.00"), 2: D("20.00")},
+            feeds=feeds,
+            awaiting=False,
+        )
+    )
+    assert (rows[1].source, rows[1].value) == ("carried", D("10.00"))
+    assert rows[1].note == "Sample Bank reports EUR, not US dollars"
+    assert (rows[2].source, rows[2].value, rows[2].note) == ("carried", D("20.00"), None)
+
+
+def test_a_split_without_its_reading_says_nothing_once_the_window_has_shut():
+    feed = split(200, [(1, "pre_tax"), (2, "employer_match")], None, institution="Example Plan")
+    prior = {1: D("100.00"), 2: D("50.00")}
+    shut = by_id(propose([acct(1), acct(2)], prior=prior, feeds=[feed], awaiting=False))
+    assert [(shut[i].source, shut[i].note) for i in (1, 2)] == [("carried", None)] * 2
+    still_open = by_id(propose([acct(1), acct(2)], prior=prior, feeds=[feed]))
+    assert still_open[1].note == "No reading yet from Example Plan"
 
 
 def test_a_rule_steps_last_months_value():

@@ -35,6 +35,7 @@ from app.models import (
     PaycheckProfile,
     SyncMonth,
 )
+from app.services import clock
 from app.services.connections.contributions import CONTRIBUTION_KINDS, contributions_between
 from app.services.connections.proposal import (
     AccountFact,
@@ -215,6 +216,8 @@ async def load_month_proposal(db: AsyncSession, month: date) -> MonthProposal:
         feeds=feeds,
         rules=rules,
         contributions=await _contributions(db),
+        # A reading can still arrive only from the 1st to the 10th of the month it is for.
+        awaiting=month <= clock.product_today() <= window_end(month),
     )
     return MonthProposal(
         month=month,

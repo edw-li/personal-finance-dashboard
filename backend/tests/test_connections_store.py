@@ -7,6 +7,7 @@ from datetime import date
 
 from app.limit_keys import LIMIT_401K_ELECTIVE
 from app.models import AccountRule, ContributionLimit, PaycheckProfile, Person, SyncMonth
+from app.services import clock
 from app.services.connections.contributions import contributions_between
 from app.services.connections.split import SplitInput, estimate_split
 from app.services.connections.store import load_month_proposal
@@ -223,3 +224,30 @@ async def test_a_split_is_priced_with_the_members_persons_paycheck(db, monkeypat
     )
     assert {pre.id: rows[pre.id].value, roth.id: rows[roth.id].value} == expected
     assert {rows[pre.id].source, rows[roth.id].source} == {"estimated"}
+
+
+async def test_a_missing_reading_is_named_only_while_the_window_is_open(db, monkeypatch):
+    """A missing reading is true news from the 1st to the 10th of the month it is about. Before
+    the month, after the window, and on every month from before the account was linked, the
+    row is simply carried."""
+    configure_plaid(monkeypatch)
+    checking = await account(db, "Everyday Checking")
+    await snapshot(db, DEC, {checking.id: "90.00"})
+    bank = await login(db, "item-1")
+    await external(db, bank, "acc-1", mode="direct", target=checking)
+    await db.commit()
+
+    async def note_on(day: date, month: date = JAN) -> str | None:
+        monkeypatch.setattr(clock, "product_today", lambda: day)
+        row = by_id(await load_month_proposal(db, month))[checking.id]
+        # Carried from December's snapshot, or nothing where the month before has none.
+        assert row.source == ("carried" if month == JAN else "none")
+        return row.note
+
+    waiting = "No reading yet from Example Bank"
+    assert await note_on(date(2026, 12, 31)) is None  # the month has not begun
+    assert await note_on(date(2027, 1, 1)) == waiting
+    assert await note_on(date(2027, 1, 10)) == waiting
+    assert await note_on(date(2027, 1, 11)) is None  # the window has shut
+    assert await note_on(date(2027, 1, 5), month=DEC) is None  # a month already past
+    assert await note_on(date(2027, 1, 5), month=date(2027, 2, 1)) is None  # one to come

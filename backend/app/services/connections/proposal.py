@@ -127,6 +127,13 @@ def _problem(feed: Feed) -> str | None:
     return None
 
 
+def _said(feed: Feed, problem: str, awaiting: bool) -> bool:
+    """Whether `problem` belongs in the row's note. A missing reading is said only while one
+    may still arrive: before the month's window opens or after it has shut, "no reading yet"
+    is not true, and it would sit on every month from before the account was linked."""
+    return awaiting or feed.reading is not None
+
+
 def _signed(feed: Feed) -> Decimal:
     assert feed.reading is not None
     return -feed.reading.balance if feed.invert_sign else feed.reading.balance
@@ -192,6 +199,7 @@ def build_proposal(
     feeds: Sequence[Feed],
     rules: Sequence[RuleFact],
     contributions: Callable[[int | None, date, date], Mapping[str, Decimal]],
+    awaiting: bool = True,
 ) -> list[ProposalRow]:
     """One row per active account that is not a derived parent, in `accounts` order.
 
@@ -203,6 +211,9 @@ def build_proposal(
     without one names itself in the row's `note`, and the note stays on whatever lower source
     the row falls to, so a row that was expected to be read is visible as such. A split's
     members carry the same notes when the split's reading is missing or unusable.
+
+    `awaiting` says the month's reading window is open today (the caller knows the day; this
+    module does not): only then is a missing reading named in a note.
     """
     parents = derived_parent_ids(accounts)
     persons = {account.id: account.person_id for account in accounts}
@@ -238,7 +249,7 @@ def build_proposal(
         notes: list[str] = []
 
         mine = direct.get(account.id, [])
-        problems = [p for p in (_problem(feed) for feed in mine) if p is not None]
+        problems = [(feed, p) for feed in mine if (p := _problem(feed)) is not None]
         if mine and not problems:
             rows.append(
                 ProposalRow(
@@ -251,7 +262,7 @@ def build_proposal(
                 )
             )
             continue
-        notes.extend(problems)
+        notes.extend(p for feed, p in problems if _said(feed, p, awaiting))
 
         estimated = None
         for feed in splits.get(account.id, []):
@@ -260,7 +271,7 @@ def build_proposal(
                 estimated = (feed, estimate[account.id])
                 break
             problem = _problem(feed)
-            if problem is not None:
+            if problem is not None and _said(feed, problem, awaiting):
                 notes.append(problem)
         note = "; ".join(_unique(notes)) or None
         if estimated is not None:

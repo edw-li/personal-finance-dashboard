@@ -415,7 +415,10 @@ In order, first match wins:
 1. **synced**: at least one external account points at it (`direct`, on a login that is not removed). The
    value is the sum of their readings for M, each negated when `invert_sign` is set. If any of them has no
    reading in the window, or reports a currency other than USD, the row is not synced and carries a note
-   ("No reading yet from {institution}", "{institution} reports {currency}, not US dollars").
+   ("No reading yet from {institution}", "{institution} reports {currency}, not US dollars"). The
+   missing-reading note is said only while a reading may still arrive, from the 1st to the 10th of M: on a
+   month already past, a month to come, or any month from before the account was linked, the row falls
+   through without it. A split's missing reading follows the same rule.
 2. **estimated**: it is a member of a split whose external account has a reading for M (§8.3).
 3. **rule**: it has a rule and last month has a value for it. `carry_forward` → last month's value;
    `monthly_step` → last month's value plus `amount`.
