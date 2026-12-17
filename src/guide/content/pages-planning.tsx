@@ -78,7 +78,7 @@ export const PLANNING_CARDS: GuideCard[] = [
         title: 'Pin and compare scenarios',
         where: 'Projection → Compare your scenarios',
         steps: [
-          'Under **Keep this scenario**, below the comparison table, type a label and press **Pin this scenario** — at most three, kept in this browser.',
+          'Under **Keep this scenario**, at the foot of the comparison card, type a label and press **Pin this scenario** — at most three, kept in this browser.',
           'Pinned runs join the chart and the comparison table; **Copy link** shares the live scenario.',
         ],
         to: '/projection',

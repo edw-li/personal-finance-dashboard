@@ -35,10 +35,10 @@ describe('Keep this scenario (2026-12-16 secondary tabs spec §7)', () => {
     expect(rule('.sandbox-pins > .drill-hint')).toContain('margin: 0 0 0 auto;')
   })
 
-  // Below 900px the preview card dissolves (display: contents) into the sticky summary and the
-  // details box; the footer lives in the details box, so the docked summary never grows.
-  it('keeps the footer out of the sticky summary at narrow widths', () => {
+  // Guards a precondition only: below 900px the preview card dissolves into the sticky summary and
+  // the details box, which is why the footer lives in the details box. The DOM test in
+  // SandboxPanel.test.tsx (the group is never inside .sandbox-summary) is the real guarantee.
+  it('still dissolves the preview card below 900px', () => {
     expect(CSS).toContain('.sandbox-workspace > .sandbox-preview { display: contents; }')
-    expect(CSS).not.toMatch(/\.sandbox-summary[^{]*\.sandbox-keep/)
   })
 })

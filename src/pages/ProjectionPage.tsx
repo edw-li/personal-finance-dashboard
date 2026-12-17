@@ -190,10 +190,12 @@ export default function ProjectionPage() {
               <CompareTable<ProjectionOut> rows={COMPARE_ROWS} baseline={sandbox.baseline} scenario={sandbox.result} valueOf={projectionValue}
                 pins={sandbox.pins.map((pin) => ({ id: pin.id, label: pin.label, result: sandbox.pinResults[pin.id] }))}
                 onUnpin={sandbox.unpin} caption="Headline figures — baseline against the live scenario and any pins" />
-              <KeepScenario sandbox={sandbox} />
-              {/* The assumptions' fine print closes the card (spec §12): the knobs column is controls
-                  only, and the sentences about entering them sit beside the figures they produce. */}
+              {/* The assumptions' fine print sits between the table and the footer (spec §12): the knobs
+                  column is controls only, and the sentences about entering them sit beside the figures
+                  they produce. The "Keep this scenario" footer closes the card, as it closes the other
+                  sandboxes' result cards (2026-12-16 secondary tabs spec §7). */}
               <ScenarioHints people={roster} vests={data.vests ?? null} />
+              <KeepScenario sandbox={sandbox} />
             </section>
           </LocalSectionPanel>
           <LocalSectionPanel state={sections} section="trend"><ProjectionTrendPanel startMonth={data.start_month} onPlan={() => sections.setSection('planning')} /></LocalSectionPanel>

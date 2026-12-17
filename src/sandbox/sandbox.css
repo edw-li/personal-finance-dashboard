@@ -71,9 +71,10 @@
   min-width: 0;
 }
 
+/* Source order matters (equal specificity): the first rule is for the limit hint inside the form,
+   the second, later one for the pinned count, a direct child, which sits at the bar's far end. */
 .sandbox-pins .drill-hint { margin: 0; }
 
-/* The pinned count sits at the bar's far end. */
 .sandbox-pins > .drill-hint {
   margin: 0 0 0 auto;
   white-space: nowrap;
