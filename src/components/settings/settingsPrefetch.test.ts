@@ -15,6 +15,7 @@ import type { SettingsSection } from './settingsPrefetch'
 // under test is WHICH loaders a hover starts, not what they return.
 vi.mock('../../api/assistant', () => ({ fetchAssistantSettings: vi.fn(async () => null) }))
 vi.mock('../../api/calendarFeed', () => ({ fetchFeedTokens: vi.fn(async () => []) }))
+vi.mock('../../api/connections', () => ({ fetchConnections: vi.fn(async () => null) }))
 vi.mock('../../api/coverage', () => ({ fetchCoverage: vi.fn(async () => null) }))
 vi.mock('../../api/household', () => ({ fetchHousehold: vi.fn(async () => null) }))
 vi.mock('../../api/lifecycle', () => ({
@@ -31,9 +32,11 @@ vi.mock('../../api/settings', () => ({ fetchAppSettings: vi.fn(async () => null)
 vi.mock('../../api/spending', () => ({ fetchCategories: vi.fn(async () => []) }))
 vi.mock('../../api/system', () => ({ fetchSystemStatus: vi.fn(async () => null) }))
 import { fetchAssistantSettings } from '../../api/assistant'
+import { fetchConnections } from '../../api/connections'
 import { fetchHousehold } from '../../api/household'
 import { fetchRestorePoints, fetchSnapshots } from '../../api/lifecycle'
 import { fetchLimits } from '../../api/limits'
+import { fetchAccounts } from '../../api/netWorth'
 import { fetchProfiles } from '../../api/paycheck'
 import { fetchAppSettings } from '../../api/settings'
 import { fetchSystemStatus } from '../../api/system'
@@ -110,6 +113,20 @@ describe('prefetchSection — a VISITED writer disqualifies its key', () => {
     expect(fetchSnapshots).toHaveBeenCalledTimes(1)
     expect(fetchRestorePoints).toHaveBeenCalledTimes(1)
     expect(WARM.restorePoints).toBe('restore-points')
+  })
+
+  // Account connections (2026-12-17 spec §11.7) reads its overview, the roster and the household.
+  it('primes Account connections’ three reads for Integrations, the roster and household only while Household is unopened', () => {
+    prefetchSection('integrations', NONE)
+    expect(fetchConnections).toHaveBeenCalledTimes(1)
+    expect(fetchAccounts).toHaveBeenCalledTimes(1)
+    expect(fetchHousehold).toHaveBeenCalledTimes(1)
+    resetWarmForTests()
+    vi.clearAllMocks()
+    prefetchSection('integrations', visited('household'))
+    expect(fetchConnections).toHaveBeenCalledTimes(1)
+    expect(fetchAccounts).not.toHaveBeenCalled()
+    expect(fetchHousehold).not.toHaveBeenCalled()
   })
 
   it('leaves /system unprimed for Data once Integrations has been open', () => {

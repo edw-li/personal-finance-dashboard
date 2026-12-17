@@ -99,6 +99,12 @@ describe('paletteRegistry', () => {
     expect(matchEntries('ics', entries)[0].to).toBe('/calendar')
   })
 
+  it('reaches the Account connections card as an anchored Settings section (2026-12-17 spec §11.7)', () => {
+    for (const query of ['account connections', 'plaid', 'snaptrade', 'reconnect']) {
+      expect(matchEntries(query, entries)[0]?.to, query).toBe('/settings#connections')
+    }
+  })
+
   it('an empty query returns everything static, recents first', () => {
     const all = matchEntries('', entries, ['action:add-dividend'])
     expect(all[0].id).toBe('action:add-dividend')
