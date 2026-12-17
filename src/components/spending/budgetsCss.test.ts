@@ -54,6 +54,28 @@ describe('bullet meters (budgets.css; secondary tabs §6.1)', () => {
   })
 })
 
+// 2026-12-16 secondary tabs §6.2: the selection carries. jsdom draws none of this.
+describe('the selection carries (budgets.css; secondary tabs §6.2)', () => {
+  it('glides the marker on --t-glide only once it has been placed, behind the rows', () => {
+    expect(CSS).toMatch(/\.budget-marker \{[^}]*position: absolute;[^}]*z-index: -1;[^}]*background: var\(--accent-wash\);[^}]*box-shadow: inset 3px 0 var\(--accent\);/)
+    expect(CSS).toContain('.budget-marker[data-placed] { transition: transform var(--t-glide) var(--ease-out), height var(--t-glide) var(--ease-out); }')
+    expect(CSS).toMatch(/\.budget-rows\.has-marker \{[^}]*position: relative;[^}]*isolation: isolate;/)
+  })
+
+  it('tweens the inspector’s month bars on the enter token', () => {
+    expect(CSS).toMatch(/\.category-track i \{[^}]*transition: width var\(--t-enter\) var\(--ease-out\);/)
+  })
+
+  it('cross-fades on the xfade token, only where motion is welcome', () => {
+    expect(CSS).toMatch(/@media \(prefers-reduced-motion: no-preference\) \{ \.is-crossfading \{ animation: category-crossfade var\(--t-xfade\) var\(--ease-out\); \} \}/)
+    expect(CSS).toContain('@keyframes category-crossfade { from { opacity: 0; } }')
+  })
+
+  it('gives the rolling headline figure the box its two layers share', () => {
+    expect(CSS).toContain('.category-history strong:has(> .figure-ink) { position: relative; }')
+  })
+})
+
 describe('the budget editor in its dialog (budgets.css; 2026-12-09 dialog surfaces spec #13)', () => {
   // Its own box drew the editor's edge under its row. In the dialog the dialog is the frame, and a box
   // inside it would be a second one (dialog.css drops a form inset's the same way). Two classes, so it

@@ -290,6 +290,24 @@
 .budget-entry:has(.category-history) { scroll-margin-top: calc(var(--sticky-inset, 0px) + .75rem); }
 .budget-entry > .category-history { margin-bottom: .75rem; }
 .budget-workspace .budget-row { padding-block: .55rem; border-bottom: 1px solid var(--border); }
+/* The selection's marker (2026-12-16 secondary tabs §6.2): the selected row's wash with a 3px accent edge
+   at the list's left, one element that glides from row to row. Behind the rows (its own stacking
+   context), so the wash never tints their ink; the rows step in from the edge it draws. The card sets
+   its height and place. --t-glide is zeroed under reduced motion, so there it lands at once. */
+.budget-rows.has-marker { position: relative; isolation: isolate; }
+.budget-rows.has-marker .budget-row { padding-inline: .75rem .5rem; }
+.budget-marker {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: -1;
+  border-radius: 4px;
+  background: var(--accent-wash);
+  box-shadow: inset 3px 0 var(--accent);
+  pointer-events: none;
+}
+.budget-marker[data-placed] { transition: transform var(--t-glide) var(--ease-out), height var(--t-glide) var(--ease-out); }
 .budget-inspect { background: none; border: none; font: inherit; font-size: .85rem; padding: .25rem 0; text-align: left; cursor: pointer; }
 .budget-inspect:hover, .budget-inspect:is([aria-pressed="true"], [aria-expanded="true"]) { color: var(--accent); text-decoration: underline; text-underline-offset: 3px; }
 .budget-gap { display: block; font-family: var(--font-sans,inherit); color: var(--text); margin-bottom: 2px; }
@@ -297,13 +315,22 @@
 .category-history { padding: 1rem; min-width: 0; border: 1px solid var(--border); border-radius: 10px; font-size: .85rem; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
 .category-history h3 { margin: 0 0 8px; font-size: .94rem; font-weight: 600; }
 .category-history strong { display: inline-block; margin-right: .5rem; font-size: 1.32rem; font-weight: 600; }
+/* The headline figure rolls between selections (secondary tabs §6.2, RollingFigure): the figure is the box
+   its picture and its transparent string share, as a stat tile's is. */
+.category-history strong:has(> .figure-ink) { position: relative; }
+/* The title and the notes cross-fade as the selection changes (useCrossFade restarts the animation).
+   Only where motion is welcome: under reduced motion they change at once. */
+@media (prefers-reduced-motion: no-preference) { .is-crossfading { animation: category-crossfade var(--t-xfade) var(--ease-out); } }
+@keyframes category-crossfade { from { opacity: 0; } }
 .category-history .drill-hint { margin: 4px 0; }
 .category-series { margin: .85rem 0; }
 .category-series > * { display: grid; width: 100%; grid-template-columns: max-content minmax(20px, 1fr) max-content; gap: .55rem; align-items: center; padding: 6px 4px; font: inherit; font-size: .78rem; background: none; color: var(--muted); border: 0; border-radius: 4px; }
 .category-series button { cursor: pointer; }
 .category-series > :is(.current, [aria-pressed="true"]), .category-series button:hover { color: var(--text); background: var(--surface-2); }
 .category-track, .category-track i { display: block; height: 6px; border-radius: 2px; }
-.category-track i { background: var(--accent); opacity: .52; }
+/* The bars are the same elements from one selection to the next, so a new category's months tween to
+   their lengths (secondary tabs §6.2); --t-enter is zeroed under reduced motion. */
+.category-track i { background: var(--accent); opacity: .52; transition: width var(--t-enter) var(--ease-out); }
 .category-series > :is(.current, [aria-pressed="true"]) i { opacity: 1; }
 .category-actions { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; }
 .category-actions:empty { display: none; }

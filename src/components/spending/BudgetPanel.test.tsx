@@ -1105,3 +1105,91 @@ it('limits the list to five measured entries, keeping every category and droppin
     rect.mockRestore()
   }
 })
+
+// 2026-12-16 secondary tabs §6.2: the selection carries. jsdom has no layout, so the rows' offsets are
+// given; the glide itself is budgets.css's (budgetsCss.test.ts).
+describe('the selection carries (secondary tabs §6.2)', () => {
+  const both = { ...matrix, series: matrix.series.map(s => s.category_id === 2 ? { ...s, budgets: [null, '1800.00'] } : s) }
+  // Rent is over by most, so it lists first: Rent at 0, 48px tall; Food under it, 56px tall.
+  function layOut() {
+    const place = (el: HTMLElement) => el.classList.contains('budget-entry')
+      ? (el.dataset.budgetCategory === '2' ? { top: 0, height: 48 } : { top: 48, height: 56 })
+      : { top: 0, height: 0 }
+    const top = vi.spyOn(HTMLElement.prototype, 'offsetTop', 'get').mockImplementation(function (this: HTMLElement) { return place(this).top })
+    const height = vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockImplementation(function (this: HTMLElement) { return place(this).height })
+    return () => { top.mockRestore(); height.mockRestore() }
+  }
+
+  it('stands a marker on the selected row, placed at once, and glides it to the next one', () => {
+    const restore = layOut()
+    try {
+      render(<AsInTheApp><BudgetPanel matrix={both} monthIndex={1} onBudgetsChanged={onBudgetsChanged} /></AsInTheApp>)
+      const list = document.querySelector('.budget-rows') as HTMLElement
+      const marker = list.querySelector('.budget-marker') as HTMLElement
+      expect(list.classList.contains('has-marker')).toBe(true)
+      expect(marker.getAttribute('aria-hidden')).toBe('true')
+      expect(marker.style.transform).toBe('translateY(0px)')
+      expect(marker.style.height).toBe('48px')
+      // The first placement is where the marker lives, not a move: no glide.
+      expect(marker.hasAttribute('data-placed')).toBe(false)
+      fireEvent.click(screen.getByRole('button', { name: 'Food' }))
+      expect(marker.style.transform).toBe('translateY(48px)')
+      expect(marker.style.height).toBe('56px')
+      expect(marker.hasAttribute('data-placed')).toBe(true)
+      // The list of rows without a budget selects nothing, and has no marker.
+      expect(document.querySelectorAll('.budget-marker')).toHaveLength(1)
+    } finally {
+      restore()
+    }
+  })
+
+  it('re-measures when the listed rows change under the selection', () => {
+    let restore = layOut()
+    try {
+      const { rerender } = render(<AsInTheApp><BudgetPanel matrix={both} monthIndex={1} selectedCategory={1} onBudgetsChanged={onBudgetsChanged} /></AsInTheApp>)
+      const marker = document.querySelector('.budget-marker') as HTMLElement
+      expect(marker.style.transform).toBe('translateY(48px)')
+      // Rent's budget ends: Food is listed alone, and now first.
+      restore()
+      const top = vi.spyOn(HTMLElement.prototype, 'offsetTop', 'get').mockReturnValue(0)
+      restore = () => top.mockRestore()
+      rerender(<AsInTheApp><BudgetPanel matrix={matrix} monthIndex={1} selectedCategory={1} onBudgetsChanged={onBudgetsChanged} /></AsInTheApp>)
+      expect(marker.isConnected).toBe(true)
+      expect(marker.style.transform).toBe('translateY(0px)')
+    } finally {
+      restore()
+    }
+  })
+
+  it('draws no marker in the narrow layout, where the detail opens inside its row', () => {
+    vi.stubGlobal('matchMedia', (query: string) => ({ matches: query.includes('max-width: 1100px') }))
+    try {
+      render(<AsInTheApp><BudgetPanel matrix={both} monthIndex={1} onBudgetsChanged={onBudgetsChanged} /></AsInTheApp>)
+      fireEvent.click(screen.getByRole('button', { name: 'Food' }))
+      expect(document.querySelector('.budget-marker')).toBeNull()
+      expect(document.querySelector('.budget-rows.has-marker')).toBeNull()
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
+  it('keeps the inspector’s month bars and headline as the same elements, so they can travel', () => {
+    render(<AsInTheApp><BudgetPanel matrix={both} monthIndex={1} onBudgetsChanged={onBudgetsChanged} /></AsInTheApp>)
+    const detail = screen.getByLabelText('Category detail')
+    const bars = Array.from(detail.querySelectorAll<HTMLElement>('.category-track i'))
+    const headline = detail.querySelector('strong') as HTMLElement
+    expect(bars.map(bar => bar.style.width)).toEqual(['100%', '100%']) // Rent: 2,000 both months
+    expect(headline.textContent).toBe('$2,000.00')
+    fireEvent.click(screen.getByRole('button', { name: 'Food' }))
+    const after = Array.from(detail.querySelectorAll<HTMLElement>('.category-track i'))
+    expect(after).toHaveLength(2)
+    after.forEach((bar, i) => expect(bar).toBe(bars[i]))
+    expect(after.map(bar => bar.style.width)).toEqual(['66.66666666666666%', '100%']) // Food: 300, 450
+    expect(screen.getByLabelText('Category detail')).toBe(detail)
+    expect(detail.querySelector('strong')).toBe(headline)
+    // The figure rolls: its picture is drawn, its one string read.
+    expect(headline.querySelector('.figure-ink')).not.toBeNull()
+    expect(headline.textContent).toBe('$450.00')
+    expect(within(detail).getByText('$50.00 over budget')).toBeTruthy()
+  })
+})

@@ -116,9 +116,41 @@ function BudgetRows({ children, label, selected, inline }: {
     }
   }, [capped, order, selected, inline])
 
+  // The selection's marker (2026-12-16 secondary tabs §6.2): side by side only — in the narrow layout the
+  // detail opens inside its row instead. One bar for the list, measured from the selected entry and
+  // re-measured on a new selection, a new list and any resize; budgets.css glides it between rows.
+  const marked = selected !== undefined && !inline
+  const markerRef = useRef<HTMLSpanElement>(null)
+  // The FIRST placement is where the marker lives, not a move (LocalSectionNav's idiom): data-placed goes
+  // on from the second placement, and the glide hangs on that attribute. A new month or order remounts
+  // the list (its key), so the marker lands there without travelling.
+  const placedRef = useRef(false)
+  useLayoutEffect(() => {
+    const box = ref.current
+    if (!marked || box === null) return
+    const place = () => {
+      const marker = markerRef.current
+      const entry = box.querySelector<HTMLElement>(`.budget-entry[data-budget-category="${selected}"]`)
+      if (marker === null || entry === null) return
+      if (placedRef.current) marker.dataset.placed = ''
+      marker.style.height = `${entry.offsetHeight}px`
+      marker.style.transform = `translateY(${entry.offsetTop}px)`
+      placedRef.current = true
+    }
+    place()
+    // Wrapped names, the density and the window's width all move rows without a new selection.
+    // Guarded for jsdom and old browsers: without it the marker waits for the next selection.
+    const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(() => place())
+    observer?.observe(box)
+    for (const entry of box.querySelectorAll('.budget-entry')) observer?.observe(entry)
+    return () => observer?.disconnect()
+  }, [marked, selected, order])
+
   return (
-    <div ref={ref} className="budget-rows" role={capped ? 'region' : undefined}
+    <div ref={ref} className={marked ? 'budget-rows has-marker' : 'budget-rows'} role={capped ? 'region' : undefined}
       aria-label={capped ? label : undefined} tabIndex={capped ? 0 : undefined}>
+      {/* Decorative: the name's aria-pressed already says which row is selected. */}
+      {marked && <span ref={markerRef} className="budget-marker" aria-hidden="true" />}
       {children}
     </div>
   )
