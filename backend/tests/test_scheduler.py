@@ -1,13 +1,24 @@
-from datetime import date, datetime
+import logging
+from datetime import UTC, date, datetime
 from zoneinfo import ZoneInfo
 
+import pytest
 from apscheduler.triggers.cron import CronTrigger
+from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from app.models import AppSetting
+from app.services import clock
+from app.services.connections.runs import record_run
 from app.services.scheduler import (
+    CATCHUP_DELAY_SECONDS,
+    CONNECTIONS_CATCHUP_JOB_ID,
+    CONNECTIONS_CRON,
+    CONNECTIONS_JOB_ID,
     DEFAULT_PRICE_REFRESH_CRON,
     SCHEDULER_TIMEZONE,
+    build_connections_trigger,
     build_trigger,
+    get_connections_next_run_time,
     get_next_run_time,
     is_scheduler_running,
     missed_todays_run,
@@ -150,3 +161,134 @@ def test_snapshot_catch_up_uses_the_shared_missed_run_rule():
     assert missed_todays_run(trigger, None, after_fire) is True
     assert missed_todays_run(trigger, datetime(2026, 9, 4, 23, 31, tzinfo=tz), after_fire) is False
     assert missed_todays_run(trigger, None, before_fire) is False
+
+
+# --- the daily account read (2026-12-17 account connections spec §7) ----------------------
+
+
+@pytest.fixture
+async def started(engine, db, monkeypatch):
+    """start_scheduler for real, its sessions on the test database, shut down afterwards. The
+    product clock is pinned, so the catch-up rule answers for a known moment."""
+    import app.database
+    from app.services import scheduler as scheduler_module
+
+    monkeypatch.setattr(
+        app.database, "SessionLocal", async_sessionmaker(engine, expire_on_commit=False)
+    )
+    monkeypatch.setattr(scheduler_module, "_scheduler", None)
+    handles = []
+
+    async def start(now: datetime):
+        monkeypatch.setattr(clock, "product_now", lambda: now)
+        handle = await scheduler_module.start_scheduler()
+        handles.append(handle)
+        return handle
+
+    yield start
+    for handle in handles:
+        handle.shutdown(wait=False)
+
+
+PT = ZoneInfo(SCHEDULER_TIMEZONE)
+
+
+def test_the_account_read_fires_every_day_at_six_in_the_product_zone():
+    assert (CONNECTIONS_CRON, CONNECTIONS_JOB_ID) == ("0 6 * * *", "connections_sync")
+    trigger = build_connections_trigger()
+    first = trigger.get_next_fire_time(None, datetime(2027, 1, 2, 5, 0, tzinfo=PT))
+    assert first == datetime(2027, 1, 2, 6, 0, tzinfo=PT)
+    # Every day: a Sunday fires too.
+    sunday = trigger.get_next_fire_time(None, datetime(2027, 1, 3, 7, 0, tzinfo=PT))
+    assert sunday == datetime(2027, 1, 4, 6, 0, tzinfo=PT)
+
+
+def test_the_account_read_has_no_next_run_without_a_scheduler():
+    assert get_connections_next_run_time() is None
+
+
+async def test_the_scheduler_registers_the_account_read_with_its_options(started):
+    handle = await started(datetime(2027, 1, 4, 5, 0, tzinfo=PT))  # before 06:00: no catch-up
+    job = handle.get_job(CONNECTIONS_JOB_ID)
+    assert job is not None
+    assert (job.coalesce, job.max_instances, job.misfire_grace_time) == (True, 1, 3600)
+    assert str(job.trigger.timezone) == SCHEDULER_TIMEZONE
+    assert job.kwargs == {}  # the default label: "scheduled"
+    assert handle.get_job(CONNECTIONS_CATCHUP_JOB_ID) is None
+    assert get_connections_next_run_time() == job.next_run_time
+    # APScheduler computes it from the real clock, not the pinned one: only the time is known.
+    assert (job.next_run_time.hour, job.next_run_time.minute) == (6, 0)
+
+
+async def test_a_boot_after_a_missed_read_catches_up_once(started):
+    handle = await started(datetime(2027, 1, 4, 9, 0, tzinfo=PT))  # past 06:00, nothing ran
+    catch_up = handle.get_job(CONNECTIONS_CATCHUP_JOB_ID)
+    assert catch_up is not None
+    assert catch_up.kwargs == {"trigger_label": "catch_up"}
+    assert catch_up.next_run_time == datetime(2027, 1, 4, 9, 0, CATCHUP_DELAY_SECONDS, tzinfo=PT)
+
+
+async def test_a_boot_after_todays_read_ran_does_not_catch_up(started, db):
+    await record_run(
+        db,
+        {
+            "at": datetime(2027, 1, 4, 14, 0, 5, tzinfo=UTC).isoformat(),  # 06:00:05 PT
+            "trigger": "scheduled",
+            "ok": True,
+            "duration_ms": 10,
+            "connections": [],
+            "month": None,
+            "error": None,
+        },
+    )
+    await db.commit()
+    handle = await started(datetime(2027, 1, 4, 9, 0, tzinfo=PT))
+    assert handle.get_job(CONNECTIONS_JOB_ID) is not None
+    assert handle.get_job(CONNECTIONS_CATCHUP_JOB_ID) is None
+
+
+async def test_the_job_reads_through_run_sync_with_its_trigger(engine, db, monkeypatch):
+    import app.database
+    from app.services import scheduler as scheduler_module
+    from app.services.connections import sync
+
+    monkeypatch.setattr(
+        app.database, "SessionLocal", async_sessionmaker(engine, expire_on_commit=False)
+    )
+    triggers = []
+
+    async def run_sync(session, *, trigger, actor=None):
+        triggers.append((trigger, actor))
+        return {"trigger": trigger, "ok": True, "connections": []}
+
+    monkeypatch.setattr(sync, "run_sync", run_sync)
+    await scheduler_module._connections_job()
+    await scheduler_module._connections_job(trigger_label="catch_up")
+    assert triggers == [("scheduled", None), ("catch_up", None)]
+
+
+async def test_a_failing_read_is_logged_by_class_name_and_never_raised(
+    engine, db, monkeypatch, caplog
+):
+    import app.database
+    from app.services import scheduler as scheduler_module
+    from app.services.connections import sync
+
+    monkeypatch.setattr(
+        app.database, "SessionLocal", async_sessionmaker(engine, expire_on_commit=False)
+    )
+
+    async def broken(session, *, trigger, actor=None):
+        raise RuntimeError("access-sandbox-secret-text")
+
+    async def busy(session, *, trigger, actor=None):
+        raise sync.SyncBusy()
+
+    caplog.set_level(logging.DEBUG)
+    monkeypatch.setattr(sync, "run_sync", broken)
+    await scheduler_module._connections_job()  # does not raise
+    monkeypatch.setattr(sync, "run_sync", busy)
+    await scheduler_module._connections_job()
+    assert "RuntimeError" in caplog.text
+    assert "access-sandbox-secret-text" not in caplog.text
+    assert "already running" in caplog.text

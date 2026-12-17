@@ -26,14 +26,19 @@ logger = logging.getLogger(__name__)
 __all__ = [
     "CATCHUP_DELAY_SECONDS",
     "CATCHUP_JOB_ID",
+    "CONNECTIONS_CATCHUP_JOB_ID",
+    "CONNECTIONS_CRON",
+    "CONNECTIONS_JOB_ID",
     "DEFAULT_PRICE_REFRESH_CRON",
     "JOB_ID",
     "SCHEDULER_TIMEZONE",
     "SNAPSHOT_CATCHUP_JOB_ID",
     "SNAPSHOT_CRON",
     "SNAPSHOT_JOB_ID",
+    "build_connections_trigger",
     "build_snapshot_trigger",
     "build_trigger",
+    "get_connections_next_run_time",
     "get_next_run_time",
     "is_scheduler_running",
     "missed_todays_run",
@@ -58,6 +63,13 @@ CATCHUP_DELAY_SECONDS = 10
 SNAPSHOT_CRON = "30 23 * * *"
 SNAPSHOT_JOB_ID = "snapshot_nightly"
 SNAPSHOT_CATCHUP_JOB_ID = "snapshot_nightly_catchup"
+
+# The daily account read (2026-12-17 account connections spec §7): every day at 06:00 in the
+# product zone, before the market opens, so a brokerage's value is the prior close and the 1st's
+# reading is ready for the automatic month record.
+CONNECTIONS_CRON = "0 6 * * *"
+CONNECTIONS_JOB_ID = "connections_sync"
+CONNECTIONS_CATCHUP_JOB_ID = "connections_sync_catchup"
 
 # The running scheduler, if any — set by start_scheduler, read by the accessors below.
 _scheduler: AsyncIOScheduler | None = None
@@ -85,12 +97,24 @@ def build_snapshot_trigger() -> CronTrigger:
     return CronTrigger.from_crontab(SNAPSHOT_CRON, timezone=SCHEDULER_TIMEZONE)
 
 
+def build_connections_trigger() -> CronTrigger:
+    return CronTrigger.from_crontab(CONNECTIONS_CRON, timezone=SCHEDULER_TIMEZONE)
+
+
 def get_next_run_time() -> datetime | None:
     """When the scheduled refresh next fires — None when no scheduler is running (tests,
     SCHEDULER_ENABLED=0) or the job is somehow gone."""
     if _scheduler is None:
         return None
     job = _scheduler.get_job(JOB_ID)
+    return job.next_run_time if job is not None else None
+
+
+def get_connections_next_run_time() -> datetime | None:
+    """When the daily account read next fires; None when no scheduler is running."""
+    if _scheduler is None:
+        return None
+    job = _scheduler.get_job(CONNECTIONS_JOB_ID)
     return job.next_run_time if job is not None else None
 
 
@@ -159,14 +183,53 @@ async def _snapshot_job(trigger_label: str = "scheduled") -> None:
         await run_snapshot_job(db, now=datetime.now(UTC), trigger=trigger_label)
 
 
+async def _connections_job(trigger_label: str = "scheduled") -> None:
+    """The daily account read. With nothing configured and no logins, run_sync does nothing at
+    all. A failure is one run's problem (spec §3.8): it is logged by its class name only, since
+    the text of an unexpected exception can quote a token or a request, and never reaches the
+    scheduler."""
+    # Deferred imports, like _refresh_job: keep app import time (and pytest collection) lean.
+    # The module, not the function: a test replaces run_sync on it.
+    from app.database import SessionLocal
+    from app.services.connections import sync
+
+    try:
+        async with SessionLocal() as db:
+            record = await sync.run_sync(db, trigger=trigger_label)
+    except sync.SyncBusy:
+        logger.info("%s account read skipped: a read is already running", trigger_label)
+        return
+    except Exception as exc:
+        logger.error("%s account read failed (%s)", trigger_label, type(exc).__name__)
+        return
+    read = sum(1 for entry in record.get("connections", []) if entry.get("ok"))
+    logger.info(
+        "%s account read: %d of %d logins read",
+        trigger_label,
+        read,
+        len(record.get("connections", [])),
+    )
+
+
+def _parse_at(record: dict | None) -> datetime | None:
+    if record is None or not isinstance(record.get("at"), str):
+        return None
+    try:
+        return datetime.fromisoformat(record["at"])
+    except ValueError:
+        return None
+
+
 async def start_scheduler() -> AsyncIOScheduler:
     global _scheduler
     from app.database import SessionLocal
+    from app.services.connections.runs import read_last_run
     from app.services.price_service import read_last_refresh
 
     async with SessionLocal() as db:
         cron = await read_cron_setting(db)
         last = await read_last_refresh(db)
+        last_connections_at = _parse_at(await read_last_run(db))
     trigger = build_trigger(cron)
     scheduler = AsyncIOScheduler(timezone=SCHEDULER_TIMEZONE)
     scheduler.add_job(
@@ -182,12 +245,7 @@ async def start_scheduler() -> AsyncIOScheduler:
     )
     # Catch up a fire this boot slept through (or a first boot that never ran): one
     # dated job a few seconds out, so boot itself never blocks on Yahoo.
-    last_run_at: datetime | None = None
-    if last is not None and isinstance(last.get("at"), str):
-        try:
-            last_run_at = datetime.fromisoformat(last["at"])
-        except ValueError:
-            last_run_at = None
+    last_run_at = _parse_at(last)
     now = clock.product_now()
     if missed_todays_run(trigger, last_run_at, now):
         scheduler.add_job(
@@ -198,6 +256,29 @@ async def start_scheduler() -> AsyncIOScheduler:
             kwargs={"trigger_label": "scheduled (catch-up)"},
         )
         logger.info("catching up today's missed price refresh")
+    # Always added: with no provider configured and no logins the job does nothing, and a key
+    # added to the environment later needs only a restart, never a code change.
+    connections_trigger = build_connections_trigger()
+    scheduler.add_job(
+        _connections_job,
+        trigger=connections_trigger,
+        id=CONNECTIONS_JOB_ID,
+        coalesce=True,
+        max_instances=1,
+        misfire_grace_time=3600,
+    )
+    # The price refresh's catch-up, keyed on the last run record: a boot after 06:00 with no
+    # read today reads a few seconds in, so a restart spanning 06:00 on the 1st still records
+    # the month.
+    if missed_todays_run(connections_trigger, last_connections_at, now):
+        scheduler.add_job(
+            _connections_job,
+            trigger="date",
+            run_date=now + timedelta(seconds=CATCHUP_DELAY_SECONDS),
+            id=CONNECTIONS_CATCHUP_JOB_ID,
+            kwargs={"trigger_label": "catch_up"},
+        )
+        logger.info("catching up today's missed account read")
     if settings.snapshot_enabled:
         from app.services.snapshot_store import latest_snapshot_run_at
 
@@ -227,4 +308,5 @@ async def start_scheduler() -> AsyncIOScheduler:
     scheduler.start()
     _scheduler = scheduler
     logger.info("price refresh scheduled: %r (%s)", cron, SCHEDULER_TIMEZONE)
+    logger.info("account read scheduled: %r (%s)", CONNECTIONS_CRON, SCHEDULER_TIMEZONE)
     return scheduler
