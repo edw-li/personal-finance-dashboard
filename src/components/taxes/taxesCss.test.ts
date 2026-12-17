@@ -224,10 +224,46 @@ describe('the Will I owe? card (taxes.css)', () => {
     expect(CSS).toContain('.wio-barline { position: relative; }')
   })
 
+  // Browser pass on live data: at a 1024px page the card was 735px wide but the verdict block, the
+  // action card and the bar were 824px, and at 390 they were 824px against a 351px card. The
+  // reconciliation table's min-content width climbed through .wio, a grid with no column template,
+  // whose grid items keep min-width: auto. Every level down to .recon-scroll must be able to shrink,
+  // so the table scrolls inside its section instead of pushing the card sideways.
+  it('lets every level of the card shrink, so the reconciliation table scrolls inside its section', () => {
+    expect(CSS).toContain('.wio { display: grid; grid-template-columns: minmax(0, 1fr); gap: 1.1rem; margin-top: .35rem; }')
+    expect(CSS).toContain('.wio > * { min-width: 0; }')
+    expect(CSS).toContain('.wio-answer > * { min-width: 0; }')
+    expect(CSS).toContain('.wio-recon { min-width: 0;')
+    expect(CSS).toContain('.recon-scroll { overflow-x: auto; }')
+  })
+
   it('stacks the split’s legs on the verdict column’s own width, not the page’s', () => {
     expect(CSS).toContain('.wio-verdict-block { min-width: 0; container: wio-verdict / inline-size; }')
-    expect(CSS).toContain('@container wio-verdict (width < 520px) { .wio-legs { grid-template-columns: minmax(0, 1fr); } }')
+    expect(CSS).toContain('@container wio-verdict (width < 620px) { .wio-legs { grid-template-columns: minmax(0, 1fr); } }')
+    expect(CSS).not.toContain('@container wio-verdict (width < 520px)')
     expect(CSS).not.toMatch(/@container page \(width < 560px\) \{ \.wio-legs/)
+  })
+
+  // Side by side, the legs share five rows (title, verdict, harbor label, bar, legend) so both bars
+  // sit at one height even when only one leg has a harbor label or its label wraps further.
+  it('lines the side-by-side legs’ bars up on shared rows, where subgrid is supported', () => {
+    expect(CSS).toContain(
+      '@supports (grid-template-rows: subgrid) { @container wio-verdict (width >= 620px) { ' +
+        '.wio-legs { grid-template-rows: repeat(5, auto); row-gap: 0; } ' +
+        '.wio-leg { display: grid; grid-row: span 5; grid-template-rows: subgrid; } ' +
+        '.wio-leg > .wio-track { display: grid; grid-row: 3 / span 3; grid-template-rows: subgrid; } ' +
+        '.wio-leg .wio-tick-label { grid-row: 1; align-self: end; } ' +
+        '.wio-leg .wio-barline { grid-row: 2; } ' +
+        '.wio-leg .wio-legend { grid-row: 3; align-self: start; } } }',
+    )
+  })
+
+  // The refined theme's `:is(.refined-page, .dialog) .data-table th` (0,2,1) out-ranked a plain
+  // `.recon-person th` (0,1,1), so the person header lost its eyebrow face in the browser.
+  it('sets the person header as a small uppercase eyebrow that out-ranks the refined table header', () => {
+    expect(CSS).toContain('.recon-table tr.recon-person th { padding-top: 10px; text-align: left; font-size: .7rem; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; color: var(--muted); }')
+    expect(CSS).toContain('.recon-table tr.recon-person .recon-person-detail { margin-left: .6rem; font-weight: 400; letter-spacing: 0; text-transform: none; }')
+    expect(CSS).not.toMatch(/(^|\} )\.recon-person th \{/)
   })
 
   it('draws the tax effect as a diverging bar, half a cell each way from the axis', () => {

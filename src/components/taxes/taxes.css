@@ -692,12 +692,18 @@ form.bracket-person {
   overflow-wrap: anywhere;
 }
 
-.wio { display: grid; gap: 1.1rem; margin-top: .35rem; }
+/* Every level between the card and .recon-scroll can shrink: a grid item keeps min-width: auto,
+   so without these the reconciliation table's min-content width climbed through .wio and pushed
+   the verdict, the action card and the bar past the card's edge (824px in a 735px card at a 1024px
+   page, in a 351px card at 390). The table scrolls inside its section instead. */
+.wio { display: grid; grid-template-columns: minmax(0, 1fr); gap: 1.1rem; margin-top: .35rem; }
+.wio > * { min-width: 0; }
 .wio details.withholding-method { margin: 0; }
 
 /* The answer | the action. One column with no action, and under a 760px container. */
 .wio-answer { display: grid; grid-template-columns: minmax(0, 1fr); gap: 1.6rem; align-items: start; }
 .wio-answer:has(> .wio-act) { grid-template-columns: minmax(0, 1fr) 372px; }
+.wio-answer > * { min-width: 0; }
 @container page (width < 760px) {
   .wio-answer:has(> .wio-act) { grid-template-columns: minmax(0, 1fr); }
 }
@@ -746,8 +752,22 @@ form.bracket-person {
   color: var(--text);
 }
 .wio-leg .wio-fig { font-size: 1.7rem; }
-@container wio-verdict (width < 520px) {
+@container wio-verdict (width < 620px) {
   .wio-legs { grid-template-columns: minmax(0, 1fr); }
+}
+/* Side by side, the legs share five rows — title, verdict, harbor label, bar, legend — so both bars
+   sit at one height when only one leg has a harbor label, or one label wraps further. The label,
+   bar and legend name their rows, so a leg without a harbor keeps its label row empty. Without
+   subgrid the legs fall back to plain flow. */
+@supports (grid-template-rows: subgrid) {
+  @container wio-verdict (width >= 620px) {
+    .wio-legs { grid-template-rows: repeat(5, auto); row-gap: 0; }
+    .wio-leg { display: grid; grid-row: span 5; grid-template-rows: subgrid; }
+    .wio-leg > .wio-track { display: grid; grid-row: 3 / span 3; grid-template-rows: subgrid; }
+    .wio-leg .wio-tick-label { grid-row: 1; align-self: end; }
+    .wio-leg .wio-barline { grid-row: 2; }
+    .wio-leg .wio-legend { grid-row: 3; align-self: start; }
+  }
 }
 
 /* The year's tax as one track: solid = withheld so far, dim = still to come (the pace-meter
@@ -864,6 +884,7 @@ form.bracket-person {
    is the warn register — the amber rule on the row's first cell — and a hidden word, never colour
    alone. */
 .wio-recon {
+  min-width: 0;
   padding: .7rem .85rem .6rem;
   border: 1px solid var(--border);
   border-radius: 8px;
@@ -893,7 +914,9 @@ form.bracket-person {
 .recon-source,
 .recon-detail { font-size: .72rem; color: var(--muted); }
 .recon-detail { display: block; }
-.recon-person th {
+/* The person header out-ranks the refined theme's `:is(.refined-page, .dialog) .data-table th`
+   (0,2,1): the name a small uppercase eyebrow, the paycheck detail after it in normal case. */
+.recon-table tr.recon-person th {
   padding-top: 10px;
   text-align: left;
   font-size: .7rem;
@@ -902,7 +925,7 @@ form.bracket-person {
   text-transform: uppercase;
   color: var(--muted);
 }
-.recon-person-detail { margin-left: .6rem; font-weight: 400; letter-spacing: 0; text-transform: none; }
+.recon-table tr.recon-person .recon-person-detail { margin-left: .6rem; font-weight: 400; letter-spacing: 0; text-transform: none; }
 .recon-actions { white-space: nowrap; text-align: right; }
 
 /* The tax effect: a diverging bar on the table's one scale — green left of the axis when matching
