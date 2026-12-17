@@ -49,7 +49,12 @@ from app.services.connections.attention import attention_sentences
 from app.services.connections.books import prune_dangling
 from app.services.connections.keys import PLAID_ITEM_LIMIT
 from app.services.connections.proposal import RuleFact, derived_parent_ids, rule_label
-from app.services.connections.runs import read_auto_record, read_last_run, read_runs
+from app.services.connections.runs import (
+    read_auto_record,
+    read_auto_record_spending,
+    read_last_run,
+    read_runs,
+)
 from app.services.scheduler import get_connections_next_run_time, is_scheduler_running
 
 DERIVED = "Sum of its components"
@@ -278,6 +283,7 @@ async def load_overview(db: AsyncSession, *, now: datetime | None = None) -> Con
             ),
         ),
         auto_record=await read_auto_record(db),
+        auto_record_spending=await read_auto_record_spending(db),
         connections=await listed_connections(db),
         coverage=coverage,
         counts=counts,

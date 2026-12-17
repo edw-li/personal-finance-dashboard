@@ -11,7 +11,11 @@ from sqlalchemy.ext.asyncio import async_sessionmaker
 from app.models import AccountRule, AppSetting, ConnectionAccount
 from app.services.connections.keys import LAST_SYNC_KEY, SYNC_RUNS_KEY
 from app.services.connections.overview import load_overview
-from app.services.connections.runs import record_run, write_auto_record
+from app.services.connections.runs import (
+    record_run,
+    write_auto_record,
+    write_auto_record_spending,
+)
 from app.services.health_checks import check_connections
 from tests.connections_factories import (
     account,
@@ -48,6 +52,7 @@ async def test_with_nothing_set_up_the_providers_name_what_is_missing(db):
         "missing": ["SNAPTRADE_CLIENT_ID", "SNAPTRADE_CONSUMER_KEY"],
     }
     assert overview.auto_record is True
+    assert overview.auto_record_spending is True
     assert overview.connections == [] and overview.coverage == []
     assert overview.counts.model_dump() == {
         "accounts": 0,
@@ -67,6 +72,7 @@ async def test_configured_providers_have_nothing_missing(db, monkeypatch):
     await write_auto_record(db, False)
     await db.commit()
     overview = await load_overview(db)
+    assert overview.auto_record_spending is True  # the two switches are apart
     assert overview.providers.plaid.configured is True
     assert overview.providers.plaid.environment == "production"
     assert overview.providers.plaid.missing == []
@@ -286,6 +292,77 @@ async def test_the_runs_are_newest_first_and_a_malformed_one_is_dropped(db):
     last.value = {"value": {"at": "garbage"}}
     await db.commit()
     assert (await load_overview(db)).last_run is None
+
+
+async def test_the_spending_switch_is_read_apart_from_the_balances_one(db):
+    await write_auto_record_spending(db, False)
+    await db.commit()
+    overview = await load_overview(db)
+    assert (overview.auto_record, overview.auto_record_spending) == (True, False)
+
+
+async def test_a_run_carries_the_recorders_result_and_each_logins_transactions(db):
+    """Spending-from-transactions spec §9.7: the run's `spending` is the recorder's result and
+    each login's `transactions` the pull's; a SnapTrade login has none."""
+    spending = {
+        "month": "2026-12-01",
+        "action": "recorded",
+        "detail": "Recorded Dec 2026 spending automatically — 3 categories from 40 transactions",
+        "batch_id": "6f2b8a52-3c7e-4d1a-9f0e-0a1b2c3d4e5f",
+    }
+    entry = {
+        "connection_id": 1,
+        "provider": "plaid",
+        "institution_name": "Example Bank",
+        "ok": True,
+        "accounts": 2,
+        "error": None,
+        "transactions": {"added": 4, "changed": 1, "removed": 0, "error": None},
+    }
+    brokerage = {
+        "connection_id": 2,
+        "provider": "snaptrade",
+        "institution_name": "Example Brokerage",
+        "ok": True,
+        "accounts": 1,
+        "error": None,
+        "transactions": None,
+    }
+    record = {
+        **run("2027-01-05T14:00:03+00:00"),
+        "connections": [entry, brokerage],
+        "spending": spending,
+    }
+    await record_run(db, record)
+    await db.commit()
+    dumped = (await load_overview(db)).model_dump(mode="json")
+    assert dumped["last_run"] == dumped["runs"][0]
+    assert dumped["last_run"]["spending"] == spending
+    assert [c["transactions"] for c in dumped["last_run"]["connections"]] == [
+        {"added": 4, "changed": 1, "removed": 0, "error": None},
+        None,
+    ]
+
+
+async def test_a_run_recorded_before_transactions_were_read_is_still_served(db):
+    """A run record written before this phase has no `spending` and no login `transactions`:
+    it is served with both null, not dropped as malformed."""
+    old_entry = {
+        "connection_id": 1,
+        "provider": "plaid",
+        "institution_name": "Example Bank",
+        "ok": True,
+        "accounts": 2,
+        "error": None,
+    }
+    await record_run(db, {**run("2026-12-01T14:00:03+00:00"), "connections": [old_entry]})
+    await db.commit()
+    overview = await load_overview(db)
+    assert overview.last_run is not None and len(overview.runs) == 1
+    assert overview.last_run.spending is None
+    assert overview.last_run.connections[0].transactions is None
+    dumped = overview.model_dump(mode="json")["last_run"]
+    assert dumped["spending"] is None and dumped["connections"][0]["transactions"] is None
 
 
 async def test_the_overview_prunes_dangling_references_first_and_commits_it(db, engine):

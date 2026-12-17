@@ -22,6 +22,7 @@ from app.config import settings
 from app.database import Base
 from app.models import (
     AccountRule,
+    BankTransactionFeed,
     Connection,
     ConnectionAccount,
     ConnectionSplitMember,
@@ -59,6 +60,7 @@ PORTAL = "https://portal.snaptrade.example/connect?session=PORTALTEXT"
 OVERVIEW_KEYS = {
     "providers",
     "auto_record",
+    "auto_record_spending",
     "connections",
     "coverage",
     "counts",
@@ -94,7 +96,16 @@ ACCOUNT_KEYS = {
     "last_balance_at",
     "mapping",
 }
-RUN_KEYS = {"at", "trigger", "ok", "duration_ms", "connections", "month", "error"}
+RUN_KEYS = {"at", "trigger", "ok", "duration_ms", "connections", "month", "spending", "error"}
+RUN_LOGIN_KEYS = {
+    "connection_id",
+    "provider",
+    "institution_name",
+    "ok",
+    "accounts",
+    "error",
+    "transactions",
+}
 ROW_KEYS = {"account_id", "source", "value", "reading_date", "label", "note", "stored"}
 
 Answer = dict | list | httpx.Response | Callable[[httpx.Request], Any]
@@ -956,6 +967,62 @@ async def test_a_refresh_that_cannot_reach_the_provider_is_coded(auth_client, db
     assert detail["message"] == "Plaid refused the request (INVALID_FIELD)."
 
 
+async def test_refresh_re_arms_a_feed_that_did_not_share_transactions(auth_client, db, plaid):
+    """After a reconnect a login set aside as not sharing transactions is asked again, in the
+    same read (spending-from-transactions spec §5.2, §9.7); another login's feed is not."""
+    bank = await login(db, "item-1", token=ACCESS_TOKEN)
+    other = await login(db, "item-2", institution="Example Credit Union")
+    bank_id, other_id = bank.id, other.id
+    for connection in (bank, other):
+        db.add(
+            BankTransactionFeed(
+                connection_id=connection.id,
+                status="none",
+                detail="This login does not share transactions.",
+            )
+        )
+    await db.commit()
+    resp = await auth_client.post(f"{BASE}/{bank_id}/refresh")
+    assert resp.status_code == 200, resp.text
+    assert "/transactions/sync" in plaid.paths()
+    refreshed = await fresh(db, BankTransactionFeed, bank_id)
+    assert (refreshed.status, refreshed.detail) == ("complete", None)
+    untouched = await fresh(db, BankTransactionFeed, other_id)
+    assert (untouched.status, untouched.detail) == (
+        "none",
+        "This login does not share transactions.",
+    )
+
+
+async def test_a_re_armed_feed_stays_armed_when_the_read_finds_a_sign_in_needed(
+    auth_client, db, plaid
+):
+    bank = await login(db, "item-1", token=ACCESS_TOKEN)
+    bank_id = bank.id
+    db.add(BankTransactionFeed(connection_id=bank_id, status="none", detail="Not shared."))
+    await db.commit()
+    plaid.answers["/accounts/get"] = plaid_error("ITEM_LOGIN_REQUIRED")
+    resp = await auth_client.post(f"{BASE}/{bank_id}/refresh")
+    assert resp.json()["status"] == "needs_reconnect"
+    assert "/transactions/sync" not in plaid.paths()
+    feed = await fresh(db, BankTransactionFeed, bank_id)
+    assert (feed.status, feed.detail) == ("waiting", None)
+
+
+@pytest.mark.parametrize("status", ["waiting", "recent", "complete"])
+async def test_refresh_leaves_a_feed_in_any_other_status_to_the_read(
+    auth_client, db, plaid, status
+):
+    bank = await login(db, "item-1", token=ACCESS_TOKEN)
+    bank_id = bank.id
+    db.add(BankTransactionFeed(connection_id=bank_id, status=status, cursor="cursor-0"))
+    await db.commit()
+    plaid.answers["/accounts/get"] = plaid_error("ITEM_LOGIN_REQUIRED")
+    await auth_client.post(f"{BASE}/{bank_id}/refresh")
+    feed = await fresh(db, BankTransactionFeed, bank_id)
+    assert (feed.status, feed.cursor) == (status, "cursor-0")
+
+
 async def test_refresh_needs_a_login_that_is_not_removed(auth_client, db, plaid):
     removed = await login(db, "item-1", status="removed")
     await db.commit()
@@ -1119,14 +1186,21 @@ async def test_sync_answers_the_run_record(auth_client, db, plaid):
     body = resp.json()
     assert set(body) == RUN_KEYS
     assert body["trigger"] == "manual" and body["ok"] is True
-    assert set(body["connections"][0]) == {
-        "connection_id",
-        "provider",
-        "institution_name",
-        "ok",
-        "accounts",
-        "error",
+    assert set(body["connections"][0]) == RUN_LOGIN_KEYS
+    # The login's transactions were read too (spending-from-transactions spec §9.7).
+    assert body["connections"][0]["transactions"] == {
+        "added": 0,
+        "changed": 0,
+        "removed": 0,
+        "error": None,
     }
+    # TODAY is inside the recorder's days (the 5th to the 15th); with no transactions it
+    # records nothing and says so.
+    assert set(body["spending"]) == {"month", "action", "detail", "batch_id"}
+    assert (body["spending"]["month"], body["spending"]["action"]) == ("2026-12-01", "none")
+    assert body["spending"]["batch_id"] is None
+    overview = (await auth_client.get(BASE)).json()
+    assert overview["last_run"] == body and overview["runs"] == [body]
 
 
 async def test_sync_is_refused_while_a_read_runs(auth_client):
@@ -1144,8 +1218,49 @@ async def test_the_auto_record_setting_goes_both_ways(auth_client):
     for value in (False, True):
         resp = await auth_client.put(f"{BASE}/settings", json={"auto_record": value})
         assert resp.status_code == 200, resp.text
-        assert resp.json() == {"auto_record": value}
+        assert resp.json() == {"auto_record": value, "auto_record_spending": True}
         assert (await auth_client.get(BASE)).json()["auto_record"] is value
+
+
+async def test_the_spending_setting_goes_both_ways_alone(auth_client):
+    """The second switch (spending-from-transactions spec §9.2): each key is optional, a
+    left-out one is untouched, and the answer carries both."""
+    overview = (await auth_client.get(BASE)).json()
+    assert (overview["auto_record"], overview["auto_record_spending"]) == (True, True)
+    for value in (False, True):
+        resp = await auth_client.put(f"{BASE}/settings", json={"auto_record_spending": value})
+        assert resp.status_code == 200, resp.text
+        assert resp.json() == {"auto_record": True, "auto_record_spending": value}
+        overview = (await auth_client.get(BASE)).json()
+        assert (overview["auto_record"], overview["auto_record_spending"]) == (True, value)
+
+
+async def test_both_settings_at_once_and_one_left_alone(auth_client):
+    resp = await auth_client.put(
+        f"{BASE}/settings", json={"auto_record": False, "auto_record_spending": False}
+    )
+    assert resp.json() == {"auto_record": False, "auto_record_spending": False}
+    resp = await auth_client.put(f"{BASE}/settings", json={"auto_record": True})
+    assert resp.json() == {"auto_record": True, "auto_record_spending": False}
+    resp = await auth_client.put(f"{BASE}/settings", json={"auto_record_spending": True})
+    assert resp.json() == {"auto_record": True, "auto_record_spending": True}
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        {},
+        {"auto_record": None},
+        {"auto_record_spending": None},
+        {"auto_record": True, "auto_record_spending": None},
+        {"auto_record": "sometimes"},
+    ],
+)
+async def test_a_settings_body_with_nothing_to_set_is_refused(auth_client, body):
+    resp = await auth_client.put(f"{BASE}/settings", json=body)
+    assert resp.status_code == 422, resp.text
+    overview = (await auth_client.get(BASE)).json()
+    assert (overview["auto_record"], overview["auto_record_spending"]) == (True, True)
 
 
 # --- mapping and rules ---------------------------------------------------------------------

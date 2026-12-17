@@ -57,7 +57,7 @@ from app.schemas.connections import (
     SyncRunOut,
 )
 from app.services import clock
-from app.services.connections import factory, mapping, sync
+from app.services.connections import factory, mapping, sync, transactions
 from app.services.connections.attention import attention_sentences
 from app.services.connections.crypto import SecretUnreadable, decrypt, encrypt
 from app.services.connections.keys import PLAID_ITEM_LIMIT
@@ -77,7 +77,12 @@ from app.services.connections.providers.base import (
 from app.services.connections.providers.plaid import PlaidClient
 from app.services.connections.providers.snaptrade import UNREACHABLE as SNAPTRADE_UNREACHABLE
 from app.services.connections.providers.snaptrade import SnapTradeClient
-from app.services.connections.runs import write_auto_record
+from app.services.connections.runs import (
+    read_auto_record,
+    read_auto_record_spending,
+    write_auto_record,
+    write_auto_record_spending,
+)
 from app.services.connections.store import load_month_proposal
 
 logger = logging.getLogger(__name__)
@@ -486,7 +491,8 @@ async def refresh_connection(
     connection_id: RowId, db: AsyncSession = Depends(get_db)
 ) -> ConnectionOut:
     """Read one login now (after a reconnect). A login that still needs signing in is no
-    failure: it is answered as it is, `needs_reconnect`."""
+    failure: it is answered as it is, `needs_reconnect`. A Plaid login's transactions feed is
+    re-armed first."""
     connection = await _live_login(db, connection_id)
     if connection.provider == "plaid":
         plaid = _plaid()
@@ -498,6 +504,12 @@ async def refresh_connection(
     # login's new accounts, and beside a removal this read would bring the login back.
     async with sync.exclusive(wait=True):
         connection = await _live_login(db, connection_id)
+        if connection.provider == "plaid":
+            # A reconnect is when a login set aside as not sharing transactions is asked
+            # again (spending-from-transactions spec §5.2): re-armed before the read, so this
+            # read asks it, and kept armed whatever the read then finds.
+            await transactions.rearm_feed(db, connection_id)
+            await db.commit()
         entry = await sync.sync_one(
             db, connection, today=clock.product_today(), now=datetime.now(UTC)
         )
@@ -618,9 +630,16 @@ async def sync_now(
 async def put_settings(
     body: ConnectionSettingsIn, db: AsyncSession = Depends(get_db)
 ) -> ConnectionSettingsOut:
-    await write_auto_record(db, body.auto_record)
+    """Either switch, or both; the answer carries both as they now stand."""
+    if body.auto_record is not None:
+        await write_auto_record(db, body.auto_record)
+    if body.auto_record_spending is not None:
+        await write_auto_record_spending(db, body.auto_record_spending)
     await db.commit()
-    return ConnectionSettingsOut(auto_record=body.auto_record)
+    return ConnectionSettingsOut(
+        auto_record=await read_auto_record(db),
+        auto_record_spending=await read_auto_record_spending(db),
+    )
 
 
 # ── Mapping and rules ─────────────────────────────────────────────────────────────────────

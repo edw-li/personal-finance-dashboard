@@ -11,7 +11,7 @@ from datetime import date, datetime
 from decimal import ROUND_HALF_UP, Decimal
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, Field, PlainSerializer
+from pydantic import BaseModel, Field, PlainSerializer, model_validator
 
 CENT = Decimal("0.01")
 
@@ -110,6 +110,16 @@ class CoverageCountsOut(BaseModel):
     manual: int
 
 
+class SyncRunTransactionsOut(BaseModel):
+    """What a login's transactions read did (2026-12-17 spending from transactions spec
+    §9.7)."""
+
+    added: int
+    changed: int
+    removed: int
+    error: str | None
+
+
 class SyncRunConnectionOut(BaseModel):
     connection_id: int
     provider: str
@@ -117,12 +127,26 @@ class SyncRunConnectionOut(BaseModel):
     ok: bool
     accounts: int
     error: str | None
+    # Null for a login whose transactions are not read (SnapTrade, a login whose balances
+    # read failed) and in every record written before transactions were read: optional, so
+    # those records still parse.
+    transactions: SyncRunTransactionsOut | None = None
 
 
 class SyncRunMonthOut(BaseModel):
     month: date
     action: str
     detail: str | None
+    batch_id: str | None
+
+
+class SyncRunSpendingOut(BaseModel):
+    """The spending recorder's result, shaped as the run's `month` is (2026-12-17 spending
+    from transactions spec §8)."""
+
+    month: date
+    action: Literal["recorded", "refreshed", "none"]
+    detail: str
     batch_id: str | None
 
 
@@ -135,12 +159,16 @@ class SyncRunOut(BaseModel):
     duration_ms: int
     connections: list[SyncRunConnectionOut]
     month: SyncRunMonthOut | None
+    # Null when the recorder is off or had nothing to say, and in every record written before
+    # it existed: optional, so those records still parse.
+    spending: SyncRunSpendingOut | None = None
     error: str | None
 
 
 class ConnectionsOverviewOut(BaseModel):
     providers: ProvidersOut
     auto_record: bool
+    auto_record_spending: bool  # the job records last month's spending on the 5th
     connections: list[ConnectionOut]
     coverage: list[CoverageRowOut]
     counts: CoverageCountsOut
@@ -198,11 +226,25 @@ class ConnectionPatchIn(BaseModel):
 
 
 class ConnectionSettingsIn(BaseModel):
-    auto_record: bool
+    """Either switch, or both; one left out is untouched. A body that sets neither, or names
+    one without a value, is refused rather than read as "change nothing"."""
+
+    auto_record: bool | None = None
+    auto_record_spending: bool | None = None
+
+    @model_validator(mode="after")
+    def _sets_something(self) -> "ConnectionSettingsIn":
+        if not self.model_fields_set:
+            raise ValueError("Name a setting to change.")
+        for name in self.model_fields_set:
+            if getattr(self, name) is None:
+                raise ValueError(f"{name} must be true or false.")
+        return self
 
 
 class ConnectionSettingsOut(BaseModel):
     auto_record: bool
+    auto_record_spending: bool
 
 
 # ── Mapping and rules (§10.3) ─────────────────────────────────────────────────────────────
