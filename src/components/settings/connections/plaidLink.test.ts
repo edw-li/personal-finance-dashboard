@@ -41,7 +41,7 @@ describe('openPlaidLink', () => {
     await vi.waitFor(() => expect(opened).toHaveLength(1))
     expect(create.mock.calls[0][0].token).toBe('link-test-1')
     opened[0].onExit(null, {})
-    expect(await first).toEqual({ kind: 'exit' })
+    expect(await first).toEqual({ kind: 'exit', error: null })
 
     const second = openPlaidLink('link-test-2')
     await vi.waitFor(() => expect(opened).toHaveLength(2))
@@ -65,6 +65,20 @@ describe('openPlaidLink', () => {
     opened[0].onExit(null, {})
     opened[1].onExit(null, {})
     await Promise.all([first, second])
+  })
+
+  it.each([
+    [{ error_code: 'INVALID_LINK_TOKEN', display_message: 'The sign-in expired. Try again.' }, 'The sign-in expired. Try again.'],
+    [{ error_code: 'INSTITUTION_DOWN', display_message: null }, 'INSTITUTION_DOWN'],
+    [{ error_code: 'INTERNAL', display_message: '' }, 'INTERNAL'],
+    [{}, null],
+  ])('carries the error Link exited with out in the outcome: %o', async (error, said) => {
+    const { plaid, opened } = stubPlaid()
+    ;(window as { Plaid?: unknown }).Plaid = plaid
+    const outcome = openPlaidLink('link-test-err')
+    await vi.waitFor(() => expect(opened).toHaveLength(1))
+    opened[0].onExit(error, {})
+    expect(await outcome).toEqual({ kind: 'exit', error: said })
   })
 
   it('destroys the handler once Link is done, success or exit', async () => {
@@ -96,7 +110,7 @@ describe('openPlaidLink', () => {
     scripts()[0].dispatchEvent(new Event('load'))
     await vi.waitFor(() => expect(opened).toHaveLength(1))
     opened[0].onExit(null, {})
-    expect(await retry).toEqual({ kind: 'exit' })
+    expect(await retry).toEqual({ kind: 'exit', error: null })
   })
 
   it('rejects when the script loads but defines no Plaid', async () => {

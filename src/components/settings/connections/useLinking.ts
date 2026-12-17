@@ -82,6 +82,11 @@ export function useLinking(
     window.location.assign(redirect_uri)
   }
 
+  /** A Link that closed on an error says it; a reader closing it says nothing. */
+  const sayExit = (error: string | null) => {
+    if (error !== null) toast.error(`Plaid closed without linking: ${error}`)
+  }
+
   /** Every link runs through here: one at a time, its failure said once. */
   const run = (which: Linking, work: () => Promise<void>, again: () => void) => {
     if (linking !== null) return
@@ -127,8 +132,11 @@ export function useLinking(
   const addPlaid = async (mode: 'bank' | 'investment', personId: number | null) => {
     const { link_token } = await createPlaidLinkToken({ mode })
     const outcome = await openPlaidLink(link_token)
-    // Leaving Link saves nothing and uses nothing.
-    if (outcome.kind === 'exit') return
+    // Leaving Link saves nothing and uses nothing; an error Plaid ended it with is said.
+    if (outcome.kind === 'exit') {
+      sayExit(outcome.error)
+      return
+    }
     // From here the sign-in is held until it is saved or the reader discards it. Plaid counts a
     // login only when the server saves it; starting over would cost the reader another sign-in, and a
     // second login only if the server had saved the first without the browser hearing of it.
@@ -183,7 +191,10 @@ export function useLinking(
         // Update mode: the same login signs in again, so no login is used and nothing is exchanged.
         const { link_token } = await createPlaidLinkToken({ mode: 'update', connection_id: login.id })
         const outcome = await openPlaidLink(link_token)
-        if (outcome.kind === 'exit') return
+        if (outcome.kind === 'exit') {
+          sayExit(outcome.error)
+          return
+        }
         // Only the read after the sign-in says whether it worked: a login still not active says so,
         // in its own words.
         const read = await refreshConnection(login.id)

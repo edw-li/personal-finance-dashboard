@@ -24,10 +24,20 @@ export interface PlaidGlobal {
   }) => PlaidHandler
 }
 
-/** What Link ended with. An exit saves nothing and spends nothing. */
+/** What Link ended with. An exit saves nothing and uses nothing; `error` is Plaid's own words for why
+ *  it ended (its display message, else its error code), null when the reader simply closed it. */
 export type PlaidLinkOutcome =
   | { kind: 'success'; publicToken: string; institution: { id: string | null; name: string | null } | null }
-  | { kind: 'exit' }
+  | { kind: 'exit'; error: string | null }
+
+/** The words of the error Link's onExit was handed, if it was handed one. */
+function exitWords(error: unknown): string | null {
+  if (typeof error !== 'object' || error === null) return null
+  const { display_message: message, error_code: code } = error as { display_message?: unknown; error_code?: unknown }
+  if (typeof message === 'string' && message.trim() !== '') return message.trim()
+  if (typeof code === 'string' && code.trim() !== '') return code.trim()
+  return null
+}
 
 export const PLAID_SCRIPT_FAILED = "Plaid's sign-in window could not be loaded. Check the connection and try again."
 
@@ -90,7 +100,7 @@ export async function openPlaidLink(token: string): Promise<PlaidLinkOutcome> {
                 : { id: institution.institution_id ?? null, name: institution.name ?? null },
           })
         },
-        onExit: () => resolve({ kind: 'exit' }),
+        onExit: (error) => resolve({ kind: 'exit', error: exitWords(error) }),
       })
       held.handler = handler
       handler.open()

@@ -412,6 +412,26 @@ describe('Add a login — Plaid (§11.3)', () => {
     expect(fetchConnections).toHaveBeenCalledTimes(1)
   })
 
+  it('says the error Plaid closed with, and posts nothing', async () => {
+    stubPlaid()
+    mount()
+    await startAdd(/A bank or credit card/)
+    await waitFor(() => expect(opened).toHaveLength(1))
+    opened[0].onExit({ error_code: 'INSTITUTION_DOWN', display_message: 'This bank is not answering right now.' }, {})
+    expect(await screen.findByText('Plaid closed without linking: This bank is not answering right now.')).toBeTruthy()
+    expect(exchangePlaidToken).not.toHaveBeenCalled()
+  })
+
+  it('says nothing when the reader simply closes Plaid', async () => {
+    stubPlaid()
+    mount()
+    await startAdd(/A bank or credit card/)
+    await waitFor(() => expect(opened).toHaveLength(1))
+    opened[0].onExit(null, {})
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Add a login' }).getAttribute('aria-busy')).not.toBe('true'))
+    expect(screen.queryByText(/Plaid closed without linking/)).toBeNull()
+  })
+
   it('adds the script tag once across two opens', async () => {
     mount()
     await startAdd(/A bank or credit card/)
