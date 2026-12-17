@@ -717,7 +717,7 @@ export const TRACKING_CARDS: GuideCard[] = [
         title: 'Archive or delete a card',
         where: 'Credit cards → Manage → Card roster',
         steps: [
-          'Open the three-dot button next to **Edit** on the card’s row.',
+          'Open the ⋯ menu at the end of the card’s row.',
           '**Archive** keeps the history and takes the card out of the matrix, the tiles and the chart.',
           '**Unarchive** puts it back.',
           '**Delete** removes it; the toast’s **Undo** restores the card, its credits and its limit events.',

@@ -26,7 +26,9 @@ describe('roster.css — the card form is the form grammar’s, in its dialog (s
   })
 
   it('keeps the table’s own rules', () => {
-    expect(flat(ROSTER)).toContain('.roster-table .roster-actions { display: flex; gap: 0.4rem; }')
+    // The row's buttons are laid out by RowActions' group, no longer by a roster box (2026-12-16 secondary
+    // tabs UX spec §3.2).
+    expect(ROSTER).not.toContain('roster-actions')
     expect(flat(ROSTER)).toContain('.roster-table .row-actions .button { padding: 0.3rem 0.6rem; font-size: 0.78rem; }')
     expect(flat(ROSTER)).toContain('.roster-table tr.is-editing td { background: var(--surface-2); }')
   })
@@ -41,6 +43,15 @@ describe('CreditCardsPage.css — the word-box rule, the page’s and its two Ma
   it('left-aligns the page’s word boxes and pickers in the UI font, and the roster’s and the categories’ forms’ too', () => {
     expect(flat(PAGE)).toContain(
       '.credit-cards-page input.field-input:not([inputmode]):not([type]), .credit-cards-page select.field-input, .roster-form input.field-input:not([inputmode]):not([type]), .roster-form select.field-input, .categories-form input.field-input:not([inputmode]):not([type]), .categories-form select.field-input { text-align: left; font-family: inherit; }',
+    )
+  })
+})
+
+describe('CreditCardsPage.css — the roster’s menu is the shared RowActions menu (2026-12-16 secondary tabs UX spec §3.2)', () => {
+  it('keeps nothing of the roster’s own popover, and gives a finger tall buttons but leaves the kebab its square', () => {
+    expect(PAGE).not.toMatch(/roster-more|roster-popover|roster-actions|categories-actions/)
+    expect(flat(PAGE)).toContain(
+      '.data-table:is(.roster-table, .categories-table) td.row-actions .button:not(.row-action-more) { min-height: 2.5rem; }',
     )
   })
 })

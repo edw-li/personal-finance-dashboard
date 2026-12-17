@@ -2428,7 +2428,9 @@ describe('Polish L7 — roster feedback', () => {
     fireEvent.click(button)
     const undo = await screen.findByRole('button', { name: 'Undo' })
     expect(screen.queryByRole('button', { name: 'Edit RH Gold' })).toBeNull()
-    expect(document.activeElement).not.toBe(document.body)
+    // Delete sits in the row's menu, which a browser cannot focus closed: the caret lands on the
+    // neighbour's kebab (2026-12-16 secondary tabs UX spec §3.2) — the last row's neighbour is above it.
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'More actions for SavorOne' }))
     vi.mocked(fetchCreditCards).mockResolvedValue([vx(), SAVOR, RH])
     fireEvent.click(undo)
     await screen.findByText('Restored RH Gold')
@@ -2437,7 +2439,50 @@ describe('Polish L7 — roster feedback', () => {
     expect(createCardCredit).not.toHaveBeenCalled()
     const restored = screen.getByRole('button', { name: 'Edit RH Gold' }).closest('tr')
     expect(restored?.hasAttribute('data-flash')).toBe(true)
-    expect(restored?.contains(document.activeElement)).toBe(true)
+    // …and an Undo puts it on the restored row's kebab (spec §3.2).
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'More actions for RH Gold' }))
+  })
+
+  // Quiet rows (2026-12-16 secondary tabs UX spec §3.1, §3.4): the status pill speaks only for the exception.
+  it('prints only the Archived pill, and draws the Status column only while a listed card is archived', async () => {
+    serveCards()
+    renderManage()
+    await screen.findByText('Card roster')
+    const table = document.querySelector('.roster-table') as HTMLTableElement
+    const headers = () => [...table.querySelectorAll('thead th')].map((th) => th.textContent)
+    expect(headers()).toEqual(['', 'Card', 'Owner', 'Limit', 'Linked account', 'Auth. users', 'Opened', ''])
+    expect(within(table).queryByText('Active')).toBeNull()
+    cleanup()
+    clearSnapshots()
+
+    serveCards([vx(), { ...SAVOR, is_active: false }, RH])
+    renderManage()
+    await screen.findByText('Card roster')
+    const archived = document.querySelector('.roster-table') as HTMLTableElement
+    const archivedHeaders = () => [...archived.querySelectorAll('thead th')].map((th) => th.textContent)
+    expect(archivedHeaders()).toEqual(['', 'Card', 'Owner', 'Limit', 'Linked account', 'Auth. users', 'Opened', 'Status', ''])
+    const status = (id: number) => archived.querySelector(`tr[data-reorder-id="${id}"]`)?.children[7]?.textContent
+    expect(status(2)).toBe('Archived')
+    expect(status(1)).toBe('')
+    expect(within(archived).queryByText('Active')).toBeNull()
+    // Hiding the archived cards leaves every listed card active: the column goes with them.
+    fireEvent.click(screen.getByRole('button', { name: 'Hide archived (1)' }))
+    expect(archivedHeaders()).toEqual(['', 'Card', 'Owner', 'Limit', 'Linked account', 'Auth. users', 'Opened', ''])
+  })
+
+  it('arranges each card as Edit, then Archive / Unarchive and Delete in the row’s menu, Delete last (spec §3.4)', async () => {
+    serveCards()
+    renderManage()
+    await screen.findByText('Card roster')
+    const menu = screen.getByRole('group', { name: 'More actions for SavorOne' })
+    expect([...menu.querySelectorAll('button')].map((button) => button.getAttribute('aria-label'))).toEqual([
+      'Archive SavorOne',
+      'Delete SavorOne',
+    ])
+    const more = screen.getByRole('button', { name: 'More actions for SavorOne' })
+    expect(more.getAttribute('popovertarget')).toBe(menu.id)
+    expect(screen.getByRole('button', { name: 'Edit SavorOne' }).nextElementSibling).toBe(more)
+    expect(document.querySelector('.roster-more, .roster-popover, .roster-actions')).toBeNull()
   })
 })
 

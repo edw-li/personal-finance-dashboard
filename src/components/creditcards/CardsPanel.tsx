@@ -24,6 +24,7 @@ import { blurActiveInside, flashElement, refuseField, revealEditor, revealRow } 
 import { armGrowIn } from '../feedback/rowMotion'
 import AmountInput from '../AmountInput'
 import InfoHint from '../InfoHint'
+import RowActions from '../RowActions'
 import DragHandle from '../reorder/DragHandle'
 import {
   ORDER_RESTORED,
@@ -448,7 +449,9 @@ export default function CardsPanel({
         if (editingRef.current === card.id) resetForm()
         await reload()
       },
-      focusAfter: () => (neighbour ? rowFor(neighbour.id)?.querySelector<HTMLElement>('[data-row-edit]') : null)
+      // The neighbour's kebab: Delete sits in the row's menu, which a browser cannot focus while it is
+      // closed (2026-12-16 secondary tabs UX spec §3.2).
+      focusAfter: () => (neighbour ? rowFor(neighbour.id)?.querySelector<HTMLElement>('[data-row-more]') : null)
         ?? formFallback(),
       onRestored: () => track(async () => { await reload() }),
       restoredRow: () => rowFor(card.id),
@@ -556,6 +559,10 @@ export default function CardsPanel({
   // fee nor an anniversary-cadence credit reset (2026-09-03 calendar spec §6) — the one
   // stored gap on this page that silently costs events elsewhere, so the roster says so.
   const undated = visibleCards.filter((card) => card.is_active && card.opened_on === null)
+  // The status pill speaks only for the exception (2026-12-16 secondary tabs UX spec §3.1, §3.4): "Active"
+  // is never printed, and the Status column stands only while a listed card is archived — so it goes
+  // with "Hide archived" too.
+  const anyArchived = visibleCards.some((card) => !card.is_active)
 
   return (
     <section className="card span-12" ref={panelRef}>
@@ -590,7 +597,7 @@ export default function CardsPanel({
                   <th>Linked account</th>
                   <th>Auth. users</th>
                   <th>Opened</th>
-                  <th>Status</th>
+                  {anyArchived && <th>Status</th>}
                   <th />
                 </tr>
               </thead>
@@ -630,41 +637,31 @@ export default function CardsPanel({
                     <td data-caption="Linked account">{card.account_id === null ? '—' : (accountName.get(card.account_id) ?? '—')}</td>
                     <td data-caption="Auth. users">{card.authorized_users ?? '—'}</td>
                     <td data-caption="Opened">{card.opened_on ? formatDate(card.opened_on) : '—'}</td>
-                    <td>
-                      <span className="badge">{card.is_active ? 'Active' : 'Archived'}</span>
-                    </td>
+                    {anyArchived && <td>{!card.is_active && <span className="badge">Archived</span>}</td>}
+                    {/* Edit on hover / focus, Archive or Unarchive and Delete in the row's menu (spec §3.4). */}
                     <td className="row-actions">
-                      <div className="roster-actions">
-                        <BusyButton
-                          type="button"
-                          className="button"
-                          data-row-edit
-                          aria-label={`Edit ${card.name}`}
-                          aria-haspopup="dialog"
-                          // Shut mid-flight like every other button here: this fills the form from
-                          // the row, and a save landing a moment later resets it out from under
-                          // the click. Shut while a row is lifted too (lane R0 consumer rule 5): a
-                          // click mid-drag would act on a row that is about to move.
-                          inert={busy || rowBusy.has(card.id) || reorder.active}
-                          onClick={() => startEdit(card)}
-                        >
-                          Edit
-                        </BusyButton>
-                        <button type="button" className="button roster-more"
-                          aria-label={`More actions for ${card.name}`} popoverTarget={`card-actions-${card.id}`}
-                          disabled={busy || rowBusy.has(card.id) || reorder.active}>•••</button>
-                        <div popover="auto" id={`card-actions-${card.id}`} className="roster-popover"
-                          onClick={event => event.currentTarget.hidePopover?.()}>
+                      <RowActions
+                        name={card.name}
+                        locked={busy || rowBusy.has(card.id) || reorder.active}
+                        busy={rowBusy.has(card.id)}
+                        primary={
                           <BusyButton
                             type="button"
                             className="button"
-                            aria-label={card.is_active ? `Archive ${card.name}` : `Unarchive ${card.name}`}
-                            busy={rowBusy.has(card.id)}
-                            inert={busy || reorder.active}
-                            onClick={() => toggleArchive(card)}
+                            data-row-edit
+                            aria-label={`Edit ${card.name}`}
+                            aria-haspopup="dialog"
+                            // Shut mid-flight like every other button here: this fills the form from
+                            // the row, and a save landing a moment later resets it out from under
+                            // the click. Shut while a row is lifted too (lane R0 consumer rule 5): a
+                            // click mid-drag would act on a row that is about to move.
+                            inert={busy || rowBusy.has(card.id) || reorder.active}
+                            onClick={() => startEdit(card)}
                           >
-                            {card.is_active ? 'Archive' : 'Unarchive'}
+                            Edit
                           </BusyButton>
+                        }
+                        danger={
                           <BusyButton
                             type="button"
                             className="button"
@@ -674,8 +671,19 @@ export default function CardsPanel({
                           >
                             Delete
                           </BusyButton>
-                        </div>
-                      </div>
+                        }
+                      >
+                        <BusyButton
+                          type="button"
+                          className="button"
+                          aria-label={card.is_active ? `Archive ${card.name}` : `Unarchive ${card.name}`}
+                          busy={rowBusy.has(card.id)}
+                          inert={busy || reorder.active}
+                          onClick={() => toggleArchive(card)}
+                        >
+                          {card.is_active ? 'Archive' : 'Unarchive'}
+                        </BusyButton>
+                      </RowActions>
                     </td>
                   </tr>
                 ))}
