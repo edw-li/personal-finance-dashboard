@@ -190,20 +190,21 @@ export default function PortfolioPage() {
   // it kept drawing the classification the user just changed.
   const [classificationsVersion, setClassificationsVersion] = useState(0)
   // The Allocation tab's "N to classify" (2026-12-16 secondary tabs §5) — the batch's one new
-  // read. Off the page's load, so it never holds the page up, and only once a payload is on
-  // screen; asked again when a classification is saved or the securities change. A failure is
-  // silence: no banner, no badge (the Allocation view's own read reports its own errors).
+  // read. Off the page's load, so it never holds the page up, and only once the first LIVE load
+  // has answered (a cached paint does not count): one read per visit, then one more when a
+  // classification is saved or the securities change. A failure is silence: no banner, no badge
+  // (the Allocation view's own read reports its own errors).
   const [unclassified, setUnclassified] = useState<number | null>(null)
-  const pageLoaded = holdings !== null
+  const [liveLoaded, setLiveLoaded] = useState(false)
   const securityIds = securities.map((security) => security.id).join(',')
   useEffect(() => {
-    if (!pageLoaded) return
+    if (!liveLoaded) return
     let cancelled = false
     fetchClassifications()
       .then((rows) => { if (!cancelled) setUnclassified(rows.filter(isUnclassified).length) })
       .catch(() => { if (!cancelled) setUnclassified(null) })
     return () => { cancelled = true }
-  }, [pageLoaded, securityIds, classificationsVersion])
+  }, [liveLoaded, securityIds, classificationsVersion])
   const [tab, setTab] = useState<Tab>('transactions')
   // Arrival deep link (?tab=dividends — the palette's "Add dividend" lands on the
   // dividends ledger, spec §4 item 9). A hook, not a useState initializer: the palette
@@ -425,6 +426,7 @@ export default function PortfolioPage() {
         }
         setSnapshot(portfolioKey(owner), snapshot)
         setError(null)
+        setLiveLoaded(true)
         // Identical payload: nothing re-renders, the charts stay still (spec §1) — judged
         // against the RENDERED snapshot, never the cache (see `shown`).
         if (shown.current !== null && JSON.stringify(shown.current) === JSON.stringify(snapshot))

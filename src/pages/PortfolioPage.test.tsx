@@ -1561,6 +1561,29 @@ describe('PortfolioPage — tab badges (2026-12-16 secondary tabs §5)', () => {
     expect(allocation.querySelector('.local-section-badge')?.getAttribute('data-tone')).toBe('warn')
   })
 
+  it('reads the classifications once per visit, and only after the live load answers', async () => {
+    renderPage()
+    await screen.findByRole('tab', { name: 'Holdings', description: /holding/ })
+    await waitFor(() => expect(vi.mocked(fetchClassifications)).toHaveBeenCalledTimes(1))
+    // Settled: nothing asks again.
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 20)) })
+    expect(vi.mocked(fetchClassifications)).toHaveBeenCalledTimes(1)
+    cleanup()
+    vi.mocked(fetchClassifications).mockClear()
+    // A cached paint is not the live load: the read waits for the load, which never answers here.
+    setSnapshot('portfolio:all', {
+      holdings: holdingsOut(), securities: SECURITIES, accounts: ACCOUNTS, primaryName: 'Me',
+      transactions: TRANSACTIONS, dividends: DIVIDENDS, dividendEvents: [],
+      byType: allocationOut('type'), byAccount: allocationOut('account'), sparklines: {},
+      history: HISTORY, realized: REALIZED, refreshStatus: STATUS,
+    })
+    vi.mocked(fetchHoldings).mockReturnValue(new Promise(() => {}))
+    renderPage()
+    await screen.findByRole('tab', { name: 'Holdings', description: /holding/ })
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 20)) })
+    expect(vi.mocked(fetchClassifications)).not.toHaveBeenCalled()
+  })
+
   it('shows no Allocation badge when every security is classified or the read fails, and none at all while loading', async () => {
     vi.mocked(fetchClassifications).mockResolvedValue([classification(1, 'us_equity')])
     renderPage()
