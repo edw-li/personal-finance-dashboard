@@ -7,6 +7,7 @@ import {
 } from '../../../api/connections'
 import type { AccountOut } from '../../../types/api'
 import BusyButton from '../../feedback/BusyButton'
+import { useConfirm } from '../../feedback/confirm'
 import { useLatest } from '../../reorder/useLatest'
 import SplitDialog from './SplitDialog'
 import { splitKindLabel } from './split'
@@ -45,6 +46,8 @@ export default function FillsControl({
   const [splitOpen, setSplitOpen] = useState(false)
   const selectRef = useRef<HTMLSelectElement>(null)
   const refusalId = useId()
+  const ask = useConfirm()
+  const question = useRef(0)
   // Single flight: one save on the wire, and the latest choice made meanwhile waits for it. Windows
   // fires change on every arrow key and typed letter in a closed select, and each is not a save.
   const inFlight = useRef(false)
@@ -91,6 +94,28 @@ export default function FillsControl({
   const choose = (value: string) => {
     if (value === 'split') {
       setSplitOpen(true)
+      return
+    }
+    // One account in place of a stored split drops every member: asked first, beside the select. A no
+    // puts the select back on the split.
+    if (mapping.mode === 'split' && !inFlight.current && selectRef.current !== null) {
+      const anchor = selectRef.current
+      const asked = ++question.current
+      setShown(value)
+      void ask({
+        anchor,
+        title: `Replace the split across ${mapping.members.length} accounts?`,
+        body: 'Its accounts stop being filled from this one.',
+        confirmLabel: 'Replace the split',
+      }).then((replace) => {
+        // A newer choice asked its own question, which answered this one: that one decides.
+        if (asked !== question.current) return
+        if (!replace) {
+          setShown(null)
+          return
+        }
+        send(value)
+      })
       return
     }
     setShown(value)
@@ -193,6 +218,7 @@ export default function FillsControl({
         open={splitOpen}
         external={external}
         targets={splitTargets}
+        accountsById={accountsById}
         returnTo={selectRef}
         onClose={() => setSplitOpen(false)}
         onSaved={onSaved}

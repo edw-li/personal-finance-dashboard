@@ -20,6 +20,8 @@ export interface SplitRow {
   key: number
   account: string
   kind: SplitKind | ''
+  /** A stored member whose account can no longer be chosen: its name, until the row is chosen again. */
+  stale?: string
 }
 
 /** The refusals the server would make, made before anything is sent. */

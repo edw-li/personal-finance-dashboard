@@ -48,6 +48,8 @@ export default function RuleDialog({
       subtitle={accountName}
       size="s"
       busy={saving}
+      // A typed amount that differs from the stored one is asked about before a close throws it away.
+      unsaved={box.trim() !== (initial ?? '')}
       returnTo={returnTo}
       initialFocus={inputRef}
       onClose={onClose}
@@ -87,9 +89,10 @@ export default function RuleDialog({
           <BusyButton type="submit" className="button button-primary" busy={saving}>
             Save rule
           </BusyButton>
-          <button type="button" className="button" disabled={saving} onClick={onClose}>
+          {/* Quiet while the save runs, never disabled: it keeps its place in the tab order. */}
+          <BusyButton type="button" className="button" inert={saving} onClick={onClose}>
             Cancel
-          </button>
+          </BusyButton>
           {shown !== null && <span role="alert" className="save-status save-status-error">{shown}</span>}
         </div>
       </form>

@@ -9,6 +9,7 @@ import {
 import Dialog from '../../dialog/Dialog'
 import BusyButton from '../../feedback/BusyButton'
 import { SPLIT_KINDS, splitRefusal, type SplitRow as Row } from './split'
+import type { AccountOut } from '../../../types/api'
 import type { TargetGroup } from './targets'
 
 /**
@@ -20,6 +21,7 @@ export default function SplitDialog({
   open,
   external,
   targets,
+  accountsById,
   returnTo,
   onClose,
   onSaved,
@@ -27,17 +29,32 @@ export default function SplitDialog({
   open: boolean
   external: ConnectionAccountOut
   targets: TargetGroup[]
+  /** Names a stored member the list no longer offers. */
+  accountsById: ReadonlyMap<number, AccountOut>
   returnTo: RefObject<HTMLElement | null>
   onClose: () => void
   onSaved: (saved: ConnectionAccountOut) => void
 }) {
   const seed = (): Row[] => {
     const stored = external.mapping.mode === 'split' ? external.mapping.members : []
-    const rows: Row[] = stored.map((member, index) => ({ key: index, account: String(member.account_id), kind: member.kind }))
+    const offered = new Set(targets.flatMap((group) => group.accounts.map((account) => account.id)))
+    // A stored member the list no longer offers is shown as what it is — a row to choose again — and
+    // never kept as a hidden id the select cannot show.
+    const rows: Row[] = stored.map((member, index) =>
+      offered.has(member.account_id)
+        ? { key: index, account: String(member.account_id), kind: member.kind }
+        : { key: index, account: '', kind: member.kind, stale: accountsById.get(member.account_id)?.name ?? 'The account' },
+    )
     while (rows.length < 2) rows.push({ key: rows.length, account: '', kind: '' })
     return rows
   }
   const [rows, setRows] = useState<Row[]>(seed)
+  // The rows as the dialog opened on them: anything else is input a close would throw away.
+  const [openedOn, setOpenedOn] = useState<Row[]>(rows)
+  const sameRows = (a: readonly Row[], b: readonly Row[]) =>
+    a.length === b.length && a.every((row, index) => row.account === b[index].account && row.kind === b[index].kind)
+  const unsaved = !sameRows(rows, openedOn)
+  const stale = rows.some((row) => row.stale !== undefined)
   const [nextKey, setNextKey] = useState(100)
   const [refusal, setRefusal] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
@@ -47,7 +64,9 @@ export default function SplitDialog({
   if (wasOpen !== open) {
     setWasOpen(open)
     if (open) {
-      setRows(seed())
+      const seeded = seed()
+      setRows(seeded)
+      setOpenedOn(seeded)
       setRefusal(null)
     }
   }
@@ -58,6 +77,7 @@ export default function SplitDialog({
   }
 
   const save = () => {
+    if (stale) return
     const refused = splitRefusal(rows)
     if (refused !== null) {
       setRefusal(refused)
@@ -82,6 +102,7 @@ export default function SplitDialog({
       subtitle={external.name}
       size="m"
       busy={saving}
+      unsaved={unsaved}
       returnTo={returnTo}
       onClose={onClose}
     >
@@ -105,7 +126,8 @@ export default function SplitDialog({
                   className="field-input"
                   aria-label={`Dashboard account, row ${index + 1}`}
                   value={row.account}
-                  onChange={(event) => edit(row.key, { account: event.target.value })}
+                  aria-describedby={row.stale !== undefined ? `split-stale-${external.id}-${row.key}` : undefined}
+                  onChange={(event) => edit(row.key, { account: event.target.value, stale: undefined })}
                 >
                   <option value="">Choose an account</option>
                   {targets.map((group) => (
@@ -117,6 +139,11 @@ export default function SplitDialog({
                   ))}
                 </select>
               </label>
+              {row.stale !== undefined && (
+                <p id={`split-stale-${external.id}-${row.key}`} className="settings-note connections-split-stale">
+                  {`${row.stale}, saved on this row, can no longer be chosen. Choose another account.`}
+                </p>
+              )}
               <label className="form-field">
                 What goes in
                 <select
@@ -157,12 +184,14 @@ export default function SplitDialog({
           + Add an account
         </button>
         <div className="dialog-foot">
-          <BusyButton type="submit" className="button button-primary" busy={saving}>
+          {/* Quiet until every row the server no longer accepts has been chosen again. */}
+          <BusyButton type="submit" className="button button-primary" busy={saving} inert={stale}>
             Save split
           </BusyButton>
-          <button type="button" className="button" disabled={saving} onClick={onClose}>
+          {/* Quiet while the save runs, never disabled: it keeps its place in the tab order. */}
+          <BusyButton type="button" className="button" inert={saving} onClick={onClose}>
             Cancel
-          </button>
+          </BusyButton>
           {refusal !== null && <span role="alert" className="save-status save-status-error">{refusal}</span>}
         </div>
       </form>

@@ -19,6 +19,7 @@ vi.mock('../../../api/household', async (importOriginal) => ({
 import { fetchConnections, putAccountMapping } from '../../../api/connections'
 import { fetchHousehold } from '../../../api/household'
 import { fetchAccounts } from '../../../api/netWorth'
+import DetailPanelProvider from '../../details/DetailPanelProvider'
 import { ConfirmProvider } from '../../feedback/confirm'
 import ToastProvider from '../../ToastProvider'
 import ConnectionsCard from '../ConnectionsCard'
@@ -32,7 +33,9 @@ function mount() {
     <MemoryRouter>
       <ToastProvider>
         <ConfirmProvider>
-          <ConnectionsCard />
+          <DetailPanelProvider>
+            <ConnectionsCard />
+          </DetailPanelProvider>
         </ConfirmProvider>
       </ToastProvider>
     </MemoryRouter>,
@@ -315,6 +318,68 @@ describe('Split across accounts (§11.2)', () => {
     await waitFor(() => expect(screen.queryByRole('button', { name: 'Save split' })).toBeNull())
     const row = document.querySelector('[data-external="9"]') as HTMLElement
     expect(within(row).getByText('Plan Traditional (Traditional contributions), Plan Match (Employer match)')).toBeTruthy()
+  })
+
+  const storedSplit = (members: { account_id: number; kind: 'pre_tax' | 'employer_match' }[]) => {
+    vi.mocked(fetchConnections).mockResolvedValue(overview({
+      connections: [login({ accounts: [external(7), { ...plan, mapping: { mode: 'split', account_id: null, invert_sign: false, members } }] })],
+    }))
+  }
+
+  it('asks before throwing away rows the reader changed', async () => {
+    mount()
+    await openSplit()
+    fireEvent.change(screen.getByLabelText('Dashboard account, row 1'), { target: { value: '33' } })
+    fireEvent.keyDown(screen.getByLabelText('Dashboard account, row 1'), { key: 'Escape' })
+    expect(screen.getByRole('alertdialog', { name: 'Discard your changes?' })).toBeTruthy()
+  })
+
+  it('keeps Cancel in the tab order, quiet, while the split saves', async () => {
+    vi.mocked(putAccountMapping).mockReturnValue(new Promise(() => {}))
+    mount()
+    await openSplit()
+    for (const [row, account, kind] of [[1, '33', 'pre_tax'], [2, '34', 'employer_match']] as const) {
+      fireEvent.change(screen.getByLabelText(`Dashboard account, row ${row}`), { target: { value: account } })
+      fireEvent.change(screen.getByLabelText(`What goes in, row ${row}`), { target: { value: kind } })
+    }
+    fireEvent.click(screen.getByRole('button', { name: 'Save split' }))
+    const cancel = screen.getByRole('button', { name: 'Cancel' }) as HTMLButtonElement
+    await waitFor(() => expect(cancel.getAttribute('aria-disabled')).toBe('true'))
+    expect(cancel.disabled).toBe(false)
+  })
+
+  it('says a stored member that is no longer offered needs choosing again, and keeps Save quiet until it is', async () => {
+    // Account 30 is a derived parent now: a split may not name it.
+    storedSplit([{ account_id: 33, kind: 'pre_tax' }, { account_id: 30, kind: 'employer_match' }])
+    mount()
+    fireEvent.click(await screen.findByRole('button', { name: 'Edit split for Example Plan Total' }))
+    const row2 = await screen.findByLabelText('Dashboard account, row 2') as HTMLSelectElement
+    expect(row2.value).toBe('')
+    expect(screen.getByText('Example Plan, saved on this row, can no longer be chosen. Choose another account.')).toBeTruthy()
+    const save = screen.getByRole('button', { name: 'Save split' })
+    expect(save.getAttribute('aria-disabled')).toBe('true')
+    fireEvent.click(save)
+    expect(putAccountMapping).not.toHaveBeenCalled()
+    fireEvent.change(row2, { target: { value: '34' } })
+    expect(save.getAttribute('aria-disabled')).toBeNull()
+    expect(screen.queryByText(/can no longer be chosen/)).toBeNull()
+  })
+
+  it('asks before one account replaces a split, and puts the select back on no', async () => {
+    storedSplit([{ account_id: 33, kind: 'pre_tax' }, { account_id: 34, kind: 'employer_match' }])
+    vi.mocked(putAccountMapping).mockResolvedValue({ ...plan, mapping: { mode: 'direct', account_id: 21, invert_sign: false, members: [] } })
+    mount()
+    const select = await fills('Example Plan Total')
+    expect(select.value).toBe('split')
+    fireEvent.change(select, { target: { value: '21' } })
+    expect(await screen.findByText('Replace the split across 2 accounts?')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+    await waitFor(() => expect(screen.queryByText('Replace the split across 2 accounts?')).toBeNull())
+    await waitFor(() => expect(select.value).toBe('split'))
+    expect(putAccountMapping).not.toHaveBeenCalled()
+    fireEvent.change(select, { target: { value: '21' } })
+    fireEvent.click(await screen.findByRole('button', { name: 'Replace the split' }))
+    await waitFor(() => expect(putAccountMapping).toHaveBeenCalledWith(9, { mode: 'direct', account_id: 21 }))
   })
 
   it('offers only accounts a split may name', async () => {

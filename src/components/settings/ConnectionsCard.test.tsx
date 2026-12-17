@@ -39,6 +39,7 @@ import {
 import { fetchHousehold } from '../../api/household'
 import { fetchAccounts } from '../../api/netWorth'
 import { setServerToday } from '../../utils/productToday'
+import DetailPanelProvider from '../details/DetailPanelProvider'
 import { ConfirmProvider } from '../feedback/confirm'
 import ToastProvider from '../ToastProvider'
 import ConnectionsCard from './ConnectionsCard'
@@ -55,7 +56,9 @@ function mount() {
     <MemoryRouter>
       <ToastProvider>
         <ConfirmProvider>
-          <ConnectionsCard />
+          <DetailPanelProvider>
+            <ConnectionsCard />
+          </DetailPanelProvider>
         </ConfirmProvider>
       </ToastProvider>
     </MemoryRouter>,
@@ -398,6 +401,35 @@ describe('ConnectionsCard — how each account updates (§11.4)', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Save rule' }))
     expect(await screen.findByText('Example Loan is not an account the rules can follow.')).toBeTruthy()
     expect(screen.getByLabelText('Change each month')).toBeTruthy()
+  })
+
+  it('asks before a typed amount is thrown away, and closes at once when nothing changed', async () => {
+    mount()
+    await table()
+    const open = () => fireEvent.click(within(rowOf(40)).getByRole('button', { name: 'Change Example Loan by an amount each month' }))
+    const question = () => screen.queryByRole('alertdialog', { name: 'Discard your changes?' })
+    open()
+    const box = await screen.findByLabelText('Change each month')
+    fireEvent.keyDown(box, { key: 'Escape' })
+    expect(question()).toBeNull()
+    await waitFor(() => expect(screen.queryByLabelText('Change each month')).toBeNull())
+    open()
+    const again = await screen.findByLabelText('Change each month')
+    fireEvent.change(again, { target: { value: '-60.00' } })
+    fireEvent.keyDown(again, { key: 'Escape' })
+    expect(question()).toBeTruthy()
+  })
+
+  it('keeps the rule dialog’s Cancel in the tab order, quiet, while its save runs', async () => {
+    vi.mocked(putAccountRule).mockReturnValue(new Promise(() => {}))
+    mount()
+    await table()
+    fireEvent.click(within(rowOf(21)).getByRole('button', { name: 'Change Example Brokerage by an amount each month' }))
+    fireEvent.change(await screen.findByLabelText('Change each month'), { target: { value: '25' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Save rule' }))
+    const cancel = await screen.findByRole('button', { name: 'Cancel' }) as HTMLButtonElement
+    await waitFor(() => expect(cancel.getAttribute('aria-disabled')).toBe('true'))
+    expect(cancel.disabled).toBe(false)
   })
 
   it('types a rule account by hand again by deleting its rule', async () => {
