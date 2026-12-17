@@ -194,7 +194,14 @@ describe('a proposal that adds nothing (spec §12.4)', () => {
     // Still loading: the reference — before any answer the page is today's page.
     vi.mocked(getMonthProposal).mockReturnValue(new Promise(() => {}))
     let page = renderPage()
-    const loadingDom = await settledCard()
+    await settledCard()
+    // The one deliberate difference while it loads (review finding 6): a new month's Save waits for
+    // it. Everything else is compared as it stands.
+    const primary = card().querySelector('[data-entry-primary]') as HTMLElement
+    expect(primary.getAttribute('aria-disabled')).toBe('true')
+    const held = card().cloneNode(true) as HTMLElement
+    held.querySelector('[data-entry-primary]')!.removeAttribute('aria-disabled')
+    const loadingDom = held.innerHTML
     const loadingRequests = requests()
     expect(amount('Example Checking')).toBe('1000.00')
     expect(card().querySelector('.entry-source, .entry-sources')).toBeNull()
@@ -307,6 +314,79 @@ describe('the prefill (spec §12.1)', () => {
     expect(amount('Example Savings')).toBe('2500.00')
     expect(amount('Example Checking')).toBe('1000.00')
     expect(amount('Example Loan')).toBe('-5000.00')
+    // Discarding the draft lands on the readings, the month's real seed — never on the 1st before.
+    fireEvent.click(screen.getByRole('button', { name: 'Discard restored balances' }))
+    expect(amount('Example Savings')).toBe('2000.00')
+    expect(amount('Example Checking')).toBe('1234.56')
+    expect(amount('Example Plan Roth component')).toBe('420.00')
+    expect(amount('Example Loan')).toBe('-4950.00')
+    expect(sessionStorage.getItem(DRAFT)).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Save Aug 1 balances' }))
+    await waitFor(() => expect(netWorthApi.putMonthBalances).toHaveBeenCalledWith('2026-08-01', {
+      balances: [
+        { account_id: 1, balance: '1234.56' },
+        { account_id: 2, balance: '2000.00' },
+        { account_id: 4, balance: '650.00' },
+        { account_id: 5, balance: '420.00' },
+        { account_id: 6, balance: '-4950.00' },
+      ],
+      notes: null,
+    }))
+  })
+
+  it('lands a discard made before the proposal arrived on the readings once they arrive', async () => {
+    vi.mocked(getMonthProposal).mockRejectedValue(new ApiError('Not Found', 404))
+    const page = renderPage()
+    fireEvent.change(await screen.findByLabelText('Example Savings'), { target: { value: '2500.00' } })
+    page.unmount()
+    const answer = deferred<MonthProposal>()
+    vi.mocked(getMonthProposal).mockReturnValue(answer.promise)
+    renderPage()
+    fireEvent.click(await screen.findByRole('button', { name: 'Discard restored balances' }))
+    expect(amount('Example Savings')).toBe('2000.00')
+    await act(async () => { answer.resolve(proposal()) })
+    expect(amount('Example Checking')).toBe('1234.56')
+    expect(amount('Example Loan')).toBe('-4950.00')
+    expect(sessionStorage.getItem(DRAFT)).toBeNull()
+  })
+
+  it('lets the first box, focused as the page opens, take the prefill as its starting figure', async () => {
+    const answer = deferred<MonthProposal>()
+    vi.mocked(getMonthProposal).mockReturnValue(answer.promise)
+    renderPage()
+    const first = await screen.findByLabelText('Example Checking') as HTMLInputElement
+    await waitFor(() => expect(document.activeElement).toBe(first))
+    await act(async () => { answer.resolve(proposal()) })
+    expect(first.value).toBe('1234.56')
+    // Selected whole: the first keystroke replaces the reading.
+    expect([first.selectionStart, first.selectionEnd]).toEqual([0, '1234.56'.length])
+    // Escape has nothing to undo — the reading stays, marked, and no draft is filed.
+    fireEvent.keyDown(first, { key: 'Escape' })
+    await act(async () => { await Promise.resolve() })
+    expect(first.value).toBe('1234.56')
+    expect(screen.getByRole('textbox', { name: 'Example Checking', description: 'Read from Example Bank on Aug 1' })).toBeTruthy()
+    expect(sessionStorage.getItem(DRAFT)).toBeNull()
+    // A keystroke replaces the selection, as a browser would.
+    const typed = `${first.value.slice(0, first.selectionStart!)}7${first.value.slice(first.selectionEnd!)}`
+    fireEvent.change(first, { target: { value: typed } })
+    expect(first.value).toBe('7')
+    // …and Escape now goes back to the reading, not to the 1st before.
+    fireEvent.keyDown(first, { key: 'Escape' })
+    expect(first.value).toBe('1234.56')
+  })
+
+  it('never fills or reselects the focused box once the reader typed in it', async () => {
+    const answer = deferred<MonthProposal>()
+    vi.mocked(getMonthProposal).mockReturnValue(answer.promise)
+    renderPage()
+    const first = await screen.findByLabelText('Example Checking') as HTMLInputElement
+    await waitFor(() => expect(document.activeElement).toBe(first))
+    fireEvent.change(first, { target: { value: '55' } })
+    await act(async () => { answer.resolve(proposal()) })
+    expect(first.value).toBe('55')
+    expect(amount('Example Loan')).toBe('-4950.00')
+    fireEvent.keyDown(first, { key: 'Escape' })
+    expect(first.value).toBe('1000.00')
   })
 
   it('never prefills a month that has a snapshot', async () => {
@@ -315,6 +395,68 @@ describe('the prefill (spec §12.1)', () => {
     await settledCard()
     expect(amount('Example Checking')).toBe('1000.00')
     expect(amount('Example Loan')).toBe('-5000.00')
+  })
+})
+
+describe('the save and the proposal', () => {
+  const save = () => screen.getByRole('button', { name: 'Save Aug 1 balances' })
+
+  it('keeps Save quiet on a new month while the proposal is on its way, and lets it go when it lands', async () => {
+    const answer = deferred<MonthProposal>()
+    vi.mocked(getMonthProposal).mockReturnValue(answer.promise)
+    renderPage()
+    await settledCard()
+    expect(save().getAttribute('aria-disabled')).toBe('true')
+    // Quiet, not disabled: it keeps its place in the tab order.
+    expect(save().hasAttribute('disabled')).toBe(false)
+    fireEvent.click(save())
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)) })
+    expect(monthReviewApi.saveMonthReview).not.toHaveBeenCalled()
+    await act(async () => { answer.resolve(proposal()) })
+    expect(save().getAttribute('aria-disabled')).toBeNull()
+    fireEvent.click(save())
+    await waitFor(() => expect(netWorthApi.putMonthBalances).toHaveBeenCalledWith('2026-08-01', expect.objectContaining({
+      balances: expect.arrayContaining([{ account_id: 1, balance: '1234.56' }]),
+    })))
+  })
+
+  it('lets Save go the moment a proposal fails', async () => {
+    const answer = deferred<MonthProposal>()
+    vi.mocked(getMonthProposal).mockReturnValue(answer.promise)
+    renderPage()
+    await settledCard()
+    expect(save().getAttribute('aria-disabled')).toBe('true')
+    await act(async () => { answer.reject(new ApiError('Request timed out', 0)) })
+    expect(save().getAttribute('aria-disabled')).toBeNull()
+    fireEvent.click(save())
+    await waitFor(() => expect(netWorthApi.putMonthBalances).toHaveBeenCalled())
+  })
+
+  it('never holds Save on a month that has a snapshot', async () => {
+    withAugustStored(JULY)
+    vi.mocked(getMonthProposal).mockReturnValue(new Promise(() => {}))
+    renderPage()
+    await settledCard()
+    fireEvent.change(box('Example Checking'), { target: { value: '1100.00' } })
+    expect(save().getAttribute('aria-disabled')).toBeNull()
+  })
+
+  it('reads the proposal again after a save, so the marks and Use the readings follow what is stored', async () => {
+    renderPage()
+    await waitFor(() => expect(amount('Example Checking')).toBe('1234.56'))
+    fireEvent.change(box('Example Checking'), { target: { value: '1200.00' } })
+    // What the server answers once the save has stored the typed figure.
+    vi.mocked(getMonthProposal).mockResolvedValue(proposal({
+      rows: ROWS.map((r) => ({ ...r, stored: { 1: '1200.00', 2: '2000.00', 4: '650.00', 5: '420.00', 6: '-4950.00' }[r.account_id] ?? null })),
+      summary: { synced: 1, estimated: 2, rule: 1, carried: 1, none: 0, differs: 1 },
+    }))
+    fireEvent.click(save())
+    await waitFor(() => expect(netWorthApi.putMonthBalances).toHaveBeenCalled())
+    await waitFor(() => expect(getMonthProposal).toHaveBeenCalledTimes(2))
+    expect(vi.mocked(getMonthProposal).mock.calls[1]).toEqual(['2026-08-01'])
+    expect(await screen.findByText('1 account has a newer reading than what is entered.')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Use the readings' }))
+    expect(amount('Example Checking')).toBe('1234.56')
   })
 })
 

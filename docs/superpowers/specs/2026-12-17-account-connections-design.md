@@ -785,7 +785,11 @@ failed or inactive proposal changes nothing: the wizard behaves exactly as today
 
 A month with no balances snapshot is seeded, row by row, from the proposal's value where the source is synced,
 estimated or rule, and from last month's value otherwise (today's behaviour). A restored draft still wins over
-the seed. A month that has a snapshot is seeded from its stored values, as today.
+the seed: its boxes are not set, but the seed beneath it is the proposal's, so discarding the draft lands on the
+readings. A month that has a snapshot is seeded from its stored values, as today. On a month with no snapshot the
+Balances step's Save stays quiet while the first proposal is on its way and comes back the moment it settles,
+answered or failed (the request's own timeout bounds the wait). After every balances save the wizard reads the
+proposal again, so the marks and Use the readings compare against what is now stored.
 
 ### 12.2 Source marks
 

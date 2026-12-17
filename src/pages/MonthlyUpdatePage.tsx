@@ -549,10 +549,19 @@ function MonthlyUpdateWizard() {
   // filed under the load that asked for it, so another month's (or an older load's) never marks
   // this one. Server-derived like `matrix`, never part of a draft; absent, the step is today's.
   const [proposal, setProposal] = useState<{ load: LoadedMonth; data: MonthProposal } | null>(null)
-  // The seed a late proposal may still fill (spec §12.1): this load's, while the month has no
-  // snapshot, no draft was restored and no save has started. A ref, set in the same callback as the
-  // seed, because the answer can land before the render that puts the seed on screen.
+  // The seed a late proposal may still replace (spec §12.1): this load's, while the month has no
+  // snapshot and no save has started. A ref, set in the same callback as the seed, because the
+  // answer can land before the render that puts the seed on screen.
   const prefillSeed = useRef<BalancesPart | null>(null)
+  // A restored balances draft still stands over that seed: the proposal then becomes the seed (so
+  // discarding the draft lands on the readings, review finding 5) but sets none of the boxes.
+  const draftStanding = useRef(false)
+  // The month has no snapshot and its first proposal is still on its way: the Balances step's Save
+  // stays quiet until it settles, either way, so it never records the 1st before's figures over
+  // readings a moment away (review finding 6). The api client's timeout bounds the wait.
+  const [proposalPending, setProposalPending] = useState(false)
+  // Counts the proposal reads, so an older answer never lands over a newer one.
+  const proposalAsk = useRef(0)
   // The kebab on the Balances and Spending steps' heads (2026-09-13 polish spec §11): each part's
   // delete lives in a popover, so opening it never pushes the step's footer down the page.
   const [actionsOpen, setActionsOpen] = useState(false)
@@ -798,6 +807,7 @@ function MonthlyUpdateWizard() {
         setBalancesBase({ month, part: balancesSeed })
         setFlowsBase({ month, part: flowsSeed, waiting: restored.flowsWaiting })
         setRestoredParts(restored.restored)
+        setProposalPending(!thisMonth.exists)
         // The seed is on screen from this render: the frame's skeleton or the previous month's
         // dimmed card gives way to this month's. Same batch as the setters above.
         setSeeded(loaded)
@@ -806,14 +816,20 @@ function MonthlyUpdateWizard() {
         // The month proposal (2026-12-17 account connections spec §12), asked once per load and only
         // now, so it can never hold the first paint. Any failure — a 404 from an older backend
         // included — or an inactive answer leaves the step exactly as it is above.
-        prefillSeed.current = thisMonth.exists || restored.restored.balances ? null : balancesSeed
+        prefillSeed.current = thisMonth.exists ? null : balancesSeed
+        draftStanding.current = restored.restored.balances
+        const ask = ++proposalAsk.current
         void getMonthProposal(month).then(usableProposal, () => null).then((answer) => {
-          if (cancelled || answer === null) return
+          if (cancelled) return
+          setProposalPending(false)
+          // A save's re-read asked after this one is newer: it alone may say what is stored.
+          if (answer === null || proposalAsk.current !== ask) return
           setProposal({ load: loaded, data: answer })
           // §12.1: a month with no snapshot is seeded from readings, estimates and rules as if that
           // were the 1st before's seed — the dirty reference included, so an untouched prefill files
-          // no draft and blocks nothing. The answer lands after the seed is on screen, so it fills
-          // only the boxes still holding their seed; a typed box keeps its figure and is the draft.
+          // no draft and blocks nothing, and a restored draft's discard lands on it. The answer lands
+          // after the seed is on screen, so it fills only the boxes still holding their seed (a typed
+          // box keeps its figure and is the draft), and none while a restored draft stands.
           if (prefillSeed.current !== balancesSeed) return
           prefillSeed.current = null
           const fills = prefillFrom(
@@ -825,6 +841,7 @@ function MonthlyUpdateWizard() {
             month,
             part: { ...balancesSeed, balances: deriveParents(seedDerivation, { ...seededBalances, ...fills }) },
           })
+          if (draftStanding.current) return
           setBalances((current) =>
             deriveParents(seedDerivation, { ...current, ...untouchedFills(current, seededBalances, fills) }),
           )
@@ -833,6 +850,7 @@ function MonthlyUpdateWizard() {
       .catch((err: unknown) => {
         if (cancelled) return
         setLoadError(describeError(err, 'this month'))
+        setProposalPending(false)
         setLoading(false)
       })
     return () => {
@@ -899,6 +917,8 @@ function MonthlyUpdateWizard() {
     if (part === 'balances') {
       if (balancesBase === null || balancesBase.month !== month) return
       const seed = balancesBase.part
+      // A proposal still on its way now fills the boxes as on any fresh visit (spec §12.1).
+      draftStanding.current = false
       // The hand-typed parents come back WITH the figures (2026-09-04 review): a component
       // typed during the visit handed its parent over, and restoring the seed while leaving
       // that handover standing would render the row derived over a stale total whose cells
@@ -1109,6 +1129,15 @@ function MonthlyUpdateWizard() {
           setSavedBalances(byAccount(thisMonth.balances))
         }
         if (story !== null) setNextSnapshot(story)
+      })
+      // …and the month proposal, whose `stored` figures the save just changed: the marks, the
+      // differs sentence and Use the readings compare against them (review finding 6). A failed or
+      // inactive answer keeps what is on screen; it never fills a box, the seed being spent.
+      const ask = ++proposalAsk.current
+      void getMonthProposal(loaded.month).then(usableProposal, () => null).then((answer) => {
+        if (answer !== null && loadedMonth.current === loaded && proposalAsk.current === ask) {
+          setProposal({ load: loaded, data: answer })
+        }
       })
     }
     return fetchCoverage()
@@ -2260,7 +2289,8 @@ function MonthlyUpdateWizard() {
                   busy={savingAction === 'balances'}
                   className="button button-primary"
                   data-entry-primary=""
-                  inert={saving || loading || review === null || accounts.length === 0 || !balancesValid || !balancesSavable}
+                  // Quiet, too, while a new month's first proposal is on its way (review finding 6).
+                  inert={saving || loading || review === null || accounts.length === 0 || !balancesValid || !balancesSavable || proposalPending}
                   onClick={() => void save('balances')}
                 >
                   {balancesAction}
