@@ -1,7 +1,8 @@
-import { useId, useState } from 'react'
+import { useEffect, useId, useState } from 'react'
 import { errorDetail } from '../../../../api/client'
 import { putSpendingAccount, type SpendingFeed, type SpendingFeedAccount } from '../../../../api/spendingFeed'
 import { useLatest } from '../../../reorder/useLatest'
+import { learnSpendingDefaults, spendingDefaultOf } from './spendingDefaults'
 import { accountName, readWords, sameAccountWords, typeWords } from './spendingWords'
 import { useLatestSave } from './useLatestSave'
 
@@ -44,6 +45,9 @@ export default function CountsTable({
   const latestAccounts = useLatest(accounts)
   const refusalId = useId()
 
+  // Every account the card shows on its default says what that default is.
+  useEffect(() => learnSpendingDefaults(accounts), [accounts])
+
   const refuse = (id: number, sentence: string | null) =>
     setRefusals((current) => {
       const next = { ...current }
@@ -52,10 +56,14 @@ export default function CountsTable({
       return next
     })
 
+  // Back to the value the account has by default is sent as null: the account goes back ON its
+  // default (`by_default` true), which for an account standing behind another login is not the same
+  // as an explicit off. Away from the default, or with no default known, it is the plain boolean.
   const send = (id: number) => (counts: boolean) => {
     refuse(id, null)
-    return putSpendingAccount(id, counts)
+    return putSpendingAccount(id, spendingDefaultOf(id) === counts ? null : counts)
       .then((saved) => {
+        learnSpendingDefaults([saved])
         onSaved(saved)
         return saved.counts
       })

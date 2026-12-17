@@ -8,6 +8,7 @@ vi.mock('../../../../api/spendingFeed', async (importOriginal) => ({
 }))
 import { putSpendingAccount, type SpendingFeedAccount } from '../../../../api/spendingFeed'
 import CountsTable from './CountsTable'
+import { forgetSpendingDefaultsForTests } from './spendingDefaults'
 import { feed, feedAccount, spending } from './spendingFixtures.testing'
 
 // Which accounts count as spending (spending-from-transactions spec §10.2). Invented names only.
@@ -23,6 +24,7 @@ const rowOf = (id: number) => document.querySelector(`[data-spending-account="${
 afterEach(() => {
   cleanup()
   vi.resetAllMocks()
+  forgetSpendingDefaultsForTests()
 })
 
 describe('CountsTable — what each account is and has read', () => {
@@ -205,5 +207,93 @@ describe('CountsTable — the switch saves on change', () => {
     mount()
     fireEvent.click(box('Example Bank · Everyday Checking ··1234'))
     expect((await screen.findByRole('alert')).textContent).toBe('the request timed out')
+  })
+})
+
+// Review finding 7: the API takes `counts: null` for "back to the type's default", and an account
+// on its default reports `by_default: true`. Returning the switch to the value an account has by
+// default sends null, so an account standing behind another login gets its fill of the earlier
+// days back instead of an explicit off. The default is learnt from the card's own data (an account
+// on its default shows it in `counts`) and remembered for the session; no copy of the server's
+// type rule is kept here.
+describe('CountsTable — back to the default', () => {
+  const table = (accounts: SpendingFeedAccount[]) => (
+    <CountsTable accounts={accounts} feeds={[feed()]} onSaved={() => {}} />
+  )
+  const checking = (overrides: Partial<SpendingFeedAccount> = {}) => feedAccount(7, overrides)
+  const behind = (overrides: Partial<SpendingFeedAccount> = {}) =>
+    feedAccount(11, { name: 'Card', mask: '2222', counts: false, by_default: true, same_as: 8, ...overrides })
+
+  it('sends the boolean when a plain account goes away from its default, and null when it comes back', async () => {
+    vi.mocked(putSpendingAccount).mockResolvedValueOnce(checking({ counts: false, by_default: false }))
+    const view = render(table([checking()]))
+    fireEvent.click(box('Example Bank · Everyday Checking ··1234'))
+    await waitFor(() => expect(putSpendingAccount).toHaveBeenCalledWith(7, false))
+    view.rerender(table([checking({ counts: false, by_default: false })]))
+    vi.mocked(putSpendingAccount).mockResolvedValueOnce(checking())
+    fireEvent.click(box('Example Bank · Everyday Checking ··1234'))
+    await waitFor(() => expect(putSpendingAccount).toHaveBeenCalledTimes(2))
+    expect(vi.mocked(putSpendingAccount).mock.calls[1]).toEqual([7, null])
+  })
+
+  it('turns an account standing behind another login on with true, and off again with null', async () => {
+    vi.mocked(putSpendingAccount).mockResolvedValueOnce(behind({ counts: true, by_default: false }))
+    const view = render(table([behind()]))
+    fireEvent.click(box('Example Bank · Card ··2222'))
+    await waitFor(() => expect(putSpendingAccount).toHaveBeenCalledWith(11, true))
+    view.rerender(table([behind({ counts: true, by_default: false })]))
+    vi.mocked(putSpendingAccount).mockResolvedValueOnce(behind())
+    fireEvent.click(box('Example Bank · Card ··2222'))
+    await waitFor(() => expect(putSpendingAccount).toHaveBeenCalledTimes(2))
+    expect(vi.mocked(putSpendingAccount).mock.calls[1]).toEqual([11, null])
+  })
+
+  it('sends null for the latest choice when it is the default, even while a save is on the wire', async () => {
+    let answer: (saved: SpendingFeedAccount) => void = () => {}
+    vi.mocked(putSpendingAccount)
+      .mockImplementationOnce(() => new Promise((resolve) => { answer = resolve }))
+      .mockResolvedValueOnce(checking())
+    render(table([checking()]))
+    const checkbox = box('Example Bank · Everyday Checking ··1234')
+    fireEvent.click(checkbox) // off
+    fireEvent.click(checkbox) // on again: the default
+    answer(checking({ counts: false, by_default: false }))
+    await waitFor(() => expect(putSpendingAccount).toHaveBeenCalledTimes(2))
+    expect(vi.mocked(putSpendingAccount).mock.calls).toEqual([[7, false], [7, null]])
+  })
+
+  it('remembers a default for the session, past the table being drawn again', async () => {
+    const first = render(table([checking()]))
+    first.unmount()
+    vi.mocked(putSpendingAccount).mockResolvedValueOnce(checking())
+    render(table([checking({ counts: false, by_default: false })]))
+    fireEvent.click(box('Example Bank · Everyday Checking ··1234'))
+    await waitFor(() => expect(putSpendingAccount).toHaveBeenCalledWith(7, null))
+  })
+
+  it('learns the default from a save’s answer', async () => {
+    // Arrived overridden: the default is not known until the server answers with it.
+    vi.mocked(putSpendingAccount).mockResolvedValueOnce(behind())
+    const view = render(table([behind({ counts: true, by_default: false })]))
+    view.rerender(table([behind({ counts: true, by_default: false })]))
+    fireEvent.click(box('Example Bank · Card ··2222'))
+    await waitFor(() => expect(putSpendingAccount).toHaveBeenCalledWith(11, false))
+    // The answer says false is its default: the next press away sends true, and back sends null.
+    view.rerender(table([behind()]))
+    vi.mocked(putSpendingAccount).mockResolvedValueOnce(behind({ counts: true, by_default: false }))
+    fireEvent.click(box('Example Bank · Card ··2222'))
+    await waitFor(() => expect(putSpendingAccount).toHaveBeenCalledTimes(2))
+    view.rerender(table([behind({ counts: true, by_default: false })]))
+    vi.mocked(putSpendingAccount).mockResolvedValueOnce(behind())
+    fireEvent.click(box('Example Bank · Card ··2222'))
+    await waitFor(() => expect(putSpendingAccount).toHaveBeenCalledTimes(3))
+    expect(vi.mocked(putSpendingAccount).mock.calls).toEqual([[11, false], [11, true], [11, null]])
+  })
+
+  it('sends the plain boolean for an account that arrives overridden and whose default is not known', async () => {
+    vi.mocked(putSpendingAccount).mockResolvedValueOnce(checking({ counts: true, by_default: false }))
+    render(table([checking({ counts: false, by_default: false })]))
+    fireEvent.click(box('Example Bank · Everyday Checking ··1234'))
+    await waitFor(() => expect(putSpendingAccount).toHaveBeenCalledWith(7, true))
   })
 })

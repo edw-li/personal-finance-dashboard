@@ -28,6 +28,7 @@ import { ConfirmProvider } from '../../../feedback/confirm'
 import ToastProvider from '../../../ToastProvider'
 import { PEOPLE } from '../fixtures.testing'
 import SpendingCard from './SpendingCard'
+import { forgetSpendingDefaultsForTests } from './spendingDefaults'
 import { CATEGORIES, compareMonth, feed, feedAccount, mapRow, spending } from './spendingFixtures.testing'
 
 // The Connections page's Spending card (spending-from-transactions spec §10) in each state, from a
@@ -55,6 +56,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup()
+  forgetSpendingDefaultsForTests()
   vi.resetAllMocks()
 })
 
