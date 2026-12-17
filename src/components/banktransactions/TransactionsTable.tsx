@@ -400,7 +400,7 @@ export default function TransactionsTable({
 
   const onSaved = (saved: BankTransaction) => {
     // Kept in view only in its own month: one that lands after the list moved to another is not carried over.
-    if (saved.spent_on.slice(0, 7) === live.current.query.month.slice(0, 7)) kept.current.set(saved.id, saved)
+    if (saved.spent_on.slice(0, 7) === (live.current.query.month ?? '').slice(0, 7)) kept.current.set(saved.id, saved)
     changed()
     refresh()
   }
