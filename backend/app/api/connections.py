@@ -1,0 +1,591 @@
+"""Account connections over HTTP (2026-12-17 account connections spec §10).
+
+Every route sits behind the session. Errors are `{"detail": "<sentence>"}`, or
+`{"detail": {"code", "message"}}` where the Settings card acts on a code: the provider not set
+up, the Plaid lifetime limit, a second login at one institution, a read already running, and a
+provider's own failure (502 `provider_unavailable` when it could not be reached, 502
+`provider_error` when it refused). A provider's failure reaches the reader only as the
+client's reader-safe sentence (ProviderError.message); anything unexpected becomes a fixed
+sentence and is logged by its class name only, because an exception's own text can quote a
+token or a request (§5.3).
+
+Not change-logged (tests/test_changelog_pin.py lists the money-bearing routers): logins,
+mappings and rules are this server's settings, kept in tables the export leaves out, not book
+data an Undo would restore. The only book writes they lead to, the automatic month record,
+go through the recorder's own ChangeBatch.
+"""
+
+import hashlib
+import logging
+from collections import OrderedDict
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+from datetime import UTC, date, datetime
+from urllib.parse import urlsplit
+
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from sqlalchemy import delete, select, update
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.api.deps import get_current_user
+from app.config import settings
+from app.database import get_db
+from app.models import Connection, ConnectionAccount, ConnectionSplitMember, Person, User
+from app.rate_limit import limiter
+from app.schemas.connections import (
+    AccountMappingIn,
+    AccountRuleIn,
+    AccountRuleOut,
+    ConnectionAccountOut,
+    ConnectionOut,
+    ConnectionPatchIn,
+    ConnectionSettingsIn,
+    ConnectionSettingsOut,
+    ConnectionsOverviewOut,
+    LinkTokenIn,
+    LinkTokenOut,
+    MonthProposalOut,
+    PlaidExchangeIn,
+    ProposalRowOut,
+    ProposalSummaryOut,
+    ReconcileOut,
+    SnaptradePortalIn,
+    SnaptradePortalOut,
+    SyncRunOut,
+)
+from app.services import clock
+from app.services.connections import factory, mapping, sync
+from app.services.connections.crypto import SecretUnreadable, decrypt, encrypt
+from app.services.connections.keys import PLAID_ITEM_LIMIT
+from app.services.connections.overview import (
+    account_out,
+    connection_out,
+    listed_connections,
+    load_overview,
+    plaid_items_used,
+)
+from app.services.connections.proposal import window_end
+from app.services.connections.providers.base import (
+    ProviderError,
+    ProviderUnavailable,
+    ReconnectRequired,
+)
+from app.services.connections.providers.plaid import PlaidClient
+from app.services.connections.providers.snaptrade import UNREACHABLE as SNAPTRADE_UNREACHABLE
+from app.services.connections.providers.snaptrade import SnapTradeClient
+from app.services.connections.runs import write_auto_record
+from app.services.connections.store import load_month_proposal
+
+logger = logging.getLogger(__name__)
+
+router = APIRouter(
+    prefix="/connections", tags=["connections"], dependencies=[Depends(get_current_user)]
+)
+
+# A manual read asks every provider about every login: a handful a minute is plenty for a
+# reader, and keeps a stuck button from hammering two rate-limited services.
+SYNC_LIMIT = "6/minute"
+
+UNEXPECTED = "The provider could not be asked because of an unexpected error; try again."
+NOT_SET_UP = {
+    "plaid": ("plaid_not_configured", "Plaid is not set up on this server."),
+    "snaptrade": ("snaptrade_not_configured", "SnapTrade is not set up on this server."),
+}
+LIMIT_REACHED = f"All {PLAID_ITEM_LIMIT} lifetime Plaid logins are used."
+BUSY = str(sync.SyncBusy())
+UNKNOWN_LOGIN = "There is no such login."
+FOREIGN_RETURN = "The return address must be on this dashboard's own address."
+UNREADABLE_TOKEN = (
+    "The stored credential cannot be read: the server's key changed. Remove this login and "
+    "link it again."
+)
+PLACEHOLDER_INSTITUTION = "Unknown institution"  # sync.PLACEHOLDER_NAMES: the first read names it
+
+# The exchange can be repeated (§10.2): the browser offers to save again when the save failed
+# after a successful sign-in, and a second sign-in could spend a second lifetime login. So the
+# last few exchanges are remembered, in memory only and by SHA-256: the public token itself is
+# never kept, and a restart forgets them all (by then the browser has long moved on).
+RECENT_EXCHANGES_KEEP = 16
+RECENT_EXCHANGES: OrderedDict[str, int] = OrderedDict()
+
+
+def _digest(public_token: str) -> str:
+    return hashlib.sha256(public_token.encode()).hexdigest()
+
+
+def remember_exchange(public_token: str, connection_id: int) -> None:
+    RECENT_EXCHANGES[_digest(public_token)] = connection_id
+    RECENT_EXCHANGES.move_to_end(_digest(public_token))
+    while len(RECENT_EXCHANGES) > RECENT_EXCHANGES_KEEP:
+        RECENT_EXCHANGES.popitem(last=False)
+
+
+def recalled_exchange(public_token: str) -> int | None:
+    return RECENT_EXCHANGES.get(_digest(public_token))
+
+
+# ── Refusals ──────────────────────────────────────────────────────────────────────────────
+
+
+def _coded(status: int, code: str, message: str, **extra: object) -> HTTPException:
+    return HTTPException(status_code=status, detail={"code": code, "message": message, **extra})
+
+
+def _not_set_up(provider: str) -> HTTPException:
+    return _coded(409, *NOT_SET_UP[provider])
+
+
+def _provider_failure(exc: ProviderError) -> HTTPException:
+    code = "provider_unavailable" if isinstance(exc, ProviderUnavailable) else "provider_error"
+    return _coded(502, code, exc.message)
+
+
+@asynccontextmanager
+async def _asking(what: str) -> AsyncIterator[None]:
+    """Around one provider call: its failure answered as §10.2 says, and logged by code or
+    class name only."""
+    try:
+        yield
+    except ProviderUnavailable as exc:
+        logger.warning("%s: provider unavailable (%s)", what, exc.code)
+        raise _provider_failure(exc) from None
+    except ProviderError as exc:
+        logger.warning("%s: provider refused (%s)", what, exc.code)
+        raise _provider_failure(exc) from None
+    except Exception as exc:
+        logger.error("%s failed (%s)", what, type(exc).__name__)
+        raise _coded(502, "provider_error", UNEXPECTED) from None
+
+
+def _plaid() -> PlaidClient:
+    client = factory.plaid_client()
+    if client is None:
+        raise _not_set_up("plaid")
+    return client
+
+
+def _snaptrade() -> SnapTradeClient:
+    client = factory.snaptrade_client()
+    if client is None:
+        raise _not_set_up("snaptrade")
+    return client
+
+
+async def _live_login(db: AsyncSession, connection_id: int, provider: str | None = None):
+    """A login that is not removed (of `provider`, when named), or 404."""
+    connection = await db.get(Connection, connection_id, populate_existing=True)
+    if (
+        connection is None
+        or connection.status == "removed"
+        or (provider is not None and connection.provider != provider)
+    ):
+        raise HTTPException(status_code=404, detail=UNKNOWN_LOGIN)
+    return connection
+
+
+async def _require_person(db: AsyncSession, person_id: int | None) -> None:
+    if person_id is not None and await db.get(Person, person_id) is None:
+        raise HTTPException(status_code=422, detail=f"There is no household member {person_id}.")
+
+
+async def _require_a_free_slot(db: AsyncSession, plaid: PlaidClient) -> None:
+    """The Trial's lifetime limit, counted over every production login ever made here. The
+    sandbox has no limit."""
+    if plaid.environment == "production" and await plaid_items_used(db) >= PLAID_ITEM_LIMIT:
+        raise _coded(409, "plaid_limit_reached", LIMIT_REACHED)
+
+
+def _other_environment(connection: Connection, plaid: PlaidClient) -> HTTPException:
+    return HTTPException(
+        status_code=409,
+        detail=(
+            f"This login was made in the Plaid {connection.environment} environment; this "
+            f"server uses {plaid.environment}."
+        ),
+    )
+
+
+def _origin(url: str) -> tuple[str, str, int] | None:
+    """(scheme, host, port) of an http(s) URL, the default port filled in; None otherwise."""
+    try:
+        parts = urlsplit(url.strip())
+        port = parts.port
+    except ValueError:
+        return None
+    if parts.scheme not in ("http", "https") or not parts.hostname:
+        return None
+    return parts.scheme, parts.hostname.lower(), port or (443 if parts.scheme == "https" else 80)
+
+
+def _own_origin(url: str) -> bool:
+    """Whether `url` is on one of this server's own origins: the portal sends the reader back
+    there, and an address anywhere else would make this server an open redirect."""
+    origin = _origin(url)
+    if origin is None:
+        return False
+    own = [settings.public_url, *settings.cors_origin_list]
+    return any(origin == _origin(candidate) for candidate in own if candidate)
+
+
+# ── The overview and the month ────────────────────────────────────────────────────────────
+
+
+@router.get("", response_model=ConnectionsOverviewOut)
+async def get_connections(db: AsyncSession = Depends(get_db)) -> ConnectionsOverviewOut:
+    return await load_overview(db)
+
+
+@router.get("/months/{month}", response_model=MonthProposalOut)
+async def get_month_proposal(month: date, db: AsyncSession = Depends(get_db)) -> MonthProposalOut:
+    """What the job would record for `month`, and where each figure comes from (§10.4).
+    Read-only: the wizard asks it after its own load."""
+    proposal = await load_month_proposal(db, month)
+    stored = proposal.stored
+    return MonthProposalOut(
+        month=month,
+        active=proposal.active,
+        recorded_automatically=proposal.recorded is not None,
+        window_end=window_end(month),
+        rows=[
+            ProposalRowOut(
+                account_id=row.account_id,
+                source=row.source,
+                value=row.value,
+                reading_date=row.reading_date,
+                label=row.label,
+                note=row.note,
+                stored=None if stored is None else stored.get(row.account_id),
+            )
+            for row in proposal.rows
+        ],
+        summary=ProposalSummaryOut(**proposal.summary),
+    )
+
+
+# ── Plaid ─────────────────────────────────────────────────────────────────────────────────
+
+
+@router.post("/plaid/link-token", response_model=LinkTokenOut)
+async def plaid_link_token(body: LinkTokenIn, db: AsyncSession = Depends(get_db)) -> LinkTokenOut:
+    plaid = _plaid()
+    access_token = None
+    if body.mode == "update":
+        # Signing an existing login in again: no slot is spent and nothing is exchanged after.
+        if body.connection_id is None:
+            raise HTTPException(status_code=422, detail="Name the login to reconnect.")
+        connection = await _live_login(db, body.connection_id, "plaid")
+        if connection.environment != plaid.environment:
+            raise _other_environment(connection, plaid)
+        try:
+            if connection.secret is None:
+                raise SecretUnreadable()
+            access_token = decrypt(connection.secret)
+        except SecretUnreadable:
+            raise HTTPException(status_code=409, detail=UNREADABLE_TOKEN) from None
+    else:
+        await _require_a_free_slot(db, plaid)
+    async with _asking("Plaid link token"):
+        link_token, expiration = await plaid.create_link_token(body.mode, access_token=access_token)
+    return LinkTokenOut(link_token=link_token, expiration=expiration)
+
+
+@router.post("/plaid/exchange", response_model=ConnectionOut, status_code=201)
+async def plaid_exchange(
+    body: PlaidExchangeIn, db: AsyncSession = Depends(get_db)
+) -> ConnectionOut:
+    """Save a new Plaid login, then read it. The token is committed before anything else is
+    asked of Plaid: a token that exists only in memory is a lifetime slot lost (§10.2)."""
+    plaid = _plaid()
+    await _require_person(db, body.person_id)
+
+    recalled = recalled_exchange(body.public_token)
+    if recalled is not None:
+        earlier = await db.get(Connection, recalled, populate_existing=True)
+        if earlier is not None and earlier.status != "removed":
+            return await connection_out(db, recalled)
+
+    # Before the exchange, so declining the question creates no access token at all.
+    if body.institution_id and not body.confirm_duplicate:
+        existing = (
+            await db.execute(
+                select(Connection)
+                .where(
+                    Connection.provider == "plaid",
+                    Connection.environment == plaid.environment,
+                    Connection.status != "removed",
+                    Connection.institution_id == body.institution_id,
+                )
+                .order_by(Connection.id)
+                .limit(1)
+            )
+        ).scalar_one_or_none()
+        if existing is not None:
+            raise _coded(
+                409,
+                "duplicate_institution",
+                f"You already have a login at {existing.institution_name}.",
+                connection_id=existing.id,
+            )
+    await _require_a_free_slot(db, plaid)
+
+    async with _asking("Plaid exchange"):
+        access_token, item_id = await plaid.exchange(body.public_token)
+
+    connection = (
+        await db.execute(
+            select(Connection).where(
+                Connection.provider == "plaid",
+                Connection.environment == plaid.environment,
+                Connection.external_id == item_id[:120],
+            )
+        )
+    ).scalar_one_or_none()
+    if connection is None:
+        connection = Connection(
+            provider="plaid", environment=plaid.environment, external_id=item_id[:120]
+        )
+        db.add(connection)
+    connection.institution_id = None if body.institution_id is None else body.institution_id[:80]
+    connection.institution_name = (body.institution_name or PLACEHOLDER_INSTITUTION)[:120]
+    connection.person_id = body.person_id
+    connection.status = "active"
+    connection.status_detail = None
+    connection.removed_at = None
+    connection.secret = encrypt(access_token)
+    await db.commit()
+    connection_id = connection.id
+    remember_exchange(body.public_token, connection_id)
+
+    # The first read. Whatever happens to it, the login is saved and the answer is 201.
+    entry = await sync.sync_one(db, connection, today=clock.product_today(), now=datetime.now(UTC))
+    connection = await db.get(Connection, connection_id, populate_existing=True)
+    assert connection is not None
+    if not entry["ok"] and connection.status == "active":
+        # An unreachable provider leaves a login's status alone in the daily read; a login never
+        # read once has no good status to keep, so it says why it has no figures yet.
+        connection.status = "error"
+        connection.status_detail = entry["error"]
+        await db.commit()
+    return await connection_out(db, connection_id)
+
+
+# ── SnapTrade ─────────────────────────────────────────────────────────────────────────────
+
+
+@router.post("/snaptrade/portal", response_model=SnaptradePortalOut)
+async def snaptrade_portal(
+    body: SnaptradePortalIn, db: AsyncSession = Depends(get_db)
+) -> SnaptradePortalOut:
+    client = _snaptrade()
+    if not _own_origin(body.return_url):
+        raise HTTPException(status_code=422, detail=FOREIGN_RETURN)
+    reconnect = None
+    if body.connection_id is not None:
+        reconnect = (await _live_login(db, body.connection_id, "snaptrade")).external_id
+    async with _asking("SnapTrade portal"):
+        url = await client.portal_url(body.return_url, reconnect=reconnect)
+    return SnaptradePortalOut(redirect_uri=url)
+
+
+@router.post("/snaptrade/reconcile", response_model=ReconcileOut)
+async def snaptrade_reconcile(db: AsyncSession = Depends(get_db)) -> ReconcileOut:
+    """Read SnapTrade's logins now and apply them, the daily read's own SnapTrade step. It
+    holds the read lock: run beside a daily read, the two would each create the same new
+    login."""
+    client = _snaptrade()
+    known_query = select(Connection.id).where(Connection.provider == "snaptrade")
+    before = set((await db.execute(known_query)).scalars())
+    try:
+        async with sync.exclusive():
+            _, error = await sync.sync_snaptrade(
+                db, client, today=clock.product_today(), now=datetime.now(UTC)
+            )
+    except sync.SyncBusy:
+        raise _coded(409, "sync_busy", BUSY) from None
+    if error is not None:
+        # The listing's failure was recorded on each known login; the reader hears it once.
+        code = "provider_unavailable" if error == SNAPTRADE_UNREACHABLE else "provider_error"
+        raise _coded(502, code, error)
+    after = set((await db.execute(known_query)).scalars())
+    return ReconcileOut(
+        added=len(after - before),
+        connections=await listed_connections(db, provider="snaptrade"),
+    )
+
+
+# ── One login ─────────────────────────────────────────────────────────────────────────────
+
+
+@router.post("/{connection_id}/refresh", response_model=ConnectionOut)
+async def refresh_connection(
+    connection_id: int, db: AsyncSession = Depends(get_db)
+) -> ConnectionOut:
+    """Read one login now (after a reconnect). A login that still needs signing in is no
+    failure: it is answered as it is, `needs_reconnect`."""
+    connection = await _live_login(db, connection_id)
+    if connection.provider == "plaid":
+        plaid = _plaid()
+        if connection.environment != plaid.environment:
+            raise _other_environment(connection, plaid)
+    else:
+        _snaptrade()
+    entry = await sync.sync_one(db, connection, today=clock.product_today(), now=datetime.now(UTC))
+    connection = await db.get(Connection, connection_id, populate_existing=True)
+    assert connection is not None
+    # The sync stores the reader's sentence on the login when the provider refused it or asked
+    # for a sign-in, and leaves the login alone when the provider could not be reached.
+    said = connection.status_detail == entry["error"]
+    if entry["ok"] or (connection.status == "needs_reconnect" and said):
+        return await connection_out(db, connection_id)
+    code = "provider_error" if connection.status == "error" and said else "provider_unavailable"
+    raise _coded(502, code, entry["error"])
+
+
+@router.patch("/{connection_id}", response_model=ConnectionOut)
+async def patch_connection(
+    connection_id: int, body: ConnectionPatchIn, db: AsyncSession = Depends(get_db)
+) -> ConnectionOut:
+    connection = await _live_login(db, connection_id)
+    await _require_person(db, body.person_id)
+    connection.person_id = body.person_id
+    await db.commit()
+    return await connection_out(db, connection_id)
+
+
+async def _drop_at_provider(connection: Connection) -> None:
+    """Ask the provider to forget the login. Returns when it is gone there (or cannot be asked
+    and never will be); raises when it may still be there and asking again could succeed."""
+    if connection.provider == "plaid":
+        plaid = _plaid()
+        if connection.environment != plaid.environment:
+            # This server cannot reach the other environment; the row is still the record.
+            return
+        try:
+            token = decrypt(connection.secret) if connection.secret is not None else None
+        except SecretUnreadable:
+            token = None
+        if token is None:
+            # Nothing can be asked with a token that does not decrypt (README: changing
+            # SECRET_KEY without CONNECTIONS_KEY): the login is removed here only.
+            logger.warning("connection %s: removed without asking Plaid", connection.id)
+            return
+        async with _asking("Plaid remove"):
+            try:
+                await plaid.remove(token)
+            except ReconnectRequired as exc:
+                # Already gone, or the token no longer valid: Plaid holds nothing to drop.
+                logger.info("connection %s: Plaid already dropped it (%s)", connection.id, exc.code)
+        return
+    client = _snaptrade()
+    async with _asking("SnapTrade remove"):
+        try:
+            await client.remove(connection.external_id)
+        except ProviderError as exc:
+            if isinstance(exc, ProviderUnavailable) or exc.status != 404:
+                raise
+            logger.info("connection %s: SnapTrade already dropped it", connection.id)
+
+
+async def _mark_removed(db: AsyncSession, connection: Connection) -> None:
+    """Keep the row as the record that a slot was spent; forget the token and what its
+    accounts filled."""
+    rows = select(ConnectionAccount.id).where(ConnectionAccount.connection_id == connection.id)
+    await db.execute(
+        delete(ConnectionSplitMember).where(ConnectionSplitMember.connection_account_id.in_(rows))
+    )
+    await db.execute(
+        update(ConnectionAccount)
+        .where(ConnectionAccount.connection_id == connection.id)
+        .values(mapping_mode="unmapped", account_id=None)
+    )
+    connection.status = "removed"
+    connection.status_detail = None
+    connection.secret = None
+    connection.removed_at = datetime.now(UTC)
+    await db.commit()
+
+
+@router.delete("/{connection_id}", status_code=204)
+async def delete_connection(connection_id: int, db: AsyncSession = Depends(get_db)) -> Response:
+    """Drop the login at its provider, then keep its row as `removed`. Under the read lock: a
+    read that re-read the login between the two would mark it active again."""
+    connection = await _live_login(db, connection_id)
+    try:
+        async with sync.exclusive():
+            await _drop_at_provider(connection)
+            await _mark_removed(db, connection)
+    except sync.SyncBusy:
+        raise _coded(409, "sync_busy", BUSY) from None
+    return Response(status_code=204)
+
+
+# ── The read and its setting ──────────────────────────────────────────────────────────────
+
+
+@router.post("/sync", response_model=SyncRunOut)
+@limiter.limit(SYNC_LIMIT)
+async def sync_now(
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
+) -> SyncRunOut:
+    """**Read balances now**: the daily read, started by hand."""
+    try:
+        record = await sync.run_sync(db, trigger="manual", actor=user.email)
+    except sync.SyncBusy:
+        raise _coded(409, "sync_busy", BUSY) from None
+    return SyncRunOut.model_validate(record)
+
+
+@router.put("/settings", response_model=ConnectionSettingsOut)
+async def put_settings(
+    body: ConnectionSettingsIn, db: AsyncSession = Depends(get_db)
+) -> ConnectionSettingsOut:
+    await write_auto_record(db, body.auto_record)
+    await db.commit()
+    return ConnectionSettingsOut(auto_record=body.auto_record)
+
+
+# ── Mapping and rules ─────────────────────────────────────────────────────────────────────
+
+
+@router.put("/accounts/{connection_account_id}/mapping", response_model=ConnectionAccountOut)
+async def put_mapping(
+    connection_account_id: int, body: AccountMappingIn, db: AsyncSession = Depends(get_db)
+) -> ConnectionAccountOut:
+    # The service checks everything before it writes, so a refusal leaves nothing to undo.
+    try:
+        await mapping.set_mapping(
+            db,
+            connection_account_id,
+            mode=body.mode,
+            account_id=body.account_id,
+            invert_sign=body.invert_sign,
+            members=[(member.account_id, member.kind) for member in body.members or []],
+        )
+    except mapping.NotFound:
+        raise HTTPException(status_code=404, detail="There is no such linked account.") from None
+    except mapping.Refused as exc:
+        raise HTTPException(status_code=422, detail=exc.message) from None
+    await db.commit()
+    return await account_out(db, connection_account_id)
+
+
+@router.put("/rules/{account_id}", response_model=AccountRuleOut)
+async def put_rule(
+    account_id: int, body: AccountRuleIn, db: AsyncSession = Depends(get_db)
+) -> AccountRuleOut:
+    try:
+        rule = await mapping.set_rule(db, account_id, kind=body.kind, amount=body.amount)
+    except mapping.Refused as exc:
+        raise HTTPException(status_code=422, detail=exc.message) from None
+    out = AccountRuleOut(account_id=rule.account_id, kind=rule.kind, amount=rule.amount)
+    await db.commit()
+    return out
+
+
+@router.delete("/rules/{account_id}", status_code=204)
+async def delete_rule(account_id: int, db: AsyncSession = Depends(get_db)) -> Response:
+    await mapping.delete_rule(db, account_id)
+    await db.commit()
+    return Response(status_code=204)

@@ -17,6 +17,7 @@ from app.api import (
     auth,
     calendar,
     comp,
+    connections,
     coverage,
     credit_cards,
     espp,
@@ -174,6 +175,7 @@ app.include_router(export.router, prefix="/api/v1")
 app.include_router(overview.router, prefix="/api/v1")
 app.include_router(assistant.router, prefix="/api/v1")
 app.include_router(assistant_findings.router, prefix="/api/v1")
+app.include_router(connections.router, prefix="/api/v1")
 
 
 @app.get("/api/v1/health")

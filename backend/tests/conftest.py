@@ -325,13 +325,17 @@ def _reset_connections_module_state():
     # The account connections' outbound-transport hook and the one-sync-at-a-time lock are
     # module globals (2026-12-17 account connections spec §6, §7): a MockTransport left by one
     # test would answer the next, and a lock a cancelled run left held would refuse every
-    # later run as busy. Imported here so conftest stays import-light.
+    # later run as busy. The exchange's remembered public-token hashes (§10.2) are module state
+    # too: one test's exchange must never answer another's. Imported here so conftest stays
+    # import-light.
     import asyncio
 
+    from app.api import connections as connections_api
     from app.services.connections import factory, sync
 
     factory.TRANSPORT_OVERRIDE = None
     sync._LOCK = asyncio.Lock()
+    connections_api.RECENT_EXCHANGES.clear()
 
 
 @pytest.fixture(autouse=True)
