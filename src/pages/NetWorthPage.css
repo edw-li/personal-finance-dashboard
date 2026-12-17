@@ -151,6 +151,10 @@
 /* The drill card scrolls in under the page's sticky header, not beneath it: "View comparison ↑"
    (ChartCard's reveal) reads this margin. */
 .networth-accounts-tab .chart-card { scroll-margin-top: calc(var(--sticky-inset, 0px) + .8rem); }
+/* With nothing selected the card's body is its empty note, not the plot the fill rules grow: the note
+   takes the spare height of a stretched card, so the read-out still sits at its foot. Stacked, nothing
+   stretches the card and the note stands as it always has. */
+.networth-accounts-tab .chart-card-fill > .empty-note { flex: 1 0 auto; display: grid; place-items: center; }
 
 /* Wide: the accounts card is the picker on the left, the drill card the inspector on the right,
    held under the page's sticky header. The DOM keeps the chart first (the narrow order). The list

@@ -73,6 +73,12 @@ describe('NetWorthPage.css — Accounts: one way to pick, one inspector (spec §
     expect(css).toContain('.networth-accounts-tab .chart-card { scroll-margin-top: calc(var(--sticky-inset, 0px) + .8rem); }')
   })
 
+  // With nothing selected the card body is ChartCard's empty note (a direct child of the card), which
+  // the fill rules do not grow: a stretched card left a 460px blank band at 1600×1000 (round 4).
+  it('lets the empty note take a stretched card’s spare height, so the read-out stays at its foot', () => {
+    expect(css).toContain('.networth-accounts-tab .chart-card-fill > .empty-note { flex: 1 0 auto; display: grid; place-items: center; }')
+  })
+
   // refined.css' `:is(.refined-page, .dialog) .data-table th` is (0,2,1): a read-out rule must name
   // .data-table to win, or the change head stops wrapping and is clipped (browser pass, 2026-12-16).
   it('wraps the read-out head on rules that outrank refined.css, with figure columns sized to their figures', () => {
