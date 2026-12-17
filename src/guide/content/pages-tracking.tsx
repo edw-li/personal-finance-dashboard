@@ -278,7 +278,7 @@ export const TRACKING_CARDS: GuideCard[] = [
           'Pick the **Type** — **Buy**, **Sell** or **Split** — and the **Date**.',
           'Type **Shares**, **Price** and **Fees**; a split takes a **Factor** instead.',
           'Press **Add transaction**; security, account, type and date stay for the next lot.',
-          'Use **Duplicate** on a row to seed a repeat, or **Edit** to correct one.',
+          'Use **Duplicate as new** in a row’s ⋯ menu to seed a repeat, or **Edit** to correct one.',
         ],
         to: '/portfolio?section=manage&tab=transactions',
         watch: [

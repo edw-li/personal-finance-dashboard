@@ -318,7 +318,8 @@ describe('TransactionsPanel', () => {
     const row = screen.getByRole('button', { name: 'Edit' }).closest('tr')!
     expect(row.getAttribute('data-transaction-id')).toBe('7')
     expect(row.hasAttribute('data-flash')).toBe(true)
-    expect(row.contains(document.activeElement)).toBe(true)
+    // The restored row's kebab: Delete sat in its menu (2026-12-16 secondary tabs UX spec §3.2).
+    expect(document.activeElement).toBe(within(row).getByRole('button', { name: /^More actions for / }))
   })
 
   it('keeps the ledger in a .holdings-scroll scroller so the sticky row actions can pin (2026-09-13 polish §7)', () => {
@@ -733,6 +734,8 @@ describe('TransactionsPanel reorder — the grip column (spec §5)', () => {
       [
         ...screen.getAllByRole('button', { name: 'Edit' }),
         ...screen.getAllByRole('button', { name: /^(Duplicate|Delete) this / }),
+        // …and the kebabs: a lifted list's menus cannot open (2026-12-16 secondary tabs UX spec §3.2).
+        ...screen.getAllByRole('button', { name: /^More actions for / }),
       ] as HTMLButtonElement[]
     grip(VOO_BUY).focus()
     fireEvent.keyDown(grip(VOO_BUY), { key: ' ' })
@@ -1320,6 +1323,44 @@ describe('TransactionsPanel reorder — a save that fails (spec §5, §8.1, §8.
 // Lane R0's reorder.css owns every rule the ledger's table needs under drag (plan amendment A1):
 // the separate border model, the narrow grip cell and the pinned actions cell's row states. They
 // are pinned here as a guard on that dependency — green from the start, not TDD.
+// Quiet rows (2026-12-16 secondary tabs UX spec §3): Edit on hover, the rest behind the kebab.
+describe('TransactionsPanel — the row’s actions (spec §3.4)', () => {
+  it('puts Edit first, then Duplicate as new and Delete, last, in the menu, under today’s names', () => {
+    renderLedger()
+    const more = screen.getByRole('button', { name: `More actions for ${VOO_BUY}` })
+    const cell = more.closest('td.row-actions') as HTMLElement
+    const edit = within(cell).getByRole('button', { name: 'Edit' })
+    expect(edit.classList.contains('row-action-primary')).toBe(true)
+    expect(edit.nextElementSibling).toBe(more)
+    const menu = within(cell).getByRole('group', { name: `More actions for ${VOO_BUY}` })
+    expect(more.getAttribute('popovertarget')).toBe(menu.id)
+    const items = [...menu.querySelectorAll('button')]
+    // Text labels in the menu; the accessible names stay today's, which say what they act on.
+    expect(items.map((item) => item.textContent)).toEqual(['Duplicate as new', 'Delete'])
+    expect(items.map((item) => item.getAttribute('aria-label'))).toEqual(['Duplicate this buy', 'Delete this buy'])
+    expect(items[1]?.classList.contains('row-action-danger')).toBe(true)
+    expect(menu.querySelector('svg')).toBeNull()
+  })
+
+  it('lands a delete’s caret on the neighbour’s kebab, and an Undo’s on the restored row’s', async () => {
+    let restored = false
+    vi.mocked(deleteTransaction).mockResolvedValueOnce({ batchId: 'transaction-batch' })
+    vi.mocked(undoBatch).mockImplementationOnce(async () => { restored = true; return {} as Awaited<ReturnType<typeof undoBatch>> })
+    function Host() {
+      const [rows, setRows] = useState(LEDGER)
+      return <ToastProvider><TransactionsPanel securities={LEDGER_SECURITIES} transactions={rows}
+        onChanged={async () => { await Promise.resolve(); setRows(restored ? LEDGER : [nvdaBuy, nvdaSell]) }} /></ToastProvider>
+    }
+    render(<Host />)
+    fireEvent.click(within(screen.getByRole('group', { name: `More actions for ${VOO_BUY}` })).getByRole('button', { name: 'Delete this buy' }))
+    await screen.findByText('Deleted the VOO buy')
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: `More actions for ${NVDA_SELL}` }))
+    fireEvent.click(screen.getByRole('button', { name: 'Undo' }))
+    await screen.findByText('Restored the VOO buy')
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: `More actions for ${VOO_BUY}` }))
+  })
+})
+
 describe('portfolio.css and reorder.css — the reorderable ledger', () => {
   // Comments out, whitespace flattened (motionCss.test.ts's reader): a pin never breaks on a
   // re-indent or on a comment between rules.
