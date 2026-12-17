@@ -46,7 +46,7 @@ describe('ChartSurface', () => {
     const node = getByTestId('probe')
     rerender(view(true))
     expect(getByTestId('probe')).toBe(node)
-    expect(node.closest('dialog')).not.toBeNull()
+    expect(node.closest('dialog.refined-page')).not.toBeNull()
     rerender(view(false))
     expect(getByTestId('probe')).toBe(node)
     expect(node.closest('.chart-card-slot')).not.toBeNull()

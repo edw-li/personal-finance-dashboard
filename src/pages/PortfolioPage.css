@@ -27,9 +27,6 @@
   font-variant-numeric: tabular-nums;
 }
 .portfolio-page .holdings-scroll .ticker { color: var(--link-ink); }
-.portfolio-page .holdings-scroll .row-click:is(:hover, :has([aria-pressed="true"])) .col-identity {
-  background: var(--surface-2);
-}
 .portfolio-page .holdings-scroll td { padding-block: .5rem; }
 .portfolio-page .allocation-ranked-table tr:hover { background: var(--surface-2); }
 

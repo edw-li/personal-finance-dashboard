@@ -214,6 +214,8 @@
    not transitioned, because appearing is not moving. */
 .nav-indicator {
   position: absolute;
+  /* Badged links are positioned too. Paint the marker above their active background. */
+  z-index: 1;
   left: 0;
   top: 0;
   width: 3px;

@@ -24,10 +24,7 @@
 
 .networth-overview .chart-lede { line-height: 1.65; }
 .networth-accounts .row-click { cursor: pointer; }
-/* The pinned name has an opaque surface to cover scrolling balances. Give it
-   the row's full background for pointer, keyboard and selection states. */
-.networth-accounts .row-click:is(:hover, :focus-within, [data-selected]),
-.networth-accounts .row-click:is(:hover, :focus-within, [data-selected]) > .col-identity {
+.networth-accounts .row-click:is(:hover, :focus-within, [data-selected]) {
   background: var(--accent-wash);
 }
 .networth-accounts .col-identity { max-width: 38cqi; overflow-wrap: anywhere; }

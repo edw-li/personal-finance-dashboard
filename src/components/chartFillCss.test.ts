@@ -28,9 +28,18 @@ describe('chart cards fill their row (chartInteractions.css)', () => {
     expect(CHART).toContain(".chart-card-slot .chart-card-fill > .loading-dim > [role='img'] { min-height: var(--chart-h); }")
   })
 
-  it('keeps every fill rule under the slot, so the Expand dialog sizes its own card', () => {
-    expect(CHART).toContain('.chart-expanded-dialog .loading-dim { flex: 1; min-height: 0; }')
+  it('lets the expanded card grow when a long footer or table needs more than one screen', () => {
+    expect(CHART).toMatch(/\.chart-expanded-dialog > div \{[^}]*container: page \/ inline-size;/)
+    expect(CHART).toMatch(/\.chart-expanded-dialog \.chart-card \{[^}]*min-height: 100%;/)
+    expect(CHART).toContain('--expanded-plot-height: max(var(--chart-h), 50dvh);')
+    expect(CHART).toContain('.chart-expanded-dialog .loading-dim { flex: 1 0 var(--expanded-plot-height); }')
     expect(CHART).not.toMatch(/(^|\}) *\.chart-card-fill/)
+  })
+
+  it('keeps only the toolbar pinned when wrapped controls could cover the chart', () => {
+    expect(CHART).toMatch(/@media \(width <= 640px\), \(height <= 480px\) \{ dialog\.chart-expanded-dialog \{ inset: 0; width: 100%; height: 100dvh;/)
+    expect(CHART).toMatch(/@media \(width <= 900px\), \(height <= 600px\) \{\s*\.chart-expanded-dialog \.chart-card-header \{ display: contents; \}/)
+    expect(CHART).toMatch(/\.chart-expanded-dialog \.chart-card-row-export \{[^}]*position: sticky;/)
   })
 })
 
@@ -39,6 +48,11 @@ describe('a plot beside an aside (chartInteractions.css)', () => {
   it('centres the plot column in its row; the aside keeps the top', () => {
     expect(CHART).toContain('.chart-card-slot .chart-card-with-aside > .chart-card-plot { align-self: center; }')
     expect(CHART).toMatch(/\.chart-card-with-aside \{[^}]*align-items: start;/)
+  })
+
+  it('stretches the expanded plot across its track and keeps space for a stacked aside', () => {
+    expect(CHART).toMatch(/\.chart-expanded-dialog \.chart-card-plot \{[^}]*align-self: stretch;/)
+    expect(CHART).toMatch(/\.chart-expanded-dialog \.chart-card-with-aside \{[^}]*grid-template-rows: minmax\(var\(--expanded-plot-height\), 1fr\);/)
   })
 })
 

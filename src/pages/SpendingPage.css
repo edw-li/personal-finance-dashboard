@@ -25,15 +25,6 @@
   }
 }
 
-/* An expanded grid still needs every row. The dialog scrolls beneath its sticky header. */
-.chart-expanded-dialog .chart-card:has(.category-grid-tools) {
-  height: auto;
-  min-height: 100%;
-}
-.chart-expanded-dialog .chart-card:has(.category-grid-tools) > .loading-dim {
-  flex: none;
-  height: var(--chart-h);
-}
 .chart-card-controls .category-grid-tools { margin-block: 0; justify-content: flex-start; }
 .category-changes .segmented { max-width: 100%; flex-wrap: wrap; }
 .category-changes .segmented button { flex: auto; justify-content: center; }

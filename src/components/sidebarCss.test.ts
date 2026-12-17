@@ -86,6 +86,12 @@ describe('the compact account footer (shell.css)', () => {
 })
 
 describe('the task marks (Layout.css, 2026-12-15 design idea 7)', () => {
+  it('paints the active marker above positioned links without blocking clicks', () => {
+    const indicator = inside(LAYOUT, '.nav-indicator {')
+    expect(indicator).toContain('z-index: 1;')
+    expect(indicator).toContain('pointer-events: none;')
+  })
+
   // Out of the flow, inside the link's own right padding: a mark arriving after first paint must
   // never make its row taller, move its label, or shift the rows the nav indicator measured.
   it('pins the count out of the flow, so the row and its label never move', () => {

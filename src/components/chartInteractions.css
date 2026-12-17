@@ -15,21 +15,69 @@
 .chart-card-slot .chart-card-fill > .loading-dim > [role='img'] { min-height: var(--chart-h); }
 /* A fixed-height chart pins its caption to the foot of a stretched grid row. */
 .chart-card-slot .chart-card:not(.chart-card-fill) > .chart-card-row-caption { margin-top: auto; }
-.chart-expanded-dialog { position: fixed; inset: 24px; width: calc(100vw - 48px); max-width: none; height: calc(100vh - 48px); max-height: none; margin: 0; padding: 0; background: var(--surface); color: var(--text); border: 1px solid var(--border); border-radius: 12px; overflow: auto; }
+/* The portal leaves the page. Restore its theme and container queries here, with the
+   card providing the padding even at the phone breakpoint. */
+dialog.chart-expanded-dialog {
+  position: fixed;
+  inset: 24px;
+  width: calc(100vw - 48px);
+  max-width: none;
+  height: calc(100dvh - 48px);
+  max-height: none;
+  margin: 0;
+  padding: 0;
+  background: var(--surface);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+/* Match the other phone dialogs so the expanded plot gains width, too. */
+@media (width <= 640px), (height <= 480px) {
+  dialog.chart-expanded-dialog {
+    inset: 0;
+    width: 100%;
+    height: 100dvh;
+    border: 0;
+    border-radius: 0;
+  }
+}
 /* --scrim is F2's light-theme token (spec §6); the fallback is today's value. */
 .chart-expanded-dialog::backdrop { background: var(--scrim, #0009); }
-/* The void fix (spec §2.3): ChartSurface appends a class-less host div, so dialog → host → card
-   is the chain that hands the plot every pixel the header, export row and footer do not need.
-   EChart's `height: 'fill'` reads it; the ResizeObserver refits the canvas. */
-.chart-expanded-dialog > div { height: 100%; }
-.chart-expanded-dialog .chart-card { display: flex; flex-direction: column; height: 100%; border: 0; border-radius: 0; }
-.chart-expanded-dialog .loading-dim { flex: 1; min-height: 0; }
-.chart-expanded-dialog .chart-card-header { position: sticky; top: 0; z-index: 1; background: var(--surface); padding-bottom: .5rem; }
+/* Fill spare space with the plot. When a ledger, readout or table needs more room,
+   grow the card and scroll the dialog. Keep the plot at least as tall as configured. */
+.chart-expanded-dialog > div { height: 100%; container: page / inline-size; }
+.chart-expanded-dialog .chart-card {
+  --expanded-plot-height: max(var(--chart-h), 50dvh);
+  display: flex;
+  flex-direction: column;
+  min-height: 100%;
+  border: 0;
+  border-radius: 0;
+}
+.chart-expanded-dialog .loading-dim { flex: 1 0 var(--expanded-plot-height); }
+.chart-expanded-dialog .chart-card-header { position: sticky; top: 0; z-index: 3; background: var(--surface); padding-bottom: .5rem; }
 /* Packed to the right edge (2026-12-15 calmer chart cards): the icon tools stay put, and the one that
    comes and goes — Reset zoom, rendered first — appears on their left without nudging them. */
 .chart-card-utility { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: .2rem; width: 100%; }
 .chart-card-header.chart-card-header-inline { align-items: center; flex-wrap: wrap; gap: .45rem; }
 .chart-card-header-inline .chart-card-row-export { margin-left: auto; display: flex; align-items: center; }
+/* On smaller screens a wrapped control list can fill the dialog. Keep just the
+   toolbar in view as the title and filters scroll past. */
+@media (width <= 900px), (height <= 600px) {
+  .chart-expanded-dialog .chart-card-header { display: contents; }
+  .chart-expanded-dialog .chart-card-header .eyebrow { margin-bottom: .5rem; }
+  .chart-expanded-dialog .chart-card-controls { justify-content: flex-start; }
+  .chart-expanded-dialog .chart-card-row-export {
+    position: sticky;
+    top: 0;
+    z-index: 3;
+    margin-left: 0;
+    padding-block: .25rem .5rem;
+    background: var(--surface);
+  }
+}
 .chart-card-utility .chart-export { gap: .2rem; }
 .chart-independent-range { color: var(--muted); font-size: .75rem; }
 .chart-inline-selection { margin-top: .7rem; padding: .8rem; border: 1px solid var(--border); border-radius: 8px; }
@@ -74,7 +122,9 @@
 @container (max-width: 899px) {
   .chart-card-with-aside { grid-template-columns: minmax(0, 1fr); }
 }
-/* Inside the Expand dialog the wrapper is the flex child that grows, and the plot column is its own
-   column flexbox so `.loading-dim { flex: 1 }` (above) still reaches the canvas. */
-.chart-expanded-dialog .chart-card-with-aside { flex: 1; min-height: 0; grid-template-rows: minmax(0, 1fr); }
-.chart-expanded-dialog .chart-card-plot { display: flex; flex-direction: column; min-height: 0; }
+/* Stretch the plot into the first track. A stacked aside takes its own natural-height row. */
+.chart-expanded-dialog .chart-card-with-aside {
+  flex: 1 0 auto;
+  grid-template-rows: minmax(var(--expanded-plot-height), 1fr);
+}
+.chart-expanded-dialog .chart-card-plot { align-self: stretch; display: flex; flex-direction: column; }

@@ -1104,6 +1104,16 @@ input.field-input[type="search"]::-webkit-search-cancel-button {
      .page-frame-body — the content region alone — instead. */
 }
 
+/* A pinned name must hide the cells scrolling behind it. Start on an opaque surface and
+   inherit the row's animated color so the pinned and scrolling parts paint the same frame. */
+.row-click:where(:has(> .col-identity)) {
+  background-color: var(--surface);
+}
+
+tr.row-click > td.col-identity {
+  background-color: inherit;
+}
+
 /* Whole-row click targets (the NetWorthPage accounts-table recipe): hover names the
    row clickable without lying — only rows that actually navigate/toggle carry it.
    An inline selected background (style attr) still wins over this class rule. */

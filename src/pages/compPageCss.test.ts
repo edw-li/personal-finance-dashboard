@@ -22,6 +22,14 @@ function declarationsFor(selector: string): string {
   return blocks.map((m) => m[2]).join(' ')
 }
 
+describe('Vesting schedule', () => {
+  it('stretches the grant panel beside the dates and stacks it above them on narrow screens', () => {
+    expect(declarationsFor('.vest-grid')).toContain('align-items: stretch;')
+    expect(css).toMatch(/@container page \(width <= 900px\)\s*\{\s*\.vest-grid\s*\{\s*grid-template-columns: minmax\(0, 1fr\);/)
+    expect(declarationsFor('.vest-detail')).toContain('grid-row: 1;')
+  })
+})
+
 describe('CompPage.css — Manage (2026-12-08 manage tabs redesign spec §3.2)', () => {
   it('gives a rules line back the room under it that it had as a plain hint', () => {
     expect(declarationsFor('.comp-page .form-rules')).toContain('margin-bottom: 0.5rem;')

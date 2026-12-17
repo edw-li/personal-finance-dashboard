@@ -468,7 +468,7 @@
 .vest-grid {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(250px, 29%);
-  align-items: start;
+  align-items: stretch;
   gap: var(--section-gap);
   margin-block: .9rem .55rem;
 }

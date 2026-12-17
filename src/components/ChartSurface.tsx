@@ -57,7 +57,7 @@ export default function ChartSurface({ children, expanded, onClose, title, span 
 
   return <>
     <div ref={attachSlot} className={`chart-card-slot span-${span}`} />
-    {createPortal(<dialog ref={dialog} className="chart-expanded-dialog" aria-label={`${title} expanded chart`} onCancel={(event) => { event.preventDefault(); onClose() }} onKeyDown={(event) => {
+    {createPortal(<dialog ref={dialog} className="chart-expanded-dialog refined-page" aria-label={`${title} expanded chart`} onCancel={(event) => { event.preventDefault(); onClose() }} onKeyDown={(event) => {
       if (event.key === 'Escape' && !event.defaultPrevented) { event.preventDefault(); event.stopPropagation(); onClose() }
     }} />, document.body)}
     {createPortal(children, host)}

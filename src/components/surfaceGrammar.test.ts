@@ -103,6 +103,11 @@ describe('KPI grammar (2026-09-13 polish §12)', () => {
 })
 
 describe('sticky row actions (2026-09-13 polish §7)', () => {
+  it('gives the pinned identity cell the same opaque, animated background as its clickable row', () => {
+    expect(PANELS).toContain('.row-click:where(:has(> .col-identity)) { background-color: var(--surface); }')
+    expect(PANELS).toContain('tr.row-click > td.col-identity { background-color: inherit; }')
+  })
+
   it('pins the actions column of a table that opted in, and the identity column on the left', () => {
     expect(PANELS).toContain(
       '.data-table:has(td.row-actions) th:last-child, .data-table td.row-actions, .port-table:has(td.row-actions) th:last-child, .port-table td.row-actions { position: sticky; right: 0; background: var(--surface); box-shadow: -1px 0 0 var(--border); }',
