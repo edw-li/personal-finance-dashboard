@@ -416,16 +416,20 @@ def test_a_recent_feed_reaches_thirty_days_back_from_its_read(days, arriving):
     read_at = datetime.combine(NOV + timedelta(days=days), datetime.min.time(), UTC) + timedelta(
         hours=20
     )
-    sentences = waiting([feed(status="recent", read_at=read_at)], now=read_at + timedelta(hours=1))
-    expected = ["Example Bank's transactions are still arriving."] if arriving else []
-    assert sentences == expected
+    sentences = waiting(
+        [feed(status="recent", read_at=read_at)],
+        today=NOV + timedelta(days=days),
+        now=read_at + timedelta(hours=1),
+    )
+    assert ("Example Bank's transactions are still arriving." in sentences) is arriving
 
 
 def test_a_recent_feed_counts_days_on_the_products_calendar():
     # 03:00 UTC on Dec 2 is still Dec 1 in the product's time zone: 30 days after Nov 1, so
     # November is within reach.
     read_at = datetime(2026, 12, 2, 3, 0, tzinfo=UTC)
-    assert waiting([feed(status="recent", read_at=read_at)], now=read_at) == []
+    sentences = waiting([feed(status="recent", read_at=read_at)], now=read_at)
+    assert "Example Bank's transactions are still arriving." not in sentences
 
 
 def test_a_complete_feed_is_never_still_arriving():
@@ -433,35 +437,107 @@ def test_a_complete_feed_is_never_still_arriving():
     assert waiting([feed(status="complete", read_at=read_at)], month=date(2025, 1, 1)) == []
 
 
+def at(day, hour=20):
+    """A read at `hour` UTC on `day`: 20:00 UTC is midday of the same day in Los Angeles."""
+    return datetime.combine(day, datetime.min.time(), UTC) + timedelta(hours=hour)
+
+
+DEC5, DEC = date(2026, 12, 5), date(2026, 12, 1)
+
+
+def on(today, feeds, month=NOV):
+    """The sentences for `month` with `today` the product day and now its midday read."""
+    return waiting(feeds, month=month, today=today, now=at(today, 21))
+
+
+def test_on_the_fifth_a_login_read_that_day_is_not_named():
+    assert on(DEC5, [feed(read_at=at(DEC5))]) == []
+
+
+def test_on_the_fifth_a_login_last_read_the_day_before_is_named():
+    assert on(DEC5, [feed(read_at=at(date(2026, 12, 4)))]) == [
+        "Example Bank's transactions were last read 1 day ago."
+    ]
+
+
+def test_on_the_sixth_a_login_last_read_on_the_fourth_is_named():
+    assert on(date(2026, 12, 6), [feed(read_at=at(date(2026, 12, 4)))]) == [
+        "Example Bank's transactions were last read 2 days ago."
+    ]
+
+
+def test_a_signed_out_login_read_after_the_months_ready_day_is_named_only_for_later_months():
+    signed_out = [feed(login="needs_reconnect", read_at=at(date(2026, 12, 6)))]
+    today = date(2026, 12, 7)
+    # Read on the 6th, after November's ready day: November's transactions are all in.
+    assert on(today, signed_out, month=NOV) == []
+    # December's ready day is Jan 5, so December is still missing what this login holds.
+    assert on(today, signed_out, month=DEC) == [
+        "Example Bank needs you to sign in again.",
+        "December has not ended.",
+    ]
+
+
+def test_an_old_month_never_names_a_login_read_after_its_ready_day():
+    feeds = [
+        feed(1, read_at=at(date(2026, 12, 1))),
+        feed(2, institution="Example Card", login="needs_reconnect", read_at=at(date(2026, 12, 1))),
+        feed(3, institution="Example Credit Union", login="error", read_at=at(date(2026, 11, 2))),
+    ]
+    assert on(date(2026, 12, 10), feeds, month=date(2025, 11, 1)) == []
+
+
 @pytest.mark.parametrize(
     ("age", "sentence"),
     [
+        (timedelta(days=2), None),
         (timedelta(days=3), None),
         (timedelta(days=3, seconds=1), "Example Bank's transactions were last read 3 days ago."),
-        (timedelta(days=9, hours=5), "Example Bank's transactions were last read 9 days ago."),
+        (timedelta(days=4), "Example Bank's transactions were last read 4 days ago."),
     ],
 )
-def test_a_feed_not_read_for_three_days_is_stale(age, sentence):
-    assert waiting([feed(read_at=NOW - age)]) == ([] if sentence is None else [sentence])
+def test_before_its_ready_day_a_month_names_a_login_only_after_three_days(age, sentence):
+    now = at(date(2026, 12, 10), 21)
+    sentences = waiting([feed(read_at=now - age)], month=DEC, today=date(2026, 12, 10), now=now)
+    expected = [] if sentence is None else [sentence]
+    assert sentences == [*expected, "December has not ended."]
 
 
-def test_a_feed_never_read():
+def test_a_login_in_error_read_before_the_ready_day_is_named_on_the_fifth():
+    assert on(DEC5, [feed(login="error", read_at=at(date(2026, 12, 3)))]) == [
+        "Example Bank's transactions were last read 2 days ago."
+    ]
+
+
+def test_a_readable_feed_never_read():
     assert waiting([feed(status="complete", read_at=None)]) == [
         "Example Bank's transactions have not been read since it was linked."
     ]
 
 
-def test_a_login_that_needs_signing_in_again():
-    assert waiting([feed(login="needs_reconnect")]) == ["Example Bank needs you to sign in again."]
+def test_a_signed_out_login_never_read_is_asked_to_sign_in():
+    assert waiting([feed(login="needs_reconnect", read_at=None)]) == [
+        "Example Bank needs you to sign in again."
+    ]
+
+
+def test_the_read_day_is_the_products_calendar_day():
+    # 06:00 UTC on Dec 5 is 22:00 on Dec 4 in Los Angeles: read before the ready day.
+    assert on(DEC5, [feed(read_at=datetime(2026, 12, 5, 6, 0, tzinfo=UTC))]) == [
+        "Example Bank's transactions were last read 1 day ago."
+    ]
+    # 09:00 UTC on Dec 5 is 01:00 on Dec 5 there: read on the ready day.
+    assert on(DEC5, [feed(read_at=datetime(2026, 12, 5, 9, 0, tzinfo=UTC))]) == []
 
 
 def test_a_login_is_named_by_the_first_sentence_that_applies_only():
-    old = NOW - timedelta(days=10)
-    assert waiting([feed(status="waiting", read_at=old, login="needs_reconnect")]) == [
+    old = at(date(2026, 11, 20))
+    assert on(DEC5, [feed(status="waiting", read_at=old, login="needs_reconnect")]) == [
         "Example Bank's transactions are still arriving."
     ]
-    assert waiting([feed(status="complete", read_at=old, login="needs_reconnect")]) == [
-        "Example Bank's transactions were last read 10 days ago."
+    # Signed out and behind: asked to sign in, not told how long ago it was read.
+    assert on(DEC5, [feed(status="complete", read_at=old, login="needs_reconnect")]) == [
+        "Example Bank needs you to sign in again."
     ]
 
 
@@ -514,6 +590,7 @@ def test_every_sentence_together_in_the_specs_order():
     old = now - timedelta(days=5)
     feeds = [
         feed(1, institution="Example Bank", login="needs_reconnect", read_at=now),
+        feed(8, institution="Example Fresh Bank", read_at=now - timedelta(days=1)),
         feed(2, institution="Example Card", read_at=old),
         feed(3, institution="Example Credit Union", status="waiting", read_at=None),
         feed(4, institution="Example Savings", status="none", read_at=None),

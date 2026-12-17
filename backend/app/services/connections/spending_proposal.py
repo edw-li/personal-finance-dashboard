@@ -10,6 +10,10 @@ transaction of the month and gathers one fact per login; this module only adds u
 Inactive (no login with a readable feed and a counting account, §7.1), the proposal carries
 nothing at all, hand-added transactions included: with nothing linked, every screen behaves as
 it did before transactions existed (spec §3.12).
+
+A login is named among the month's waiting sentences only while it can still change the month:
+until it has been read on or after the month's ready day (the 5th of the month after), and
+before that day only once it is FEED_STALE_DAYS behind (`waiting_sentences`).
 """
 
 from collections.abc import Sequence
@@ -121,25 +125,39 @@ def _arriving(feed: FeedFact, month: date) -> bool:
     return False
 
 
-def _stale(feed: FeedFact, now: datetime) -> str | None:
-    """The stale sentence for `feed`, or None when it was read within FEED_STALE_DAYS."""
+def _behind(feed: FeedFact, month: date, *, today: date, now: datetime) -> str | None:
+    """The stale sentence for `feed` and `month`, or None when its last read leaves nothing of
+    the month missing (or is too recent to call missed). N counts product days."""
     name = feed.institution_name
     if feed.read_at is None:
         return f"{name}'s transactions have not been read since it was linked."
-    age = now - feed.read_at
-    if age <= timedelta(days=FEED_STALE_DAYS):
+    ready_on = _next_month(month).replace(day=SETTLE_DAY)
+    read_day = _product_day(feed.read_at)
+    if read_day >= ready_on:
         return None
-    return f"{name}'s transactions were last read {age.days} days ago."
+    if today < ready_on and now - feed.read_at <= timedelta(days=FEED_STALE_DAYS):
+        return None
+    days = (today - read_day).days
+    return f"{name}'s transactions were last read {days} {'day' if days == 1 else 'days'} ago."
 
 
 def waiting_sentences(
     month: date, *, today: date, now: datetime, feeds: Sequence[FeedFact]
 ) -> list[str]:
     """§7.2: why `month` is not yet whole, one sentence each, in the spec's order: logins
-    still arriving, logins read too long ago, logins to sign in to again (each login once, by
-    the first that applies to it, in `feeds` order), then the month not over, then its last
-    purchases still posting (the 1st through the 4th of the month after)."""
+    still arriving, logins read too long ago, logins to sign in to again, then the month not
+    over, then its last purchases still posting (the 1st through the 4th of the month after).
+
+    A login is named for M only while it can still change M. Each is named once, in `feeds`
+    order, by the first that applies: history still arriving; signed out and not read since
+    M's ready day (the 5th of the month after); not read since M's ready day, once that day
+    has come or after FEED_STALE_DAYS before it. A read on or after the ready day holds all of
+    M, so an old month is never nagged about a login that broke later; and from the ready day
+    on, a login not read since is always named, so the recorder never writes a month short of
+    a login whose read failed that morning. A login in `error` needs no sentence of its own:
+    its read day says whether it is behind."""
     month = month.replace(day=1)
+    ready_on = _next_month(month).replace(day=SETTLE_DAY)
     arriving: list[str] = []
     stale: list[str] = []
     reconnect: list[str] = []
@@ -148,10 +166,12 @@ def waiting_sentences(
             continue
         if _arriving(feed, month):
             arriving.append(f"{feed.institution_name}'s transactions are still arriving.")
-        elif (sentence := _stale(feed, now)) is not None:
-            stale.append(sentence)
-        elif feed.login_status == "needs_reconnect":
+        elif feed.login_status == "needs_reconnect" and (
+            feed.read_at is None or _product_day(feed.read_at) < ready_on
+        ):
             reconnect.append(f"{feed.institution_name} needs you to sign in again.")
+        elif (sentence := _behind(feed, month, today=today, now=now)) is not None:
+            stale.append(sentence)
     sentences = arriving + stale + reconnect
     after = _next_month(month)
     name = month_name(month, today.year)
