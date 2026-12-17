@@ -44,6 +44,11 @@ describe('the transactions list’s look (transactions.css)', () => {
     expect(rule('.txn-scroll')).toContain('position: relative')
   })
 
+  it('gives the Where it goes column room for a whole category name on a desk', () => {
+    expect(rule('.txn-where')).toContain('min-width: min(14rem, 30vw)')
+    expect(rule('.txn-where', phone)).toContain('min-width: 7rem')
+  })
+
   it('keeps the amount and the date on one line each', () => {
     expect(rule('.txn-amount')).toContain('white-space: nowrap')
     expect(rule('.txn-date')).toContain('white-space: nowrap')

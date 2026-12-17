@@ -64,9 +64,11 @@
   display: none;
 }
 
+/* Wide enough on a desk for the longest choice ("Take-home pay · Alex") and for the line under it to
+   read in one or two lines; it gives way as the window narrows, and the phone rule below takes over. */
 .txn-where {
   width: 1%;
-  min-width: 9rem;
+  min-width: min(14rem, 30vw);
 }
 
 .txn-where select {
