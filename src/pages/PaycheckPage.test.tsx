@@ -2283,11 +2283,26 @@ describe('PaycheckPage — an Apply lands in the Profiles tab (2026-12-08 manage
 // <Dialog keepMounted> outside a provider, which draws the form in place, in the card — where the inset was.
 describe('PaycheckPage.css reaches the profile form in the dialog as it did inline (spec §10.3)', () => {
   const css = readFileSync(path.resolve(__dirname, 'PaycheckPage.css'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '')
-  // Every selector as written; a pseudo-element or a pointer/focus state is matched on its element.
+  // Every selector as written, the list split at its top-level commas only (`:is(a, b)` stays whole); a
+  // pseudo-element or a pointer/focus/popover state is matched on its element.
   const SELECTORS = [...css.matchAll(/([^{}]+)\{[^{}]*\}/g)]
-    .flatMap(([, list]) => list.split(','))
+    .flatMap(([, list]) => {
+      const parts: string[] = []
+      let depth = 0
+      let start = 0
+      for (let i = 0; i < list.length; i++) {
+        if (list[i] === '(') depth++
+        else if (list[i] === ')') depth--
+        else if (list[i] === ',' && depth === 0) {
+          parts.push(list.slice(start, i))
+          start = i + 1
+        }
+      }
+      return [...parts, list.slice(start)]
+    })
     .map((selector) => selector.trim().replace(/\s+/g, ' '))
-  const matchable = (selector: string) => selector.replace(/::[\w-]+/g, '').replace(/:(hover|focus-visible|focus-within|focus|active)\b/g, '')
+  const matchable = (selector: string) =>
+    selector.replace(/::[\w-]+/g, '').replace(/:(hover|focus-visible|focus-within|focus|active|popover-open)\b/g, '')
   /** For the open form and each element in it, in document order, the PaycheckPage.css selectors it matches. */
   const matchesOf = (form: HTMLFormElement) =>
     [form, ...form.querySelectorAll('*')].map((element) => SELECTORS.filter((selector) => element.matches(matchable(selector))))

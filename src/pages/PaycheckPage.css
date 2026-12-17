@@ -330,13 +330,22 @@
   .profile-comparison { position: sticky; top: calc(var(--sticky-inset, 0px) + .75rem); }
 }
 
-/* Selection and hover reach the pinned cells too: a hovered row takes the shared row wash (rowActions.css,
-   2026-12-16 secondary tabs UX spec §3.1), the compared row keeps its accent rule. The action cell is a
-   plain table cell, the full row height; RowActions lays its buttons out. */
+/* Selection and hover reach the pinned cells too. The compared row keeps --accent-wash, hovered or not,
+   with its 3px accent bar; any other row greys to --surface-2 while hovered, focused within or while its
+   menu is open, so a hovered row never reads as the compared one. That grey must beat the shared row
+   wash (rowActions.css, 2026-12-16 secondary tabs UX spec §3.1) at (0,5,4): this rule is (0,7,3) —
+   .paycheck-page .paycheck-scroll .data-table, :not([data-compared]), :is(…) at its :has() argument's
+   two, :not(.is-editing, …) one; tbody, tr, td — so it wins in any load order. The pinned actions cell
+   is one of the tds, and its edge strip (::before) inherits the cell's fill, so both take the same
+   ground. A row in edit or leaving keeps its own. The action cell is a plain table cell, the full row
+   height; RowActions lays its buttons out. */
 .paycheck-scroll tbody tr { cursor: pointer; }
 .paycheck-scroll tbody td.row-actions { cursor: auto; }
 .paycheck-scroll tbody tr[data-compared] > td { background: var(--accent-wash); }
 .paycheck-scroll tbody tr[data-compared] > td.col-identity { box-shadow: inset 3px 0 var(--accent); }
+.paycheck-page .paycheck-scroll .data-table tbody > tr:not([data-compared]):is(:hover, :focus-within, :has(.row-action-menu:popover-open)):not(.is-editing, [data-leaving]) > td {
+  background: var(--surface-2);
+}
 .profile-identity { display: grid; grid-template-columns: auto 1fr; gap: .1rem .35rem; align-items: center; }
 .profile-identity input { accent-color: var(--accent); cursor: pointer; margin: 0; width: 1rem; height: 1rem; }
 .profile-summary-link {
