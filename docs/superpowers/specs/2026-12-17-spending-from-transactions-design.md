@@ -240,7 +240,7 @@ class TransactionsUpdate:
     added: list[ProviderTransaction]
     modified: list[ProviderTransaction]
     removed: list[str]         # external ids
-    cursor: str                # the cursor to store
+    cursor: str | None         # the cursor to store; None only while a never-read login's history is not ready
     status: str                # "waiting" | "recent" | "complete"
     skipped: int               # entries that could not be parsed
 ```
@@ -384,9 +384,11 @@ the reader's active categories in order (`id`, `name`). Table driven:
   `TRANSFER_OUT_WIRE`, `TRANSFER_OUT_OTHER_TRANSFER_OUT`, everything under `OTHER`, and any code the table does
   not know whose primary it does not know either.
 - **Everything else** → the first of the reader's categories whose normalised name contains one of the code's
-  keywords as a word or a word's beginning, trying the keywords in order; null when none does. Keywords are
-  held per detailed code where one needs its own, else per primary. The table (primary unless a detailed code
-  is named):
+  keywords, trying the keywords in order; null when none does. A keyword of four letters or more matches a
+  word or a word's beginning ("grocer" finds "Groceries"); one of three letters or fewer must be the whole
+  word or its plain plural ("pet" finds "Pets" and never "Petrol"; "tax" finds "Taxes" and never "Taxi").
+  Keywords are held per detailed code where one needs its own, else per primary. The table (primary unless a
+  detailed code is named):
 
 | Plaid | Keywords, in order |
 |---|---|
@@ -476,20 +478,26 @@ screen behaves as today (§3.12).
 
 ### 7.2 Waiting
 
-Sentences for the reader, in this order, when they apply to month M:
+Sentences for the reader when they apply to month M. A login is named only while it can still change M:
+once its feed has been read on or after M's `ready_on` (the 5th of the month after), M's transactions are all
+in. "Read day" is the product day of the feed's `read_at`.
 
-- "{Institution}'s transactions are still arriving." for a feed in `waiting`, or in `recent` when M begins
-  more than 30 days before the feed's `read_at`.
-- "{Institution}'s transactions were last read {N} days ago." for a feed not read for three days
-  (`FEED_STALE_DAYS = 3`), or never.
-- "{Institution} needs you to sign in again." for a login in `needs_reconnect`.
-- "{Month} has not ended." while the product day is still inside M.
+- "{Institution}'s transactions are still arriving." for a login with no feed row yet, a feed in `waiting`,
+  or one in `recent` when M begins more than 30 days before the read day.
+- "{Institution} needs you to sign in again." for a login in `needs_reconnect` that was never read or whose
+  read day is before `ready_on`.
+- "{Institution}'s transactions were last read {N} days ago." (never read: "have not been read since it was
+  linked.") for a feed whose read day is before `ready_on` when the product day has reached `ready_on`, or,
+  before then, when the read is more than three days old (`FEED_STALE_DAYS = 3`). So from the 5th on, a
+  counting login that has not been read since the 5th is always named, even one that only fell behind that
+  morning, and the job does not record a short month (§8); before the 5th a normal day's gap stays quiet.
+- "{Month} has not ended." while the product day is still inside M (or before it).
 - "Purchases from the last days of {Month} may still be posting." from the 1st through the 4th of the month
   after M.
 
-Only logins with at least one counting account are named, each by the first of the three login sentences
-that applies to it. A login with no feed row yet (linked, not yet read) is "still arriving". A login whose
-feed is `none` is never named: it has nothing to wait for, and the Connections card says so (§10.2).
+Only logins that are not removed and have at least one counting account are named, each by the first of the
+three login sentences that applies to it, grouped in the order above. A login whose feed is `none` is never
+named: it has nothing to wait for, and the Connections card says so (§10.2).
 
 ## 8. Automatic recording
 
