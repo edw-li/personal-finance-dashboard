@@ -225,3 +225,13 @@ def test_another_cadence_reaches_the_match_bands_by_the_day():
     later = between(profiles, date(2027, 1, 1), date(2027, 2, 1))
     assert later["pre_tax"] == D("1019.18")
     assert later["employer_match"] == D("993.15")
+
+
+def test_the_match_is_priced_by_the_policy_in_force_at_the_windows_end():
+    # One policy for both ends of the difference, limit_check's "one policy for the year so
+    # far" convention, so a policy change can never make the match negative. A policy that
+    # starts mid-window therefore earns on the window's earlier deferrals as well.
+    profiles = [FakeProfile(date(2026, 1, 1)), FakeProfile(date(2027, 1, 20), **MATCHED)]
+    got = between(profiles, date(2027, 1, 1), date(2027, 2, 1))
+    assert got["employer_match"] == D("1250.00")
+    assert between(profiles, date(2027, 1, 1), date(2027, 1, 19))["employer_match"] == D("0.00")
