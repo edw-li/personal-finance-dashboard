@@ -70,10 +70,16 @@ describe('NetWorthPage.css — Accounts: one way to pick, one inspector (spec §
 
   // refined.css' `:is(.refined-page, .dialog) .data-table th` is (0,2,1): a read-out rule must name
   // .data-table to win, or the change head stops wrapping and is clipped (browser pass, 2026-12-16).
-  it('wraps the read-out head on rules that outrank refined.css, with figure columns that hold the figures', () => {
+  it('wraps the read-out head on rules that outrank refined.css, with figure columns sized to their figures', () => {
     expect(css).toContain('.networth-compare .data-table thead th { white-space: normal; line-height: 1.2; vertical-align: bottom; }')
-    expect(css).toContain('.networth-compare .data-table thead th:nth-child(2), .networth-compare .data-table thead th:nth-child(3) { width: 114px; }')
-    expect(css).toContain('.networth-compare .data-table thead th:nth-child(4) { width: 92px; }')
+    // Auto layout: the figure columns shrink to their content and the name takes the rest (measured
+    // crushed to 89px at 1440×768 with fixed widths, round 3).
+    expect(css).toContain('.networth-compare .data-table { margin-top: .35rem; table-layout: auto; width: 100%; }')
+    expect(css).toContain('.networth-compare .data-table thead th:nth-child(n + 2) { width: 1%; }')
+    expect(css).toContain('.networth-compare .data-table thead th:nth-child(2), .networth-compare .data-table thead th:nth-child(3) { white-space: nowrap; }')
+    expect(css).toContain('.networth-compare .data-table thead th:nth-child(5) { width: 22px; }')
+    expect(css).not.toMatch(/\.networth-compare [^{]*\{ width: (114|92)px; \}/)
+    expect(css).not.toContain('.networth-compare .data-table { margin-top: .35rem; table-layout: fixed; }')
     // Only the body figures keep to one line; the head's .num cells wrap.
     expect(css).toContain('.networth-compare .data-table td.num { white-space: nowrap; }')
     // The low-specificity rules that lost are gone: no `.networth-compare th`, `.networth-compare .num`

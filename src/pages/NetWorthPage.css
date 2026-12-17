@@ -100,21 +100,23 @@
    row per account with the table's own figures and a Remove. The swatch hangs left of a name that
    wraps, so every line of it starts at the same edge. Every table rule names .data-table: refined.css'
    `:is(.refined-page, .dialog) .data-table th` is (0,2,1), and a bare `.networth-compare th` lost to it.
-   The figure columns hold a seven-figure balance ("$1,234,567.89", about 8px a digit in the amount
-   face) and the change head's two lines ("Change" / "since Dec 31"). */
+   The figure columns shrink to their content (width: 1%, an auto-layout table's shrink-to-fit idiom)
+   and the name takes everything else: fixed widths crushed it to 89px in a 473px card (1440×768).
+   Balance and Change ($) keep to one line; the change head wraps to its min-content, "Change" /
+   "since Nov 1" (.networth-keep holds the date together), so it always takes two lines. */
 .networth-compare { margin-top: .9rem; padding-top: .8rem; border-top: 1px solid var(--rule); }
 .networth-compare-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: .35rem .75rem; }
 .networth-compare-head .eyebrow { margin: 0; }
 .networth-compare-head [role='status'] { font-size: .8rem; color: var(--muted); }
 .networth-compare-clear { margin-inline-start: auto; }
 .networth-compare .drill-hint { margin: .5rem 0 0; }
-.networth-compare .data-table { margin-top: .35rem; table-layout: fixed; }
+.networth-compare .data-table { margin-top: .35rem; table-layout: auto; width: 100%; }
 .networth-compare .data-table :is(th, td) { padding-inline: .3rem; }
 .networth-compare .data-table :is(th, td):first-child { padding-inline-start: 0; }
 .networth-compare .data-table thead th { white-space: normal; line-height: 1.2; vertical-align: bottom; }
+.networth-compare .data-table thead th:nth-child(n + 2) { width: 1%; }
 .networth-compare .data-table thead th:nth-child(2),
-.networth-compare .data-table thead th:nth-child(3) { width: 114px; }
-.networth-compare .data-table thead th:nth-child(4) { width: 92px; }
+.networth-compare .data-table thead th:nth-child(3) { white-space: nowrap; }
 .networth-compare .data-table thead th:nth-child(5) { width: 22px; }
 .networth-compare .data-table td.num { white-space: nowrap; }
 .networth-compare .data-table td.networth-compare-name { font-weight: 500; padding-inline-start: 17px; text-indent: -17px; overflow-wrap: anywhere; }
