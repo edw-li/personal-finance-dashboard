@@ -547,6 +547,51 @@ async def test_no_late_fill_after_a_review(db, monkeypatch, auth_client):
     assert (await stored(db, JAN))[brokerage.id] == D("1000.00")
 
 
+async def test_a_reviewed_month_is_not_filled_even_with_no_trace_in_the_log(db, monkeypatch):
+    """The change log is how the job knows someone else wrote. The review row is read as well,
+    so a reviewed or closed month stays as it was confirmed even if its log rows were trimmed."""
+    _, brokerage, late_feed = await _record_then_read_late(db, monkeypatch)
+    db.add(
+        MonthReview(
+            month=JAN, balances_reviewed=True, closed_at=datetime.now(UTC), closed_by="reader"
+        )
+    )
+    await reading(db, late_feed, date(2027, 1, 4), "1100.00")
+    await db.commit()
+    month = await record_month(db, today=date(2027, 1, 4), actor=None)
+    assert month["action"] == "none"
+    assert month["detail"] == (
+        "Jan 2027 has been reviewed; late readings are left for the Monthly update."
+    )
+    assert (await stored(db, JAN))[brokerage.id] == D("1000.00")
+    assert (await marker(db, JAN)).filled_at is None
+
+
+async def test_a_closed_month_with_no_balances_is_not_recorded(db, monkeypatch):
+    on(monkeypatch, JAN)
+    _, _, _, _, feed, _ = await books(db)
+    await reading(db, feed, JAN, "150.00")
+    db.add(MonthReview(month=JAN, closed_at=datetime.now(UTC), closed_by="reader"))
+    await db.commit()
+    month = await record_month(db, today=JAN, actor=None)
+    assert month["action"] == "none"
+    assert month["detail"] == "Jan 2027 is closed; nothing was recorded."
+    assert await stored(db, JAN) is None and await marker(db, JAN) is None
+
+
+async def test_a_month_with_saved_spending_but_no_balances_is_still_recorded(db, monkeypatch):
+    # A review row that is not a close (progress saved on another feed) does not stop the
+    # first record: the month has no balances for the job to overwrite.
+    on(monkeypatch, JAN)
+    checking, _, _, _, feed, _ = await books(db)
+    await reading(db, feed, JAN, "150.00")
+    db.add(MonthReview(month=JAN, spending_reviewed=True))
+    await db.commit()
+    month = await record_month(db, today=JAN, actor=None)
+    assert month["action"] == "recorded"
+    assert (await stored(db, JAN))[checking.id] == D("150.00")
+
+
 @pytest.mark.parametrize("source", ["import", "restore"])
 async def test_no_late_fill_after_an_import_or_a_restore(db, monkeypatch, source):
     _, brokerage, late_feed = await _record_then_read_late(db, monkeypatch)

@@ -21,6 +21,11 @@ creates or fills balances only: no review mark, no close, no MonthReview row (sp
 source, and no import or restore summary row (which carry no month), logged after the record
 batch's last row. Log ids, not timestamps: they are strictly ordered, and a later row has a
 higher id even when two stamps tie.
+
+The month's review row is read as well, so the rule that a confirmed month is never written
+(spec §3) does not rest on the log alone: a closed month is never recorded, and a month with
+any review row is never filled. The job writes no review row itself, so one that exists is the
+reader's.
 """
 
 import logging
@@ -30,7 +35,7 @@ from fastapi import HTTPException
 from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models import ChangeLog, NetWorthSnapshot, SyncMonth
+from app.models import ChangeLog, MonthReview, NetWorthSnapshot, SyncMonth
 from app.schemas.net_worth import BalanceEntry, MonthUpsert
 from app.services.changelog import ChangeBatch
 from app.services.connections.proposal import READING_WINDOW_DAYS, ProposalRow
@@ -200,9 +205,20 @@ async def record_month(db: AsyncSession, *, today: date, actor: str | None) -> d
                 "none",
                 f"{month:%b %Y} was recorded automatically and later removed; it is left alone.",
             )
+        review = await db.get(MonthReview, month, populate_existing=True)
         if marker is None:
+            if review is not None and review.closed_at is not None:
+                await _release(db)
+                return _result(month, "none", f"{month:%b %Y} is closed; nothing was recorded.")
             return await _record(db, month, actor)
         assert snapshot is not None
+        if review is not None:
+            await _release(db)
+            return _result(
+                month,
+                "none",
+                f"{month:%b %Y} has been reviewed; late readings are left for the Monthly update.",
+            )
         return await _fill(db, month, marker, snapshot, actor)
     except HTTPException as exc:
         # write_balances' refusals name accounts and figures; the run record keeps neither.

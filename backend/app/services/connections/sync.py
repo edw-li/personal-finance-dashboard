@@ -111,20 +111,25 @@ async def apply_login(
     consent expiry, the status and the read times; each account upserted (a new one arrives
     unmapped, with its kind's default sign), the ones no longer listed marked gone and the ones
     back unmarked; and `today`'s reading for every account with a balance. Returns how many
-    accounts were given a reading. Never commits: the caller owns the transaction."""
+    accounts were given a reading. Never commits: the caller owns the transaction.
+
+    A login that needs signing in again is listed but not read: the balances a provider still
+    answers for it are from before it lost access (weeks old, for a lapsed brokerage
+    connection), and dated today they would pass for a fresh reading of the month's 1st. Its
+    accounts are still upserted, so they can be mapped before the reader signs in."""
     if login.institution_id is not None:
         connection.institution_id = login.institution_id[:80]
     if login.institution_name not in PLACEHOLDER_NAMES or not connection.institution_name:
         connection.institution_name = login.institution_name[:120]
     connection.consent_expires_at = login.consent_expires_at
+    connection.last_attempt_at = now
     if login.needs_reconnect:
         connection.status = "needs_reconnect"
         connection.status_detail = login.detail or RECONNECT
     else:
         connection.status = "active"
         connection.status_detail = None
-    connection.last_synced_at = now
-    connection.last_attempt_at = now
+        connection.last_synced_at = now
 
     rows = {
         row.external_id: row
@@ -164,6 +169,8 @@ async def apply_login(
         if external_id not in listed:
             row.is_gone = True
     await db.flush()
+    if login.needs_reconnect:
+        return 0
 
     read = 0
     for provided in login.accounts:
@@ -231,8 +238,11 @@ async def _attempt(
         login = await read()
         accounts = await apply_login(db, connection, login, today=today, now=now)
         name = connection.institution_name
+        # The provider answered, but only to say the reader must sign in again: nothing was
+        # read, and the run says so in the sentence the login now carries.
+        sentence = connection.status_detail if login.needs_reconnect else None
         await db.commit()
-        return _entry(connection_id, provider, name, accounts=accounts)
+        return _entry(connection_id, provider, name, accounts=accounts, error=sentence)
     except ReconnectRequired as exc:
         logger.warning(
             "connection %s: %s needs a reconnect (%s)", connection_id, provider, exc.code

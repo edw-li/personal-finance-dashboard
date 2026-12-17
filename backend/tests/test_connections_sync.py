@@ -311,18 +311,35 @@ async def test_a_login_needing_a_sign_in_says_so_in_the_providers_words(db, fake
     assert connection.last_attempt_at is not None and connection.last_synced_at is None
 
 
-async def test_a_login_flagged_in_a_successful_answer_still_reads(db, fake, monkeypatch):
+async def test_a_login_flagged_in_a_successful_answer_is_listed_but_not_read(db, fake, monkeypatch):
+    """What a provider still holds for a login it can no longer sign in to is from before it
+    lost access: dated today it would pass for a fresh reading of the 1st."""
     configure_plaid(monkeypatch)
     bank = await login(db, "item-1", token="access-one")
+    known = await external(db, bank, "a-1")
+    await reading(db, known, TODAY - timedelta(days=1), "9.00")
+    known.last_balance = D("9.00")
     await db.commit()
-    answer = plaid_answer("item-1", [plaid_account("a-1", 10)])
+    answer = plaid_answer("item-1", [plaid_account("a-1", 10), plaid_account("a-2", 20)])
     answer["item"]["error"] = {"error_code": "ITEM_LOGIN_REQUIRED", "display_message": None}
     fake.plaid["access-one"] = answer
     record = await run_sync(db, trigger="scheduled")
-    assert record["connections"][0]["accounts"] == 1
+    entry = record["connections"][0]
+    assert (entry["ok"], entry["accounts"]) == (False, 0)
+    assert entry["error"] == "The institution needs you to sign in again."
+    assert record["ok"] is False
     connection = await fresh(db, Connection, bank.id)
     assert connection.status == "needs_reconnect"
     assert connection.status_detail == "The institution needs you to sign in again."
+    # The attempt is recorded; the last successful read is not moved.
+    assert connection.last_attempt_at is not None and connection.last_synced_at is None
+    # Its accounts are still listed (a new one can be mapped before the sign-in), but nothing
+    # is read: yesterday's reading and the last value stand, and today has none.
+    rows = await accounts_of(db, bank.id)
+    assert set(rows) == {"a-1", "a-2"}
+    assert await readings_of(db, rows["a-1"].id) == [(TODAY - timedelta(days=1), D("9.00"))]
+    assert await readings_of(db, rows["a-2"].id) == []
+    assert rows["a-1"].last_balance == D("9.00") and rows["a-2"].last_balance is None
 
 
 async def test_an_unavailable_provider_leaves_the_status_alone(db, fake, monkeypatch):
@@ -534,9 +551,18 @@ async def test_a_snaptrade_login_no_longer_listed_needs_a_reconnect(db, fake, mo
 async def test_a_disabled_snaptrade_login_needs_a_reconnect(db, fake, monkeypatch):
     configure_snaptrade(monkeypatch)
     fake.authorizations = [snaptrade_login("auth-1", disabled=True)]
-    await run_sync(db, trigger="scheduled")
+    # SnapTrade keeps answering the balance it last saw, which can be weeks old.
+    fake.snaptrade_accounts = [snaptrade_account("acct-1", "auth-1", 1234.56)]
+    record = await run_sync(db, trigger="scheduled")
     created = (await db.execute(select(Connection))).scalar_one()
     assert created.status == "needs_reconnect" and created.status_detail
+    assert created.last_synced_at is None
+    entry = record["connections"][0]
+    assert (entry["ok"], entry["accounts"], entry["error"]) == (False, 0, created.status_detail)
+    rows = await accounts_of(db, created.id)
+    assert set(rows) == {"acct-1"}
+    assert await readings_of(db, rows["acct-1"].id) == []
+    assert rows["acct-1"].last_balance is None
 
 
 async def test_a_removed_snaptrade_login_still_listed_stays_removed(db, fake, monkeypatch):
