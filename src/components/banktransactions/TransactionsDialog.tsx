@@ -29,7 +29,8 @@ export interface TransactionsDialogProps {
 /**
  * "November transactions" (2026-12-17 spending from transactions spec §11.4): the one list in a large
  * dialog, for the Monthly update. Every change saves as it is made, so it holds nothing unsaved and
- * never asks to discard; it only says, as it closes, whether anything was written.
+ * never asks to discard; it only says, as it closes, whether anything was written, and while a write is
+ * on the wire it waits for the answer before it lets the reader close it.
  */
 export default function TransactionsDialog({ open, month, categories, people, initial, onClose, returnTo }: TransactionsDialogProps) {
   const [state, setState] = useState<TransactionState>(initial?.state ?? 'all')
@@ -37,6 +38,8 @@ export default function TransactionsDialog({ open, month, categories, people, in
   const [takeHome, setTakeHome] = useState(initial?.takeHome ?? false)
   // Whether a write landed during this opening; read as it closes.
   const changed = useRef(false)
+  // A write on the wire holds ×, Escape, the dim and Back, so a close never outruns what it reports.
+  const [writing, setWriting] = useState(false)
 
   // Each opening starts from what opened it, seen in the render that opens it.
   const [wasOpen, setWasOpen] = useState(open)
@@ -59,6 +62,9 @@ export default function TransactionsDialog({ open, month, categories, people, in
       open={open}
       title={dialogTitle(month)}
       size="l"
+      busy={writing}
+      // No Save to cheer: a close right after a write lands is the reader's, not a form's success.
+      beat={false}
       returnTo={returnTo}
       onClose={() => {
         const wrote = changed.current
@@ -79,6 +85,7 @@ export default function TransactionsDialog({ open, month, categories, people, in
         onChanged={() => {
           changed.current = true
         }}
+        onWriting={setWriting}
       />
     </Dialog>
   )

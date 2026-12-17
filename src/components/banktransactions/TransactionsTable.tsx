@@ -60,6 +60,9 @@ export interface TransactionsTableProps {
   onTakeHome: (on: boolean) => void
   /** After every successful write. */
   onChanged?: () => void
+  /** True while any write is on the wire, false once the last one has answered: a dialog holding the
+   *  list keeps its close until then, so its opener learns of every write. */
+  onWriting?: (writing: boolean) => void
   /** Every first page the list reads, so a parent can learn `first_month` / `last_month`. */
   onLoaded?: (page: BankTransactionsPage) => void
 }
@@ -117,6 +120,7 @@ export default function TransactionsTable({
   takeHome,
   onTakeHome,
   onChanged,
+  onWriting,
   onLoaded,
 }: TransactionsTableProps) {
   const [search, setSearch] = useState('')
@@ -160,7 +164,17 @@ export default function TransactionsTable({
   // how many rows are on screen and whether Show more is on the wire. Kept by the reads and the effect,
   // never by a render, so a write sent under an earlier render still reads the current list.
   const live = useRef({ query, landed: false, reach: 0, more: false })
-  const latest = useLatest({ onLoaded, onChanged })
+  const latest = useLatest({ onLoaded, onChanged, onWriting })
+  // How many writes are on the wire; the parent hears only the edges.
+  const writes = useRef(0)
+  const writing = <T,>(work: Promise<T>): Promise<T> => {
+    writes.current += 1
+    if (writes.current === 1) latest.current.onWriting?.(true)
+    return work.finally(() => {
+      writes.current -= 1
+      if (writes.current === 0) latest.current.onWriting?.(false)
+    })
+  }
   const ask = useConfirm()
 
   // A new query is a fresh list: busy from the render that asks it.
@@ -280,7 +294,7 @@ export default function TransactionsTable({
     inFlight.current.add(row.id)
     const where = decodeWhere(value)
     const sentUnder = live.current.query
-    placeBankTransaction(row.id, { ...where, remember: false })
+    writing(placeBankTransaction(row.id, { ...where, remember: false }))
       .then(({ transaction }) => {
         inFlight.current.delete(row.id)
         const here = replace(transaction, sentUnder)
@@ -326,7 +340,7 @@ export default function TransactionsTable({
     if (alwaysBusy !== null) return
     setAlwaysBusy(row.id)
     const sentUnder = live.current.query
-    placeBankTransaction(row.id, { ...where, remember: true })
+    writing(placeBankTransaction(row.id, { ...where, remember: true }))
       .then(({ transaction, also_placed }) => {
         if (replace(transaction, sentUnder)) note(row.id, { message: { text: movedWords(offer.label, also_placed), tone: 'info' } })
         changed()
@@ -347,7 +361,7 @@ export default function TransactionsTable({
     }).then((yes) => {
       if (!yes) return
       const sentUnder = live.current.query
-      removeBankTransaction(row.id)
+      writing(removeBankTransaction(row.id))
         .then(() => {
           kept.current.delete(row.id)
           setRows((current) => current.filter((candidate) => candidate.id !== row.id))

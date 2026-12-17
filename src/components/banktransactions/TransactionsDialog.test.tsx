@@ -1,10 +1,11 @@
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { useRef, useState } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { resetServerTodayForTests, setServerToday } from '../../utils/productToday'
 import { installRealisticFocus } from '../../testing/realisticFocus'
 import DetailPanelProvider from '../details/DetailPanelProvider'
 import { ConfirmProvider } from '../feedback/confirm'
+import type { BankTransaction } from '../../api/bankTransactions'
 import { CATEGORIES, PEOPLE, page, txn } from './fixtures.testing'
 import TransactionsDialog from './TransactionsDialog'
 
@@ -131,6 +132,29 @@ describe('the transactions dialog', () => {
     expect(within(again).queryByText('Always put Example Market in Dining?')).toBeNull()
     fireEvent.keyDown(document, { key: 'Escape' })
     await waitFor(() => expect(onClose).toHaveBeenLastCalledWith(false))
+  })
+
+  it('holds its close while a placement is on the wire, then tells its opener the write landed', async () => {
+    const row = txn()
+    vi.mocked(fetchBankTransactions).mockResolvedValue(page([row]))
+    let release: (value: { transaction: BankTransaction; also_placed: number }) => void = () => {}
+    vi.mocked(placeBankTransaction).mockImplementationOnce(() => new Promise((resolve) => { release = resolve }))
+    const onClose = vi.fn()
+    render(<Opener onClose={onClose} />)
+    fireEvent.click(screen.getByRole('button', { name: '31 transactions' }))
+    const dialog = await screen.findByRole('dialog', { name: 'November transactions' })
+    await within(dialog).findByText('Example Market')
+    fireEvent.change(within(dialog).getByRole('combobox'), { target: { value: 'category:5' } })
+    await waitFor(() => expect(placeBankTransaction).toHaveBeenCalled())
+    // Escape and × wait for the save: closing now would tell the opener nothing was written.
+    fireEvent.keyDown(document, { key: 'Escape' })
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Close' }))
+    expect(screen.getByRole('dialog', { name: 'November transactions' })).toBeTruthy()
+    expect(onClose).not.toHaveBeenCalled()
+    await act(async () => release({ transaction: { ...row, decided: true }, also_placed: 0 }))
+    fireEvent.keyDown(document, { key: 'Escape' })
+    await waitFor(() => expect(onClose).toHaveBeenCalledWith(true))
+    expect(onClose).toHaveBeenCalledTimes(1)
   })
 
   it('stacks the add form over the list, and Escape puts away only the form', async () => {
