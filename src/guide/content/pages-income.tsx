@@ -241,8 +241,8 @@ export const INCOME_CARDS: GuideCard[] = [
         title: 'Edit or delete a grant',
         where: 'Comp → Manage → RSU grants',
         steps: [
-          'Press **Edit** on a row, change it, and press **Save grant**.',
-          '**Delete** removes it at once with no confirm — the toast’s **Undo** re-creates it.',
+          'Press **Edit** on a row — it shows when you point at or tab into the row — change it, and press **Save grant**.',
+          '**Delete**, in the row’s ⋯ menu, removes it at once with no confirm — the toast’s **Undo** re-creates it.',
         ],
         to: '/comp?section=manage',
         keywords: ['delete grant', 'edit grant'],

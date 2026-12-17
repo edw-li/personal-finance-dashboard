@@ -1352,13 +1352,17 @@ describe('CompPage — RSU grant writes', () => {
     // Said once: the label already ends in "grant".
     await screen.findByText('Deleted the FY31 Focal grant')
     expect(screen.queryByRole('button', { name: 'Edit the FY31 Focal grant' })).toBeNull()
+    // Delete sits in the row's menu, which a browser cannot focus while it is closed: the caret lands on
+    // the neighbour's kebab (2026-12-16 secondary tabs UX spec §3.2).
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'More actions for FY29 new hire grant' }))
     fireEvent.click(screen.getByRole('button', { name: 'Undo' }))
     await screen.findByText('Restored the FY31 Focal grant')
     expect(undoBatch).toHaveBeenCalledWith('grant-batch')
     expect(createRsuGrant).not.toHaveBeenCalled()
     const row = grantRow('FY31 Focal grant')
     expect(row.getAttribute('data-grant-id')).toBe('12')
-    expect(row.contains(document.activeElement)).toBe(true)
+    // …and an Undo puts it on the restored row's kebab (spec §3.2).
+    expect(document.activeElement).toBe(within(row).getByRole('button', { name: 'More actions for FY31 Focal grant' }))
     expect(row.hasAttribute('data-flash')).toBe(true)
   })
 })
@@ -1784,19 +1788,44 @@ describe('CompPage — the grants card, the list first (2026-12-08 manage tabs r
     })
   })
 
-  it('holds each grant’s actions in a flex row inside a plain cell, so the cell spans a tall row', async () => {
+  // Quiet rows (2026-12-16 secondary tabs UX spec §3.1, §3.4): the cell stays a plain table cell — a td set
+  // to flex is boxed into an anonymous cell only as tall as its buttons, and a grant's warning line outgrew
+  // it — its one child RowActions' group: Edit as the primary, the kebab, and Delete alone in the menu.
+  it('holds each grant’s actions in the shared row group inside a plain cell: Edit, then Delete in the menu', async () => {
     render(<MemoryRouter initialEntries={['/comp?section=manage']}><DetailPanelProvider><CompPage /></DetailPanelProvider></MemoryRouter>)
     await screen.findByText('RSU grants')
 
     const rows = grantsTable().querySelectorAll('tbody tr')
     expect(rows).toHaveLength(2)
-    for (const row of rows) {
-      const cell = row.querySelector(':scope > td.row-actions') as HTMLElement
-      // A td set to flex is boxed into an anonymous cell only as tall as its buttons: a grant's
-      // warning line outgrew it, and the cell's edge and border stopped short (CompPage.css).
-      expect([...cell.children].map((child) => child.className)).toEqual(['comp-row-actions'])
-      expect([...cell.firstElementChild!.children].map((button) => button.textContent)).toEqual(['Edit', 'Delete'])
+    for (const name of ['FY31 Focal grant', 'FY29 new hire grant']) {
+      const cell = grantRow(name).querySelector(':scope > td.row-actions') as HTMLElement
+      expect([...cell.children].map((child) => child.className)).toEqual(['row-actions-group'])
+      const edit = within(cell).getByRole('button', { name: `Edit the ${name}` })
+      const more = within(cell).getByRole('button', { name: `More actions for ${name}` })
+      expect(edit.classList.contains('row-action-primary')).toBe(true)
+      expect(edit.nextElementSibling).toBe(more)
+      const menu = within(cell).getByRole('group', { name: `More actions for ${name}` })
+      expect(more.getAttribute('popovertarget')).toBe(menu.id)
+      const items = [...menu.querySelectorAll('button')]
+      expect(items.map((item) => item.getAttribute('aria-label'))).toEqual([`Delete the ${name}`])
+      expect(items[0]?.classList.contains('row-action-danger')).toBe(true)
     }
+  })
+
+  it('shuts every grant’s kebab while a delete is in flight: the menu cannot open (spec §3.2)', async () => {
+    let finish!: (value: { batchId: string | null }) => void
+    vi.mocked(deleteRsuGrant).mockReturnValueOnce(new Promise((resolve) => { finish = resolve }))
+    render(<ToastProvider><MemoryRouter initialEntries={['/comp?section=manage']}><DetailPanelProvider><CompPage /></DetailPanelProvider></MemoryRouter></ToastProvider>)
+    await screen.findByText('RSU grants')
+    const more = screen.getByRole('button', { name: 'More actions for FY29 new hire grant' })
+    expect(more.getAttribute('aria-disabled')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Delete the FY31 Focal grant' }))
+    expect(more.getAttribute('aria-disabled')).toBe('true')
+    const press = new MouseEvent('click', { bubbles: true, cancelable: true })
+    more.dispatchEvent(press)
+    expect(press.defaultPrevented).toBe(true)
+    await act(async () => finish({ batchId: null }))
+    await waitFor(() => expect(screen.getByRole('button', { name: 'More actions for FY29 new hire grant' }).getAttribute('aria-disabled')).toBeNull())
   })
 
   it('holds Close, × and Escape while a save is in flight, so its status is never put away unseen', async () => {
