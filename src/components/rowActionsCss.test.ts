@@ -88,6 +88,30 @@ describe('rowActions.css — the primary appears, the kebab stays quiet (spec §
   })
 })
 
+// refined.css's hover lift (`.refined-page :is(…, .button:not(…)):hover { box-shadow: … }`, (0,4,0)) ties
+// the kebab's and the items' rest rules: their lit states, (0,5,0) and up, hold the shadow off themselves,
+// so no load order lifts them.
+describe('rowActions.css — no hover lift in any load order', () => {
+  it('holds box-shadow: none on the kebab’s hover, focus and open states and on a hovered or focused item', () => {
+    for (const selector of [
+      `${KEBAB}:is(:hover, :focus-visible)`,
+      `${KEBAB}:has(+ .row-action-menu:popover-open)`,
+      `${ITEM}:is(:hover, :focus-visible)`,
+    ]) expect(ruleOf(selector), selector).toContain('box-shadow: none;')
+  })
+})
+
+describe('rowActions.css — the menu’s touch floor', () => {
+  // Pages' coarse-pointer row-button floors reach the items unevenly — ESPP's (0,3,0) loses to the items'
+  // (0,4,0) rest, Credit cards' (0,5,1) wins — so the items carry one of their own at (0,6,1).
+  it('gives every menu item a 2.75rem floor under (pointer: coarse), whatever the page', () => {
+    expect(SHEET).toContain(
+      '@media (pointer: coarse) { td.row-actions .row-actions-group > .row-action-menu:popover-open > .button.row-action-item { min-height: 2.75rem; } }',
+    )
+    expect(ruleOf(ITEM)).toContain('min-height: 2.1rem;')
+  })
+})
+
 describe('rowActions.css — the menu (spec §3.2)', () => {
   it('draws the open menu as the roster popover’s box, its items as menu rows, the danger in --negative', () => {
     const box = ruleOf('@supports selector(:popover-open) { .row-action-menu:popover-open')

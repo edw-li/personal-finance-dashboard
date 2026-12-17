@@ -5,8 +5,15 @@
    --negative ink. Weights: refined.css styles every .button at up to (0,4,0) (its hover, pressed and
    open washes), panels.css's table rules and the pages' own `.row-actions .button` rules (up to
    (0,3,0): CompPage, EsppPage, PaycheckPage, dividends, settings, roster, categories) reach these
-   buttons too — so the kebab and item rules carry four parts at rest and five in
-   a lit state, and win in any load order. */
+   buttons too. The kebab's and the items' rest rules carry four parts, (0,4,0): they beat those
+   (0,3,0) page rules in any order — not Credit cards' narrow (0,5,1) item floor, which is meant to
+   reach the items (see the touch floor below) — but only TIE refined.css's hover rules — its fill and border (`:is(.refined-page,
+   .dialog) .button:not(…):hover`) and its lift (`.refined-page :is(…, .button:not(…)):hover { box-shadow }`),
+   both (0,4,0) — so at rest the later sheet would decide. Their lit states carry five parts or more and
+   set what those hover rules set: background, the kebab's border-color, and box-shadow: none, so a
+   hovered or focused kebab or item, and an open kebab, look the same in any load order. (An item's
+   border is 0 wide, so refined's hover border-color draws nothing; an aria-disabled kebab is outside
+   both hover rules.) */
 
 /* The actions cell is a real table cell (spec §3.1): no `display: flex` on the td, which stepped the
    hairlines of the rows beside it. It takes no more width than its group needs. */
@@ -95,12 +102,14 @@ tbody > tr:hover .row-actions-group > .button.busy-button.row-action-more {
 .row-actions-group > .button.busy-button.row-action-more:is(:hover, :focus-visible) {
   border-color: transparent;
   background: var(--accent-wash);
+  box-shadow: none;
   color: var(--link-ink, var(--text));
 }
 
 .row-actions-group > .button.busy-button.row-action-more:has(+ .row-action-menu:popover-open) {
   border-color: transparent;
   background: color-mix(in srgb, var(--accent) 24%, var(--surface));
+  box-shadow: none;
   color: var(--text);
 }
 
@@ -150,6 +159,17 @@ tbody > tr:hover .row-actions-group > .button.busy-button.row-action-more {
 
   .row-actions-group > .row-action-menu > .button.row-action-item:is(:hover, :focus-visible) {
     background: var(--accent-wash);
+    box-shadow: none;
+  }
+
+  /* One touch floor for the items, whatever the page: the pages' own coarse-pointer row-button floors
+     reach them unevenly (ESPP's `.espp-scroll .row-actions .button`, (0,3,0), loses to the items' rest
+     rule; Credit cards' `.data-table:is(…) td.row-actions .button:not(.row-action-more)`, (0,5,1), wins).
+     This is (0,6,1). The mouse and keyboard size stays the rest rule's 2.1rem. */
+  @media (pointer: coarse) {
+    td.row-actions .row-actions-group > .row-action-menu:popover-open > .button.row-action-item {
+      min-height: 2.75rem;
+    }
   }
 
   .row-actions-group > .row-action-menu > .button.row-action-item.row-action-danger {
