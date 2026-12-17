@@ -98,6 +98,70 @@ it. Design record:
 - **Overview "Up next"** ranks the same events — deadlines due within 14 days first, at most one
   payday, five rows — and adds one line for what the next 45 days move in and out.
 
+## Account connections
+
+The Monthly update's balances can be read from the real accounts instead of typed: a daily job reads
+every linked login's balances, and on the 1st it records the month itself, marking each figure with
+where it came from. You still review and confirm the month; the job never certifies, never closes,
+and never changes a month you typed in or closed. Design record:
+[`docs/superpowers/specs/2026-12-17-account-connections-design.md`](docs/superpowers/specs/2026-12-17-account-connections-design.md).
+Everything is in Settings › Integrations › **Account connections**.
+
+**Two free services, each with its limit:**
+
+- **Plaid (Trial plan)** — banks and credit cards, and an investment account SnapTrade lacks. **10
+  Production logins for the life of the Plaid account; removing a login never gives its slot back.**
+  The card counts the slots used here (removed logins included) and says so before each new Plaid
+  login; at ten, Plaid linking is switched off. Reconnecting a login never spends a slot.
+- **SnapTrade (Personal plan)** — brokerages and retirement plans, so they do not spend Plaid slots.
+  Free and read-only. Its connections lapse every few weeks; the card then shows **Needs you to sign in
+  again** and **Reconnect** takes you back through SnapTrade's portal.
+
+**Environment variables** (`.env`, passed through `docker-compose.prod.yml`; a blank value is unset,
+and a provider without its values is simply absent — the card names what is missing):
+
+| Variable | Meaning |
+|---|---|
+| `PLAID_CLIENT_ID`, `PLAID_SECRET` | Plaid's client id and **production** secret |
+| `PLAID_SANDBOX_SECRET` | Dev only: the sandbox secret (dev reads the sandbox unless `PLAID_ENV` says otherwise) |
+| `PLAID_ENV` | `production` or `sandbox`; unset means sandbox in dev and production elsewhere. Sandbox outside dev refuses to boot, so test data never reaches real books |
+| `SNAPTRADE_CLIENT_ID`, `SNAPTRADE_CONSUMER_KEY` | The personal SnapTrade key pair |
+| `CONNECTIONS_KEY` | Optional key material for encrypting the stored Plaid access tokens; defaults to `SECRET_KEY` (see the warning below) |
+| `CONNECTIONS_CA_BUNDLE` | Dev only: a PEM bundle when a TLS-intercepting proxy sits in front of the providers |
+| `PUBLIC_URL` | Also where SnapTrade's portal may send you back to, beside `CORS_ORIGINS` |
+
+**Linking.** **Add a login** asks what kind of login it is and whose. Plaid opens its own window (the
+bank's sign-in happens there; the dashboard never sees the password); SnapTrade's portal is a
+full-page visit that returns to Settings, which then asks SnapTrade what arrived (**Check for new
+logins** in the card's menu does the same by hand). Link from a **desktop browser**: Plaid's sign-in
+runs in a popup, and phone browsers are not supported in this version. A new login's accounts start
+on **Nothing yet**; choose what each one fills (one dashboard account, a split of a 401(k) total
+across its source accounts, or ignore it).
+
+**Reconnecting.** Consent lapses at some banks about yearly, SnapTrade connections every few weeks.
+The login shows **Needs you to sign in again** (Data health says so too); **Reconnect** signs the same
+login in again — no new Plaid slot — and reads it straight after.
+
+> **Do not change `SECRET_KEY` without setting `CONNECTIONS_KEY` first.** The Plaid access tokens are
+> encrypted with a key derived from `CONNECTIONS_KEY`, or from `SECRET_KEY` when that is unset. Rotate
+> `SECRET_KEY` without first setting `CONNECTIONS_KEY` to the **old** `SECRET_KEY` and every stored
+> token becomes unreadable: each login then reads "The stored credential cannot be read", and the
+> only way back is linking it again, which spends a lifetime Plaid slot per login. A login whose
+> token no longer decrypts can still be removed, but only here: Plaid is never asked, because nothing
+> can be asked with a token that cannot be read.
+
+**What stays manual.** An account no provider returns stays typed each month, or follows a rule
+(**Keep it the same each month**, **Change it by an amount each month**): a card Plaid can read only
+from a phone app, and anything a linked login does not list. 401(k) balances by contribution
+source are never reported by any aggregator: they are **estimated** from the plan total and the
+paycheck, and marked as estimates. The card's **How each account updates** table lists every active
+account with its mechanism, so "is everything covered" has one answer. Spending stays typed (a later
+phase).
+
+**Never sent anywhere:** the provider keys and the access tokens stay on the server (tokens encrypted
+in the database, never in a response, a log line or the export ZIP); Plaid is told only the app's name
+and a fixed user id, no name, email or address.
+
 ## Time model
 
 Every figure is dated by what it describes, not by when it was typed. Design record:
@@ -890,6 +954,23 @@ spot-check **/** (Overview), **/taxes** and **/settings**.
 > (a boot after that hour catches up within seconds); `/settings` gains four cards —
 > Backups & snapshots, Restore, Activity, Data health — and every month save and delete
 > now carries an Undo.
+
+> **Addendum (2026-12-17, account connections)**: one additive migration — `f12026121701`
+> (six tables: `connections`, `connection_accounts`, `connection_split_members`,
+> `balance_readings`, `account_rules`, `sync_months`), chained on `f12026120701` and applied at
+> boot like every other. Order-safe both ways: old code never reads the new tables; the downgrade
+> drops them, and with them the links and their spent Plaid slots, so prefer leaving them. None of
+> the six is exported or restored. Back up first, since the tables hold Plaid tokens that cost a
+> slot to re-issue: `pg_dump -Fc -h localhost -U finance finance >
+> ~/backups/pre-connections-$(date +%Y%m%d-%H%M).dump`. Add the provider keys to `.env` (Account
+> connections above) before the `up -d --build`; without them the app boots exactly as before and
+> the card says what is missing. Verify after the health check:
+> `docker compose -f docker-compose.prod.yml exec backend alembic current` names `f12026121701`; the six tables exist (`\dt` in psql); the backend log has
+> `account read scheduled: '0 6 * * *' (America/Los_Angeles)`; Settings › Integrations › Account
+> connections shows both providers as set up; Data health lists a `connections` check; the
+> existing pages open as before. The daily read runs at 06:00 PT; a restart that spans it catches
+> up a few seconds after boot. Rollback: `git checkout 9b380012` and rebuild; the new tables can
+> stay, since nothing old reads them.
 
 That restart re-reads `price_refresh_cron` (4.2). If it happens to span **13:10 PT**, the
 day's scheduled price refresh is skipped — the **Refresh prices** button recovers it. Run the
