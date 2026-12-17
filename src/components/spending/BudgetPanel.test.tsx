@@ -170,25 +170,70 @@ function foodRow(): HTMLElement {
   return screen.getByText('Food').closest('.budget-row') as HTMLElement
 }
 
-it('meters a within-budget month: proportional fill, no tick, calm summary', () => {
+/** A meter's marks as the card places them (2026-12-16 secondary tabs §6.1): inline custom properties. */
+function marks(meter: HTMLElement) {
+  return {
+    fill: meter.style.getPropertyValue('--meter-fill'),
+    tick: meter.style.getPropertyValue('--meter-limit'),
+    cut: meter.style.getPropertyValue('--meter-cut'),
+    limit: meter.querySelector('.budget-limit-tick'),
+    over: meter.querySelector('.budget-fill')?.classList.contains('is-over'),
+  }
+}
+
+// 2026-12-16 secondary tabs §6.1: bullet meters. The overflow tick is gone; the limit tick is every row's
+// position channel. The meter's role, values and text are as they were.
+it('meters a within-budget month: fill and limit tick on the list’s scale, calm summary', () => {
   renderPanel(0)
   const meter = screen.getByRole('meter', { name: 'Food spend vs budget' })
+  expect(meter.getAttribute('aria-valuemin')).toBe('0')
+  expect(meter.getAttribute('aria-valuemax')).toBe('100')
   expect(meter.getAttribute('aria-valuenow')).toBe('75') // 300 / 400
   expect(meter.getAttribute('aria-valuetext')).toBe('$300.00 of $400.00')
-  expect(meter.querySelector('.budget-overflow-tick')).toBeNull()
+  // One row: the scale is its own budget, 400.
+  expect(marks(meter)).toMatchObject({ fill: '75.00%', tick: '100.00%', cut: '', over: false })
+  expect(marks(meter).limit?.getAttribute('aria-hidden')).toBe('true')
   expect(within(foodRow()).queryByText('Over budget')).toBeNull()
   expect(within(foodRow()).getByText('$300.00 / $400.00')).toBeDefined()
   expect(screen.getByText('0 of 1 budgeted categories over in Jan 2026')).toBeDefined()
 })
 
-it('meters an over month: clamped fill, overflow tick, toned figures, summary counts it', () => {
+it('meters an over month: the fill split at the limit, toned figures, summary counts it', () => {
   renderPanel(1)
   const meter = screen.getByRole('meter', { name: 'Food spend vs budget' })
   expect(meter.getAttribute('aria-valuenow')).toBe('100') // clamp: 450 / 400
-  expect(meter.querySelector('.budget-overflow-tick')).not.toBeNull()
+  // The scale is the spend, 450: the limit stands at 400 / 450 of the track, and of the fill.
+  expect(marks(meter)).toMatchObject({ fill: '100.00%', tick: '88.89%', cut: '88.89%', over: true })
   expect(within(foodRow()).getByText('Over budget')).toBeTruthy()
   expect(within(foodRow()).getByText('$450.00 / $400.00').className).toContain('delta-negative')
   expect(screen.getByText('1 of 1 budgeted categories over in Feb 2026')).toBeDefined()
+})
+
+it('puts every listed row on one dollar scale, under a key, and draws a row with no entry as its tick alone', () => {
+  const data = {
+    ...matrix,
+    categories: [...matrix.categories, { id: 4, name: 'Travel', slug: 'travel', sort_order: 4, is_active: true, kind: 'living' as const }],
+    series: [
+      ...matrix.series.map(s => s.category_id === 2 ? { ...s, budgets: [null, '1800.00'] } : s),
+      { category_id: 4, values: [null, null], budgets: ['500.00', '500.00'] },
+    ],
+  }
+  render(<AsInTheApp><BudgetPanel matrix={data} monthIndex={1} onBudgetsChanged={onBudgetsChanged} /></AsInTheApp>)
+  // The scale is the largest spend or budget listed: Rent's 2,000.
+  expect(marks(screen.getByRole('meter', { name: 'Rent spend vs budget' }))).toMatchObject({ fill: '100.00%', tick: '90.00%', cut: '90.00%' })
+  expect(marks(screen.getByRole('meter', { name: 'Food spend vs budget' }))).toMatchObject({ fill: '22.50%', tick: '20.00%', cut: '88.89%' })
+  const empty = screen.getByRole('meter', { name: 'Travel spend vs budget' })
+  expect(empty.getAttribute('aria-valuetext')).toBe('No entry')
+  expect(marks(empty)).toMatchObject({ fill: '0.00%', tick: '25.00%', cut: '', over: false })
+  const key = document.querySelector('.budget-key') as HTMLElement
+  expect(Array.from(key.children, item => item.textContent)).toEqual([
+    'Spent within the limit', 'Past the limit', 'Limit', 'One dollar scale for the list',
+  ])
+  // Above the list it reads.
+  expect(key.nextElementSibling?.classList.contains('budget-rows')).toBe(true)
+  // The near-limit filter lists rows of its own; with none listed there is no key.
+  fireEvent.click(screen.getByRole('button', { name: /Near limit/ }))
+  expect(document.querySelector('.budget-key')).toBeNull()
 })
 
 it('lists unbudgeted ACTIVE categories under "No budget yet", collapsed while budgets exist, without meters or inactive ones', () => {

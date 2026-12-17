@@ -25,6 +25,35 @@ describe('budget meters (budgets.css)', () => {
   })
 })
 
+// 2026-12-16 secondary tabs §6.1: bullet meters. The card sets the marks' places as custom properties;
+// what the browser draws from them is only here.
+describe('bullet meters (budgets.css; secondary tabs §6.1)', () => {
+  it('sizes the fill from the card’s place and tweens it on the enter token', () => {
+    expect(CSS).toMatch(/\.budget-fill \{[^}]*width: var\(--meter-fill, 0%\);[^}]*transition: width var\(--t-enter\) var\(--ease-out\);/)
+  })
+
+  it('draws an over fill lighter red to the limit and solid red past it', () => {
+    expect(CSS).toContain(
+      '.budget-fill.is-over { background: linear-gradient(90deg, color-mix(in srgb, var(--negative) 38%, transparent) 0 var(--meter-cut, 0%), var(--negative) var(--meter-cut, 0%) 100%); }',
+    )
+  })
+
+  it('marks the limit with a 2px tick in --text at its place on the scale', () => {
+    expect(CSS).toMatch(/\.budget-limit-tick \{[^}]*position: absolute;[^}]*left: calc\(var\(--meter-limit\) - 1px\);[^}]*width: 2px;[^}]*background: var\(--text\);/)
+  })
+
+  it('keeps the old overflow tick gone', () => {
+    expect(CSS).not.toContain('budget-overflow-tick')
+  })
+
+  it('draws the key’s swatches in the meters’ own inks, and lets the key wrap when narrow', () => {
+    expect(CSS).toMatch(/\.budget-key \{[^}]*display: flex;[^}]*flex-wrap: wrap;/)
+    expect(CSS).toContain('.budget-key-within { background: color-mix(in srgb, var(--negative) 38%, transparent); }')
+    expect(CSS).toContain('.budget-key-past { background: var(--negative); }')
+    expect(CSS).toMatch(/\.budget-key-limit \{[^}]*width: 2px;[^}]*background: var\(--text\);/)
+  })
+})
+
 describe('the budget editor in its dialog (budgets.css; 2026-12-09 dialog surfaces spec #13)', () => {
   // Its own box drew the editor's edge under its row. In the dialog the dialog is the frame, and a box
   // inside it would be a second one (dialog.css drops a form inset's the same way). Two classes, so it

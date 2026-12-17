@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactElement } from 'react'
+import { Fragment, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactElement } from 'react'
 import { flushSync } from 'react-dom'
 import BusyButton from '../feedback/BusyButton'
 import { SaveButton } from '../feedback/SaveButton'
@@ -47,6 +47,7 @@ import {
   budgetsOpeningMonthIndex,
   countOver,
 } from './budgetOver'
+import { meterGeometry, meterScale } from './budgetMeter'
 import { MIN_SEED_MONTHS, seedCounts, skipSummary } from './budgetSeed'
 import '../panels.css'
 import './budgets.css'
@@ -64,6 +65,18 @@ function isInlineLayout() {
 }
 
 const VISIBLE_BUDGET_ROWS = 5
+
+/** A meter's marks as inline custom properties (secondary tabs §6.1): budgets.css draws the fill, the
+ *  split at the limit and the limit tick from them. The split is set only while spent is past the limit. */
+function meterMarks(spent: number, budget: number, scale: number): CSSProperties {
+  const { fill, tick, cut } = meterGeometry(spent, budget, scale)
+  const pct = (n: number) => `${n.toFixed(2)}%`
+  return {
+    '--meter-fill': pct(fill),
+    '--meter-limit': pct(tick),
+    ...(cut === null ? {} : { '--meter-cut': pct(cut) }),
+  } as CSSProperties
+}
 
 function BudgetRows({ children, label, selected, inline }: {
   children: ReactElement[]
@@ -336,6 +349,8 @@ export default function BudgetPanel({
       requestAnimationFrame(() => entryFor(category)?.scrollIntoView?.({ block: 'nearest' }))
     }
   }
+  // One dollar scale for the rows listed (secondary tabs §6.1): a long bar is a large sum in every row.
+  const scale = meterScale(ordered.map(({ progress }) => progress))
   // The same count the page's Budgets tab reads (budgetsOver), over the same rows.
   const overCount = countOver(rows)
   // Non-null exactly when this month has no budget in force but another month does.
@@ -660,6 +675,15 @@ export default function BudgetPanel({
             options={[{ value: 'over', label: 'Over by most' }, { value: 'near', label: 'Near limit', badge: near.length }, { value: 'all', label: 'All categories' }]} />
           <div className="budget-workspace">
             <div>
+              {ordered.length > 0 && (
+                // The meters' legend (secondary tabs §6.1): the swatches are drawn, the words are read.
+                <p className="budget-key">
+                  <span><i className="budget-key-within" aria-hidden="true" />Spent within the limit</span>
+                  <span><i className="budget-key-past" aria-hidden="true" />Past the limit</span>
+                  <span><i className="budget-key-limit" aria-hidden="true" />Limit</span>
+                  <span>One dollar scale for the list</span>
+                </p>
+              )}
               <BudgetRows key={month + mode} label="Budgeted categories" selected={current?.category.id} inline={inlineHistory}>
                 {ordered.map(({ category, since, spent, progress }) => (
                   <div className="budget-entry" key={category.id} data-budget-category={category.id} aria-current={openEditor === category.id ? true : undefined}>
@@ -687,14 +711,12 @@ export default function BudgetPanel({
                         aria-valuemax={100}
                         aria-valuenow={Math.round(progress.fillPct)}
                         aria-valuetext={spent === null ? 'No entry' : `${formatCurrency(progress.spent)} of ${formatCurrency(progress.budget)}`}
+                        style={meterMarks(progress.spent, progress.budget, scale)}
                       >
-                        <div
-                          className={`budget-fill${progress.over ? ' is-over' : ''}`}
-                          style={{ width: `${progress.fillPct.toFixed(2)}%` }}
-                        />
-                        {/* Over-ness rides a POSITION channel (the tick past the track's end),
-                            not colour alone — the summary line carries it in words too. */}
-                        {progress.over && <span className="budget-overflow-tick" aria-hidden="true" />}
+                        <div className={`budget-fill${progress.over ? ' is-over' : ''}`} />
+                        {/* Over-ness rides a POSITION channel (the fill past the limit tick, on the
+                            list's one scale), not colour alone — the figures say it in words too. */}
+                        <span className="budget-limit-tick" aria-hidden="true" />
                       </div>
                       <span className={`budget-figures${progress.over ? ' delta-negative' : ''}`}>
                         {progress.over && <span className="visually-hidden">Over budget</span>}

@@ -80,27 +80,46 @@
   background: var(--fill);
 }
 
+/* Bullet meters (2026-12-16 secondary tabs §6.1): every listed row on one dollar scale. The card
+   places the marks as custom properties: the fill's length (spent), the limit (budget) and, past it,
+   the split point inside the fill. A fill running past its tick is over — a POSITION channel, with
+   the colour and the row's words saying it too (CVD-safe). */
 .budget-fill {
+  width: var(--meter-fill, 0%);
   height: 100%;
-  border-radius: 2px;
+  border-radius: 4px;
   background: var(--accent);
+  transition: width var(--t-enter) var(--ease-out);
 }
 
-.budget-fill.is-over {
-  background: var(--negative);
-}
+.budget-fill.is-over { background: linear-gradient(90deg, color-mix(in srgb, var(--negative) 38%, transparent) 0 var(--meter-cut, 0%), var(--negative) var(--meter-cut, 0%) 100%); }
 
-/* The beyond-100% marker: a small negative-toned tick just past the track's end —
-   a POSITION channel for over-ness, redundant with the colour (CVD-safe). */
-.budget-overflow-tick {
+/* The limit: a 2px tick standing proud of the track. */
+.budget-limit-tick {
   position: absolute;
-  top: -3px;
-  right: -6px;
-  width: 3px;
-  height: 10px;
+  top: -4px;
+  left: calc(var(--meter-limit) - 1px);
+  width: 2px;
+  height: calc(100% + 8px);
   border-radius: 1px;
-  background: var(--negative);
+  background: var(--text);
 }
+
+/* The meters' legend, above the list. */
+.budget-key {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.2rem 1.2rem;
+  align-items: center;
+  margin: 0 0 0.5rem;
+  font-size: 0.75rem;
+  color: var(--muted);
+}
+.budget-key > span { white-space: nowrap; }
+.budget-key i { display: inline-block; width: 1.6em; height: 0.5em; border-radius: 3px; margin-right: 0.45em; vertical-align: 0.05em; }
+.budget-key-within { background: color-mix(in srgb, var(--negative) 38%, transparent); }
+.budget-key-past { background: var(--negative); }
+.budget-key .budget-key-limit { width: 2px; height: 1em; border-radius: 1px; vertical-align: -0.15em; background: var(--text); }
 
 .budget-figures {
   font-family: ui-monospace, 'Cascadia Mono', 'Segoe UI Mono', Menlo, Consolas, monospace;
