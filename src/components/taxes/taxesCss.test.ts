@@ -210,11 +210,24 @@ describe('the Will I owe? card (taxes.css)', () => {
 
   it('places ticks and the harbor label on the track’s own scale, the label left of the tick unless it is near the start', () => {
     expect(CSS).toMatch(/\.wio-tick \{[^}]*left: var\(--at\);/)
-    expect(CSS).toMatch(/\.wio-tick-label \{[^}]*left: var\(--at\);/)
-    expect(CSS).toContain('.wio-tick-label.is-left { transform: translateX(-100%); padding-right: 7px; }')
-    expect(CSS).toContain('.wio-tick-label.is-right { padding-left: 7px; }')
     expect(CSS).toContain('.wio-tick-label .is-met { color: var(--positive); }')
     expect(CSS).toContain('.wio-tick-label .is-unmet { color: var(--warn); }')
+  })
+
+  // Review I3: beside the 372px action card the verdict column is narrow at page widths the page
+  // container cannot tell apart; the label wraps within its side of the tick, in flow above the bar.
+  it('lets the harbor label wrap within its side of the tick, in flow above the bar', () => {
+    expect(CSS).toContain('.wio-tick-label { display: block; box-sizing: border-box; width: fit-content; margin-bottom: 8px; white-space: normal;')
+    expect(CSS).not.toMatch(/\.wio-tick-label \{[^}]*position: absolute/)
+    expect(CSS).toContain('.wio-tick-label.is-left { max-width: var(--at); margin-left: auto; margin-right: calc(100% - var(--at)); padding-right: 7px; text-align: right; }')
+    expect(CSS).toContain('.wio-tick-label.is-right { max-width: calc(100% - var(--at)); margin-left: var(--at); padding-left: 7px; }')
+    expect(CSS).toContain('.wio-barline { position: relative; }')
+  })
+
+  it('stacks the split’s legs on the verdict column’s own width, not the page’s', () => {
+    expect(CSS).toContain('.wio-verdict-block { min-width: 0; container: wio-verdict / inline-size; }')
+    expect(CSS).toContain('@container wio-verdict (width < 520px) { .wio-legs { grid-template-columns: minmax(0, 1fr); } }')
+    expect(CSS).not.toMatch(/@container page \(width < 560px\) \{ \.wio-legs/)
   })
 
   it('draws the tax effect as a diverging bar, half a cell each way from the axis', () => {

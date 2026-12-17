@@ -702,6 +702,10 @@ form.bracket-person {
   .wio-answer:has(> .wio-act) { grid-template-columns: minmax(0, 1fr); }
 }
 
+/* The verdict column is its own container: beside the 372px action card it is ~330–600px wide
+   at page widths the page container cannot tell apart, so the split's legs read THIS width. */
+.wio-verdict-block { min-width: 0; container: wio-verdict / inline-size; }
+
 .wio-kicker {
   margin: 0;
   display: flex;
@@ -742,16 +746,15 @@ form.bracket-person {
   color: var(--text);
 }
 .wio-leg .wio-fig { font-size: 1.7rem; }
-@container page (width < 560px) {
+@container wio-verdict (width < 520px) {
   .wio-legs { grid-template-columns: minmax(0, 1fr); }
 }
 
 /* The year's tax as one track: solid = withheld so far, dim = still to come (the pace-meter
    grammar), outlined = what filing settles, green = withholding past the liability. A tick marks
    the safe harbor; its label sits above it, left of it unless the tick is in the first 40%. */
-.wio-track { margin: 1rem 0 0; }
-.wio-track[data-harbor] { margin-top: 2.3rem; }
-.wio-barbox { position: relative; }
+.wio-track { margin: .9rem 0 0; }
+.wio-barline { position: relative; }
 .wio-track .tax-breakdown-bar { height: .7rem; overflow: visible; background: transparent; gap: 2px; }
 .wio-track .tax-breakdown-bar span { box-shadow: none; border-radius: 2px; }
 .wio-track .tax-breakdown-bar .wio-seg:first-child { border-top-left-radius: 4px; border-bottom-left-radius: 4px; }
@@ -776,16 +779,22 @@ form.bracket-person {
   border-radius: 1px;
   background: var(--text);
 }
+/* The harbor label is IN FLOW above the bar, not floated over it: when the room on its side of the
+   tick is short (a split leg beside the action card) it wraps, and every extra line pushes the bar
+   down rather than running into the sum line above. It is bounded to its side of the tick — left of
+   it, the tick's own position; right of it, the rest of the track — and hugs the tick. */
 .wio-tick-label {
-  position: absolute;
-  left: var(--at);
-  bottom: calc(100% + 8px);
-  white-space: nowrap;
+  display: block;
+  box-sizing: border-box;
+  width: fit-content;
+  margin-bottom: 8px;
+  white-space: normal;
   font-size: .75rem;
+  line-height: 1.35;
   color: var(--muted);
 }
-.wio-tick-label.is-left { transform: translateX(-100%); padding-right: 7px; }
-.wio-tick-label.is-right { padding-left: 7px; }
+.wio-tick-label.is-left { max-width: var(--at); margin-left: auto; margin-right: calc(100% - var(--at)); padding-right: 7px; text-align: right; }
+.wio-tick-label.is-right { max-width: calc(100% - var(--at)); margin-left: var(--at); padding-left: 7px; }
 .wio-tick-label b { font-weight: 600; }
 .wio-tick-label .is-met { color: var(--positive); }
 .wio-tick-label .is-unmet { color: var(--warn); }
@@ -823,7 +832,7 @@ form.bracket-person {
 .wio-facts { margin: .65rem 0 0; font-size: .78rem; color: var(--muted); }
 .wio-facts + .wio-facts { margin-top: .25rem; }
 .wio-facts b { color: var(--text); font-weight: 500; font-variant-numeric: tabular-nums; }
-.wio-facts .badge { margin: 0 .45rem 0 .4rem; }
+.wio-facts .badge { margin: 0 .2rem; }
 
 /* What to do: the remedy, promoted from a footnote to the card's one call to action. */
 .wio-act {
