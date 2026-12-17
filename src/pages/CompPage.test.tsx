@@ -3,6 +3,7 @@ import { MemoryRouter } from 'react-router-dom'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ApiError } from '../api/client'
+import { currentYear } from '../utils/months'
 import type {
   CompEventOut,
   RsuGrantOut,
@@ -2068,5 +2069,29 @@ describe('CompPage — snapshot cache (2026-08-27 spec §1)', () => {
     await waitFor(() => expect(fetchEvents).toHaveBeenCalledTimes(1))
     await act(async () => {})
     expect(screen.getByTestId('echart').getAttribute('data-animate')).toBe('false')
+  })
+})
+
+// 2026-12-16 secondary tabs spec §5: the Vesting tab names the next vest day, in the app's one
+// day label (no year inside the current one).
+describe('CompPage — the Vesting tab’s badge (2026-12-16 secondary tabs §5)', () => {
+  it('shows "next {day}" on Vesting, heard as the tab’s description', async () => {
+    const year = currentYear()
+    vi.mocked(fetchVestingSchedule).mockResolvedValue({ ...SCHEDULE, tiles: { ...SCHEDULE.tiles, next_vest: { vest_date: `${year}-03-17`, shares: 70, est_value: '4200.00' } } })
+    render(<MemoryRouter initialEntries={['/comp?section=summary']}><CompPage /></MemoryRouter>)
+    const tab = await screen.findByRole('tab', { name: 'Vesting', description: 'Next vest Mar 17' })
+    expect(tab.querySelector('.local-section-badge')?.textContent).toBe('next Mar 17')
+    expect(tab.querySelector('.local-section-badge')?.getAttribute('data-tone')).toBe('info')
+  })
+
+  it('shows no badge with no vest ahead, or while the schedule loads', async () => {
+    render(<MemoryRouter initialEntries={['/comp?section=summary']}><CompPage /></MemoryRouter>)
+    await waitFor(() => expect(vi.mocked(fetchVestingSchedule)).toHaveBeenCalled())
+    await screen.findByRole('tab', { name: 'Vesting' })
+    expect(document.querySelector('.local-section-badge')).toBeNull()
+    cleanup()
+    vi.mocked(fetchVestingSchedule).mockReturnValue(new Promise(() => {}))
+    render(<MemoryRouter initialEntries={['/comp?section=summary']}><CompPage /></MemoryRouter>)
+    expect(screen.getByRole('tab', { name: 'Vesting' }).querySelector('.local-section-badge')).toBeNull()
   })
 })
