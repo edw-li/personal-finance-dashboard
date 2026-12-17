@@ -57,6 +57,8 @@ export const ROUTINE_CARDS: GuideCard[] = [
           'The line under the heading says which day the balances describe and when they were recorded.',
           'Balances saved before their date stay provisional; from their date on, **Confirm <Date> balances** makes them final.',
           'Saving balances never touches the month’s spending or take-home.',
+          'Linked accounts arrive filled from their readings, marked **Read <Date>**, **Estimated** or **By rule** beside the name; the mark goes while the box holds another amount.',
+          'On balances already recorded, **Use the readings** fills the accounts with a newer reading — it saves nothing by itself.',
           'With two or more people, **Jump to** in the table’s sticky bar moves to a person or **Joint** and marks whose balances are on screen.',
         ],
         keywords: ['balances', 'account balance', 'net worth entry', 'liability', 'confirm balances', 'provisional'],
@@ -259,7 +261,7 @@ export const ROUTINE_CARDS: GuideCard[] = [
     ],
     watch: [
       'Saving progress and closing are different — only a closed month counts toward averages, comparisons and the month other pages open on.',
-      'Balances arrive pre-filled from the 1st before; spending arrives as 0.00 seeds, and an untouched seed is never written.',
+      'Balances arrive pre-filled from the 1st before, or from a linked account’s reading; spending arrives as 0.00 seeds, and an untouched seed is never written.',
       'A month that really spent nothing needs **Confirm remaining categories as $0** — and that tick is forgotten when you switch months.',
       'Liabilities are entered as negative numbers — a positive card balance inflates net worth.',
       'Unsaved entries live in this browser tab only — another tab, or another browser, sees only what was saved.',
