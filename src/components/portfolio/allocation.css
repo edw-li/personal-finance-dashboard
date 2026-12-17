@@ -70,7 +70,28 @@
    clear of the sticky tab strip when the classify action scrolls it in: --sticky-inset is what
    PageFrame measures onto .page-frame-body, and custom properties inherit down to here. */
 .allocation-classifications { scroll-margin-top: calc(var(--sticky-inset, 0px) + 12px); }
+.allocation-classifications > .card-title-row { flex-wrap: wrap; }
 .allocation-coverage-sentence { margin: 0 0 6px; font-size: 0.95rem; }
+.allocation-coverage-sentence b { font-weight: 600; font-variant-numeric: tabular-nums; }
+
+/* Upkeep on demand (2026-12-16 secondary tabs spec §4). The targets card with no targets, and the
+   Security classifications card while closed, rest as ONE row: the title, the state in a sentence,
+   the door. The classifications editor waits below in .allocation-upkeep-body, hidden but mounted. */
+.allocation-upkeep.card { padding-block: .8rem; }
+.allocation-upkeep .card-title-row { margin-bottom: 0; gap: 1rem; flex-wrap: wrap; }
+.allocation-upkeep .allocation-upkeep-lead { display: flex; align-items: baseline; gap: .4rem 1.1rem; flex-wrap: wrap; min-width: 0; flex: 1; }
+.allocation-upkeep .allocation-upkeep-lead .eyebrow { margin: 0; white-space: nowrap; }
+.allocation-upkeep .allocation-upkeep-state { margin: 0; padding: 0; text-align: left; font-size: .85rem; color: var(--muted); }
+.allocation-upkeep .allocation-upkeep-state b { color: var(--text); }
+/* The targets card's draft and missing-quote notes, under its one row. */
+.allocation-upkeep > .hint { margin: .6rem 0 0; }
+.allocation-upkeep-toggle { display: inline-flex; align-items: center; gap: .45rem; white-space: nowrap; }
+/* --t-fast is zeroed by the reduced-motion block (index.css), so the chevron simply flips there. */
+.allocation-upkeep-toggle svg { width: 15px; height: 15px; transition: transform var(--t-fast) var(--ease-out); }
+.allocation-upkeep-toggle[aria-expanded='true'] svg { transform: rotate(180deg); }
+.allocation-upkeep-body { padding-top: .9rem; margin-top: .8rem; border-top: 1px solid var(--rule, var(--border)); }
+.allocation-upkeep-body[hidden] { display: none; }
+.allocation-upkeep-body > .hint:first-child { margin-top: 0; }
 .classification-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; margin: 8px 0 12px; }
 .classification-search { max-width: 26ch; }
 /* Compact rows: ticker over name in the row header, boxes sized to their words, a saving row
@@ -173,7 +194,7 @@
 .chart-expanded-dialog .allocation-figure { flex: 1; min-height: 290px; }
 .chart-expanded-dialog .allocation-ring { height: 100%; display: flex; flex-direction: column; }
 .chart-expanded-dialog .allocation-footer button { display: none; }
-.allocation-footer, .allocation-review {
+.allocation-footer {
   display: flex;
   flex-wrap: wrap;
   justify-content: space-between;
@@ -185,7 +206,23 @@
 .allocation-footer { border-top: 1px solid var(--border); padding-top: .8rem; color: var(--muted); }
 .allocation-footer .button { color: var(--link-ink); border-color: transparent; background: none; }
 .allocation-footer .button:hover { background: var(--surface-2); }
-.allocation-review strong { font-weight: 600; }
+/* The unclassified note (2026-12-16 secondary tabs spec §4): the allocation card's one caveat, an
+   advisory row in the amber register rather than a card of its own — the app's amber rule
+   (.recon-lead.is-flagged) drawn as a straight bar inside the rounded row. */
+.allocation-review {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .75rem;
+  padding: .5rem .6rem .5rem .75rem;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface);
+  font-size: .835rem;
+}
+.allocation-review::before { content: ''; align-self: stretch; width: 3px; margin-block: .15rem; border-radius: 2px; background: var(--warn); }
+.allocation-review strong { font-weight: 600; font-variant-numeric: tabular-nums; }
+.allocation-review .button { margin-left: auto; }
 
 /* The row provides the full 0–100% scale. The three cells retain their
    column headers and exact amounts even for a position outside the scale. */

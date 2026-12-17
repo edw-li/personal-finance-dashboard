@@ -343,6 +343,8 @@ export const TRACKING_CARDS: GuideCard[] = [
         title: 'Classify securities for allocation',
         where: 'Portfolio → Allocation → Security classifications',
         steps: [
+          'The card rests as one line with its coverage; press **Review classifications** to open its table.',
+          'Any “Classify these N holdings” button on the view opens it too, on the unclassified rows.',
           'Set each security’s **Asset class**, **Geography** and **Industry**; a **Note** is optional.',
           'Narrow the table with **Unclassified** or **Not reviewed**, or type in **Find a security**.',
           'A filter that matches nothing offers **Show all securities**.',

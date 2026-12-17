@@ -1,4 +1,5 @@
-import { useEffect, useImperativeHandle, useRef, useState } from 'react'
+import { ChevronDown } from 'lucide-react'
+import { useEffect, useId, useImperativeHandle, useRef, useState } from 'react'
 import type { Ref } from 'react'
 import { ASSET_CLASSES, GEOGRAPHIES, saveClassification, UNCLASSIFIED_LABEL } from '../../api/allocation'
 import type { ClassificationInput, SecurityClassification } from '../../api/allocation'
@@ -18,7 +19,9 @@ import './allocation.css'
 
 /** What the Allocation card's "Classify these N holdings" action drives (2026-09-13 polish §13). */
 export interface ClassificationEditorHandle {
-  /** Scroll the card in, pin the Unclassified chip and put the caret on the first row's
+  /** Open the card's editor (2026-12-16 secondary tabs spec §4), leaving the reader's chip and search. */
+  open: () => void
+  /** Open the card, scroll it in, pin the Unclassified chip and put the caret on the first row's
    *  asset-class select. */
   focusUnclassified: () => void
 }
@@ -27,9 +30,13 @@ export interface ClassificationEditorHandle {
 export const CLASSIFICATION_CARD_ID = 'security-classifications'
 
 // The Security classifications card (2026-09-13 polish §13; replaces the closed
-// details.allocation-classifications accordion — A2/D6/W9). Always visible and opening on the
-// work: a coverage sentence, filter chips + search on one row, a compact table whose selects
-// PATCH on change through the same saveClassification + Undo toast the old Review form used.
+// details.allocation-classifications accordion — A2/D6/W9): a coverage sentence, filter chips +
+// search on one row, a compact table whose selects PATCH on change through the same
+// saveClassification + Undo toast the old Review form used.
+// Upkeep on demand (2026-12-16 secondary tabs spec §4): at rest the card is ONE row — the title, the
+// coverage sentence, a "Review classifications" toggle. The editor below it stays MOUNTED while
+// hidden (the `hidden` attribute, never a conditional), so a half-typed note, a queued save, the
+// chosen chip and the box's scroll all survive a close. Every "Classify these N holdings" opens it.
 type RowPreview = React.HTMLAttributes<HTMLTableRowElement> & { 'data-related'?: boolean }
 
 export default function ClassificationEditor({ classifications, onChanged, preview, ref }: {
@@ -43,6 +50,9 @@ export default function ClassificationEditor({ classifications, onChanged, previ
   // from them on every render rather than frozen by a useState initializer; a chip click or the
   // classify action pins an explicit choice.
   const [chosen, setChosen] = useState<ClassificationFilter | null>(null)
+  // Closed at rest — unless the page landed on the card's own anchor, which asks for the card itself.
+  const [open, setOpen] = useState(() => typeof window !== 'undefined' && window.location.hash === `#${CLASSIFICATION_CARD_ID}`)
+  const bodyId = useId()
   const filter = chosen ?? defaultClassificationFilter(classifications)
   const [search, setSearch] = useState('')
   const [focusTick, setFocusTick] = useState(0)
@@ -51,17 +61,20 @@ export default function ClassificationEditor({ classifications, onChanged, previ
   // list is empty: the box renders only with rows.
   const boxRef = useRef<HTMLDivElement>(null)
   useImperativeHandle(ref, () => ({
+    open() { setOpen(true) },
     focusUnclassified() {
+      setOpen(true)
       setChosen('unclassified')
       setSearch('')
-      // Optional call: jsdom has no scrollIntoView (HoldingDetailPanel's idiom). The card's
-      // scroll-margin-top (allocation.css) keeps its top clear of the sticky tab strip.
-      rootRef.current?.scrollIntoView?.({ block: 'start' })
       setFocusTick((tick) => tick + 1)
     },
   }), [])
   // The focus has to wait for the commit that renders the Unclassified rows — an effect keyed on
   // the tick IS that commit. DOM focus and a scroll only; no state is written here (react-hooks v7).
+  // The card is scrolled in here too, not in the handle: a closed card opens in this same commit, and
+  // only once its editor is shown does "the card's top at the top" mean the place the reader works.
+  // Optional call: jsdom has no scrollIntoView (HoldingDetailPanel's idiom). The card's
+  // scroll-margin-top (allocation.css) keeps its top clear of the sticky tab strip.
   // The filtered list's first row is the capped box's first row (2026-09-24 table-scroll spec §3.5):
   // a box the reader had scrolled down would hold it out of view, and preventScroll moves neither
   // the box nor the page — so the box goes back to its top first, and to its left edge: the select
@@ -69,6 +82,7 @@ export default function ClassificationEditor({ classifications, onChanged, previ
   // Two assignments rather than scrollTo, which jsdom's elements lack.
   useEffect(() => {
     if (focusTick === 0) return
+    rootRef.current?.scrollIntoView?.({ block: 'start' })
     const box = boxRef.current
     if (box) {
       box.scrollTop = 0
@@ -95,31 +109,49 @@ export default function ClassificationEditor({ classifications, onChanged, previ
     if (next !== filter) fromFirstRow()
     setChosen(next)
   }
-  return <section ref={rootRef} id={CLASSIFICATION_CARD_ID} className="card allocation-classifications" aria-label="Security classifications">
-    <h2 className="eyebrow">Security classifications</h2>
-    <p className="allocation-coverage-sentence">{coverageSentence(classifications)}</p>
-    <p className="hint">Classifications apply to the security across all owners and survive price refreshes and imports. Fund industry stays unknown until constituent data is available.</p>
-    <div className="classification-toolbar">
-      <Segmented variant="chips" size="sm" ariaLabel="Classification filter"
-        options={CLASSIFICATION_FILTERS.map((option) => ({ ...option, badge: counts[option.value] }))}
-        value={filter} onChange={choose} />
-      <input className="field-input classification-search" type="search" aria-label="Find a security" placeholder="Find a security"
-        value={search} onChange={(event) => { fromFirstRow(); setSearch(event.target.value) }} />
+  return <section ref={rootRef} id={CLASSIFICATION_CARD_ID} aria-label="Security classifications"
+    className={`card allocation-classifications${open ? '' : ' allocation-upkeep'}`}>
+    <div className="card-title-row">
+      <div className="allocation-upkeep-lead">
+        <h2 className="eyebrow">Security classifications</h2>
+        <p className="allocation-coverage-sentence allocation-upkeep-state">{boldNumbers(coverageSentence(classifications))}</p>
+      </div>
+      <button type="button" className="button allocation-upkeep-toggle" aria-expanded={open} aria-controls={bodyId}
+        onClick={() => setOpen((value) => !value)}>
+        <span>{open ? 'Hide classifications' : 'Review classifications'}</span>
+        <ChevronDown size={15} aria-hidden="true" />
+      </button>
     </div>
-    {rows.length === 0
-      ? <p className="empty-note">
-          {emptyFilterSentence(filter, search)}
-          {(filter !== 'all' || search.trim() !== '') && <>{' '}<button type="button" className="button" onClick={showAll}>Show all securities</button></>}
-        </p>
-      : <TableScroll className="holdings-scroll" label="Security classifications table" ref={boxRef}><table className="port-table classification-table">
-          <thead><tr>
-            <th scope="col">Security</th><th scope="col">Asset class</th><th scope="col">Geography</th>
-            <th scope="col">Industry</th><th scope="col">Note</th><th scope="col">Source</th>
-          </tr></thead>
-          <tbody>{rows.map((row) => <ClassificationRow key={row.security_id} row={row} onChanged={onChanged}
-            preview={preview?.(row.security_id)} />)}</tbody>
-        </table></TableScroll>}
+    <div id={bodyId} className="allocation-upkeep-body" hidden={!open}>
+      <p className="hint">Classifications apply to the security across all owners and survive price refreshes and imports. Fund industry stays unknown until constituent data is available.</p>
+      <div className="classification-toolbar">
+        <Segmented variant="chips" size="sm" ariaLabel="Classification filter"
+          options={CLASSIFICATION_FILTERS.map((option) => ({ ...option, badge: counts[option.value] }))}
+          value={filter} onChange={choose} />
+        <input className="field-input classification-search" type="search" aria-label="Find a security" placeholder="Find a security"
+          value={search} onChange={(event) => { fromFirstRow(); setSearch(event.target.value) }} />
+      </div>
+      {rows.length === 0
+        ? <p className="empty-note">
+            {emptyFilterSentence(filter, search)}
+            {(filter !== 'all' || search.trim() !== '') && <>{' '}<button type="button" className="button" onClick={showAll}>Show all securities</button></>}
+          </p>
+        : <TableScroll className="holdings-scroll" label="Security classifications table" ref={boxRef}><table className="port-table classification-table">
+            <thead><tr>
+              <th scope="col">Security</th><th scope="col">Asset class</th><th scope="col">Geography</th>
+              <th scope="col">Industry</th><th scope="col">Note</th><th scope="col">Source</th>
+            </tr></thead>
+            <tbody>{rows.map((row) => <ClassificationRow key={row.security_id} row={row} onChanged={onChanged}
+              preview={preview?.(row.security_id)} />)}</tbody>
+          </table></TableScroll>}
+    </div>
   </section>
+}
+
+/** The coverage sentence with its figures in bold (spec §4): display only — the words and numbers
+ *  are coverageSentence's, split where the digits are. */
+function boldNumbers(sentence: string) {
+  return sentence.split(/(\d[\d,]*)/).map((part, index) => index % 2 === 1 ? <b key={index}>{part}</b> : part)
 }
 
 // One draft per row. The four editable fields as the user sees them (empty string, never null,

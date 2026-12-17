@@ -156,36 +156,76 @@ describe('AllocationPanel — one card', () => {
     await waitFor(() => expect(onClassificationsChanged).toHaveBeenCalled())
   })
 
-  it('orders the cards allocation → Security classifications → targets', async () => {
+  // 2026-12-16 secondary tabs spec §4: reading first, upkeep last — the allocation card, its one caveat,
+  // employer equity, then the targets and the Security classifications card.
+  it('orders the view allocation → unclassified note → employer equity → targets → Security classifications', async () => {
     renderPanel()
     await screen.findByLabelText('Portfolio allocation by asset class')
+    await screen.findByRole('region', { name: 'Employer equity exposure' })
     expectInDocumentOrder(
       screen.getByLabelText('Portfolio allocation by asset class').closest('.chart-card') as HTMLElement,
-      screen.getByRole('region', { name: 'Security classifications' }),
+      document.querySelector('.allocation-review') as HTMLElement,
+      screen.getByRole('region', { name: 'Employer equity exposure' }),
       screen.getByRole('region', { name: 'Allocation targets' }),
+      screen.getByRole('region', { name: 'Security classifications' }),
     )
   })
 
-  it('the Unclassified row offers "Classify these 2 holdings"; the click pins the chip, scrolls the card in and focuses a select', async () => {
+  it('draws the unclassified note as an advisory row, not a card, its classify button a plain one (spec §4)', async () => {
+    renderPanel()
+    const classify = await screen.findByRole('button', { name: 'Classify these 2 holdings' })
+    const note = document.querySelector('.allocation-review') as HTMLElement
+    expect(note.contains(classify)).toBe(true)
+    expect(note.classList.contains('card')).toBe(false)
+    expect(note.textContent).toContain('$300.00 unclassified')
+    expect(classify.classList.contains('button')).toBe(true)
+    expect(classify.classList.contains('button-primary')).toBe(false)
+  })
+
+  it('rests the Security classifications card closed, its editor mounted but not shown (spec §4)', async () => {
+    renderPanel()
+    await screen.findByLabelText('VFFSX asset class')
+    const toggle = screen.getByRole('button', { name: 'Review classifications' })
+    expect(toggle.getAttribute('aria-expanded')).toBe('false')
+    expect(screen.queryByRole('combobox', { name: 'VFFSX asset class' })).toBeNull()
+    expect(screen.queryByRole('group', { name: 'Classification filter' })).toBeNull()
+  })
+
+  it('the note’s "Classify these 2 holdings" opens the closed card, pins the chip, scrolls it in and focuses a select', async () => {
     const scrollIntoView = vi.fn()
     Object.defineProperty(Element.prototype, 'scrollIntoView', { value: scrollIntoView, configurable: true, writable: true })
     try {
       renderPanel()
       const classify = await screen.findByRole('button', { name: 'Classify these 2 holdings' })
       await screen.findByLabelText('VFFSX asset class')
+      // The reader had opened the card on All, then put it away.
+      fireEvent.click(screen.getByRole('button', { name: 'Review classifications' }))
       // Scoped to the chip group: the ranked table's own "Unclassified" category button would
       // otherwise match the same prefix.
-      const chips = within(screen.getByRole('group', { name: 'Classification filter' }))
-      fireEvent.click(chips.getByRole('button', { name: /^All/ }))
+      fireEvent.click(within(screen.getByRole('group', { name: 'Classification filter' })).getByRole('button', { name: /^All/ }))
       expect(screen.getByLabelText('NVDA asset class')).toBeTruthy()
+      fireEvent.click(screen.getByRole('button', { name: 'Hide classifications' }))
+      expect(screen.queryByRole('group', { name: 'Classification filter' })).toBeNull()
       fireEvent.click(classify)
+      expect(screen.getByRole('button', { name: 'Hide classifications' }).getAttribute('aria-expanded')).toBe('true')
       expect(scrollIntoView).toHaveBeenCalledWith({ block: 'start' })
+      const chips = within(screen.getByRole('group', { name: 'Classification filter' }))
       expect(chips.getByRole('button', { name: /^Unclassified/ }).getAttribute('aria-pressed')).toBe('true')
       expect(screen.queryByLabelText('NVDA asset class')).toBeNull()
-      expect(document.activeElement).toBe(screen.getByLabelText('VFFSX asset class'))
+      expect(document.activeElement).toBe(screen.getByRole('combobox', { name: 'VFFSX asset class' }))
     } finally {
       Reflect.deleteProperty(Element.prototype, 'scrollIntoView')
     }
+  })
+
+  it('the Unclassified slice’s "Classify these 2 holdings" opens the closed card and focuses a select (spec §4)', async () => {
+    renderPanel()
+    await screen.findByLabelText('VFFSX asset class')
+    fireEvent.click(screen.getByRole('button', { name: 'Unclassified' }))
+    const detail = document.querySelector('.chart-inline-selection') as HTMLElement
+    fireEvent.click(within(detail).getByRole('button', { name: 'Classify these 2 holdings' }))
+    expect(screen.getByRole('button', { name: 'Hide classifications' }).getAttribute('aria-expanded')).toBe('true')
+    expect(document.activeElement).toBe(screen.getByRole('combobox', { name: 'VFFSX asset class' }))
   })
 
   // In overlay or reading mode the page under the panel is inert, so focusing a select there is a
@@ -270,7 +310,9 @@ describe('AllocationPanel — the targets dialog and Classify', () => {
       fireEvent.change(within(dialog).getByLabelText('Equity target percent'), { target: { value: '55' } })
       fireEvent.click(within(dialog).getByRole('button', { name: 'Classify these 2 holdings' }))
       expect(screen.queryByRole('dialog')).toBeNull()
-      expect(document.activeElement).toBe(screen.getByLabelText('VFFSX asset class'))
+      // The closed card opened first (2026-12-16 secondary tabs spec §4), so the caret has somewhere to go.
+      expect(screen.getByRole('button', { name: 'Hide classifications' }).getAttribute('aria-expanded')).toBe('true')
+      expect(document.activeElement).toBe(screen.getByRole('combobox', { name: 'VFFSX asset class' }))
       fireEvent.click(trigger)
       const reopened = screen.getByRole('dialog', { name: 'Allocation targets — Asset class' })
       expect((within(reopened).getByLabelText('Equity target percent') as HTMLInputElement).value).toBe('55')
