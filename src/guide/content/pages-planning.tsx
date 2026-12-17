@@ -328,7 +328,7 @@ export const PLANNING_CARDS: GuideCard[] = [
         where: 'Settings → Household → Spending categories',
         steps: [
           'Press **+ New category**, type the **Category name** and press **Add category** — it lands at the end of the list; drag its grip to move it.',
-          'Per row: **Edit**, **Retire** or **Delete**.',
+          'Per row: **Edit** shows when you point at or tab into the row; **Retire** and **Delete** are in the row’s ⋯ menu.',
         ],
         to: '/settings?section=household#categories',
         keywords: ['category', 'new category', 'spending category'],

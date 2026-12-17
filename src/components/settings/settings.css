@@ -199,9 +199,9 @@
 
 /* Panel-scoped, like roster.css and categories.css: without these, portfolio.css's bare
    `.row-actions button` rules (globally bundled) leak into these tables and the is-editing
-   class is inert. */
-.accounts-table .row-actions,
-.category-table .row-actions {
+   class is inert. The Spending categories' actions cell is a real table cell: RowActions lays its
+   buttons out (2026-12-16 secondary tabs UX spec §3.1). */
+.accounts-table .row-actions {
   display: flex;
   gap: 0.4rem;
 }
