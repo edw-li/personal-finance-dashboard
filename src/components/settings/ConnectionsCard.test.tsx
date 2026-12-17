@@ -93,7 +93,7 @@ describe('ConnectionsCard — the head (§11.1)', () => {
   it('names the missing variables and links to the guide when nothing is configured', async () => {
     vi.mocked(fetchConnections).mockResolvedValue(overview({
       providers: {
-        plaid: { configured: false, missing: ['PLAID_CLIENT_ID', 'PLAID_SECRET'] },
+        plaid: { configured: false, environment: 'production', items_used: 0, items_limit: 10, missing: ['PLAID_CLIENT_ID', 'PLAID_SECRET'] },
         snaptrade: { configured: false, missing: ['SNAPTRADE_CLIENT_ID', 'SNAPTRADE_CONSUMER_KEY'] },
       },
       connections: [],

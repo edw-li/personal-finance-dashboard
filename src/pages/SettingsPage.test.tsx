@@ -349,7 +349,7 @@ beforeEach(() => {
   vi.mocked(fetchHealth).mockResolvedValue({ checked_at: '2026-09-04T09:00:00+00:00', checks: [] })
   // Not set up on this server: the card settles into its one paragraph without a button or a banner.
   vi.mocked(fetchConnections).mockResolvedValue({
-    providers: { plaid: { configured: false, missing: ['PLAID_CLIENT_ID'] }, snaptrade: { configured: false, missing: [] } },
+    providers: { plaid: { configured: false, environment: 'production', items_used: 0, items_limit: 10, missing: ['PLAID_CLIENT_ID'] }, snaptrade: { configured: false, missing: [] } },
     auto_record: true, connections: [], coverage: [],
     counts: { accounts: 0, synced: 0, estimated: 0, rule: 0, manual: 0 },
     last_run: null, runs: [], next_run_at: null, scheduler_running: false,

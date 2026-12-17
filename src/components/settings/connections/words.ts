@@ -73,12 +73,14 @@ export function statusWords(login: ConnectionOut): { text: string; attention: bo
   return { text: 'Reading daily', attention: false }
 }
 
-/** "Consent ends {date}" when the bank's consent ends within 30 days, else null. */
+/** "Consent ends {date}" when the bank's consent ends within 30 days, "Consent ended {date}" once that
+ *  day is past, else null. */
 export function consentWords(login: ConnectionOut): string | null {
   const ends = localDateKey(login.consent_expires_at)
   if (ends === null) return null
-  if (daysBetween(todayIso(), ends) > 30) return null
-  return `Consent ends ${formatInstantDate(login.consent_expires_at)}`
+  const days = daysBetween(todayIso(), ends)
+  if (days > 30) return null
+  return `${days < 0 ? 'Consent ended' : 'Consent ends'} ${formatInstantDate(login.consent_expires_at)}`
 }
 
 /** "+$75.00" / "−$50.00": a monthly change, signed with a real minus. */
@@ -109,17 +111,18 @@ export function mechanismWords(row: CoverageRowOut): string {
   }
 }
 
-/** What a new Plaid login costs, said before the reader commits to one (§11.3). */
+/** What a new Plaid login costs, said before the reader commits to one (§11.3). The server always
+ *  sends both counts; there is no default to fall back on that could open a slot it does not have. */
 export function slotSentence(plaid: PlaidProviderOut): string {
-  const limit = plaid.items_limit ?? 10
-  const used = plaid.items_used ?? 0
+  const limit = plaid.items_limit
+  const used = plaid.items_used
   if (used >= limit) return `All ${limit} lifetime Plaid logins are used.`
   return `Uses 1 of your ${limit} lifetime Plaid logins. ${limit - used} left.`
 }
 
 /** True when no new Plaid login can be made. */
 export function plaidAtLimit(plaid: PlaidProviderOut): boolean {
-  return (plaid.items_used ?? 0) >= (plaid.items_limit ?? 10)
+  return plaid.items_used >= plaid.items_limit
 }
 
 /** The toast after **Read balances now** (§11.1). `logins` is the overview read after the run, so a

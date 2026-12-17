@@ -54,7 +54,9 @@ describe('whenWords', () => {
 
 describe('headSentence', () => {
   const overview = (overrides: Partial<ConnectionsOverviewOut>): ConnectionsOverviewOut => ({
-    providers: { plaid: { configured: true, missing: [] }, snaptrade: { configured: true, missing: [] } },
+    providers: {
+      plaid: { configured: true, environment: 'production', items_used: 3, items_limit: 10, missing: [] },
+      snaptrade: { configured: true, missing: [] } },
     auto_record: true,
     connections: [],
     coverage: [],
@@ -99,6 +101,12 @@ describe('statusWords and consentWords', () => {
     expect(consentWords(login({ consent_expires_at: at(2027, 2, 1, 12) }))).toBeNull()
     expect(consentWords(login())).toBeNull()
   })
+
+  it('says a consent end already past as ended, not as one to come', () => {
+    setServerToday('2027-01-10')
+    expect(consentWords(login({ consent_expires_at: at(2027, 1, 5, 12) }))).toBe('Consent ended Jan 5, 2027')
+    expect(consentWords(login({ consent_expires_at: at(2027, 1, 10, 12) }))).toBe('Consent ends Jan 10, 2027')
+  })
 })
 
 describe('mechanism and rule words', () => {
@@ -126,13 +134,13 @@ describe('mechanism and rule words', () => {
 
 describe('slotSentence', () => {
   it('names the slots left before the reader commits, and the limit when it is reached', () => {
-    expect(slotSentence({ configured: true, items_used: 3, items_limit: 10, missing: [] })).toBe(
+    expect(slotSentence({ configured: true, environment: 'production', items_used: 3, items_limit: 10, missing: [] })).toBe(
       'Uses 1 of your 10 lifetime Plaid logins. 7 left.',
     )
-    expect(slotSentence({ configured: true, items_used: 9, items_limit: 10, missing: [] })).toBe(
+    expect(slotSentence({ configured: true, environment: 'production', items_used: 9, items_limit: 10, missing: [] })).toBe(
       'Uses 1 of your 10 lifetime Plaid logins. 1 left.',
     )
-    expect(slotSentence({ configured: true, items_used: 10, items_limit: 10, missing: [] })).toBe(
+    expect(slotSentence({ configured: true, environment: 'production', items_used: 10, items_limit: 10, missing: [] })).toBe(
       'All 10 lifetime Plaid logins are used.',
     )
   })

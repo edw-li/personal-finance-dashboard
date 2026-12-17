@@ -23,10 +23,10 @@ export type RuleKind = 'carry_forward' | 'monthly_step'
 
 export interface PlaidProviderOut {
   configured: boolean
-  environment?: ConnectionEnvironment
-  /** Plaid logins of the production environment ever created here, removed ones included. */
-  items_used?: number
-  items_limit?: number
+  environment: ConnectionEnvironment
+  /** Plaid logins of the production environment ever created here, removed ones included. Always sent. */
+  items_used: number
+  items_limit: number
   missing: string[]
 }
 
@@ -162,7 +162,7 @@ export function fetchConnections(): Promise<ConnectionsOverviewOut> {
 export function createPlaidLinkToken(body: {
   mode: PlaidLinkMode
   connection_id?: number
-}): Promise<{ link_token: string; expiration: string }> {
+}): Promise<{ link_token: string; expiration: string | null }> {
   return api('/connections/plaid/link-token', { method: 'POST', body: JSON.stringify(body) })
 }
 
