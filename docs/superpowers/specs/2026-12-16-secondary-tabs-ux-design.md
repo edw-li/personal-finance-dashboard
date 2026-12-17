@@ -187,8 +187,8 @@ Lane `accounts`. Files: `src/pages/NetWorthPage.tsx`, `NetWorthPage.css`, `src/c
 
 - **Wide layout** (`@container page (min-width: 1100px)`): the Accounts tab is two columns,
   `minmax(0, 1.4fr) minmax(0, 1fr)`. The accounts card is the picker on the left. The chart card is the inspector
-  on the right, sticky under the page's sticky header (`top: calc(var(--sticky-inset, 0px) + .8rem)`). DOM order
-  is unchanged (chart first). The accounts list scrolls inside its card and the whole tab fits one screen at
+  on the right: it fills the row to the accounts card's height (its plot takes the spare height), and the list
+  scrolls inside its card, so the inspector stays in view. DOM order is unchanged (chart first). The accounts list scrolls inside its card and the whole tab fits one screen at
   1600×1000. No horizontal scroll in the table at any width in this layout: column widths are fixed, numeric
   headers wrap, the name column takes the rest.
 - **Narrow layout:** stacked as today, chart first.

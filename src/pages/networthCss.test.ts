@@ -23,13 +23,15 @@ function wide(): string {
 }
 
 describe('NetWorthPage.css — Accounts: one way to pick, one inspector (spec §2)', () => {
-  it('stands the picker left and the inspector right, sticky under the page header, when wide', () => {
+  it('stands the picker left and the inspector right, filling the row, when wide', () => {
     const block = wide()
     // The row stretches the drill card's slot (the card fills it: ChartCard `fill`), so the two cards
     // end on one line; the list card keeps its own height.
     expect(block).toContain('.networth-page .networth-accounts-tab { grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr); align-items: stretch; }')
     expect(block).toContain('.networth-page .networth-accounts-tab > .networth-accounts { grid-column: 1; grid-row: 1; align-self: start; }')
-    expect(block).toContain('.networth-page .networth-accounts-tab > .chart-card-slot { grid-column: 2; grid-row: 1; position: sticky; top: calc(var(--sticky-inset, 0px) + .8rem); }')
+    expect(block).toContain('.networth-page .networth-accounts-tab > .chart-card-slot { grid-column: 2; grid-row: 1; }')
+    // No sticky: a slot that fills its grid area has nowhere to travel (round 4).
+    expect(block).not.toContain('position: sticky')
   })
 
   it('hides "View comparison ↑" only when wide, where the chart never leaves the screen', () => {
