@@ -776,11 +776,14 @@ login is older than 72 hours. Its fix links to Settings › Integrations › Acc
 
 ### 13.2 Deploy
 
-One additive migration (§4.9), order-safe both ways: the old code never reads the new tables. The deploy backs
+One additive migration (§4.9): the old code never reads the new tables. The deploy backs
 up the database first (`pg_dump` to `~/backups/pre-connections-*.dump`), pulls, rebuilds, waits for the health
 check, and verifies: the alembic head, the six tables, `GET /connections` answering both providers as
-configured, the scheduler listing the new job, and the existing pages. Rollback is `git checkout 9b380012` and
-a rebuild; the new tables can stay (nothing reads them) or be dropped by the downgrade.
+configured, the scheduler listing the new job, and the existing pages. Rollback steps the schema back first
+(`alembic downgrade f12026120701`, run with the new image), then `git checkout 9b380012` and a rebuild: boot
+runs `alembic upgrade head`, and the old code stops on a database stamped with a revision it does not know
+(checked 2026-12-17 against a scratch database). The downgrade deletes every linked login, so once logins are
+linked the way back is a fix forward.
 
 ### 13.3 README
 

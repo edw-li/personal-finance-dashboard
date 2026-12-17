@@ -958,9 +958,9 @@ spot-check **/** (Overview), **/taxes** and **/settings**.
 > **Addendum (2026-12-17, account connections)**: one additive migration — `f12026121701`
 > (six tables: `connections`, `connection_accounts`, `connection_split_members`,
 > `balance_readings`, `account_rules`, `sync_months`), chained on `f12026120701` and applied at
-> boot like every other. Order-safe both ways: old code never reads the new tables; the downgrade
-> drops them, and with them the links and their spent Plaid slots, so prefer leaving them. None of
-> the six is exported or restored. Back up first, since the tables hold Plaid tokens that cost a
+> boot like every other. Old code never reads the new tables, but it cannot boot on a database
+> stamped with this revision (see Rollback below); the downgrade drops the six tables, and with
+> them the links and their spent Plaid slots. None of the six is exported or restored. Back up first, since the tables hold Plaid tokens that cost a
 > slot to re-issue: `pg_dump -Fc -h localhost -U finance finance >
 > ~/backups/pre-connections-$(date +%Y%m%d-%H%M).dump`. Add the provider keys to `.env` (Account
 > connections above) before the `up -d --build`; without them the app boots exactly as before and
@@ -969,8 +969,11 @@ spot-check **/** (Overview), **/taxes** and **/settings**.
 > `account read scheduled: '0 6 * * *' (America/Los_Angeles)`; Settings › Integrations › Account
 > connections shows both providers as set up; Data health lists a `connections` check; the
 > existing pages open as before. The daily read runs at 06:00 PT; a restart that spans it catches
-> up a few seconds after boot. Rollback: `git checkout 9b380012` and rebuild; the new tables can
-> stay, since nothing old reads them.
+> up a few seconds after boot. Rollback: step the schema back first, because boot runs
+> `alembic upgrade head` and the old code stops on a revision it does not know —
+> `docker compose -f docker-compose.prod.yml run --rm --no-deps backend alembic downgrade f12026120701`
+> with the new image still built — then `git checkout 9b380012` and rebuild. The downgrade deletes
+> every linked login, so once logins are linked prefer fixing forward.
 
 That restart re-reads `price_refresh_cron` (4.2). If it happens to span **13:10 PT**, the
 day's scheduled price refresh is skipped — the **Refresh prices** button recovers it. Run the
