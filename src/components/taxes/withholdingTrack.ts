@@ -94,8 +94,8 @@ export function trackGeometry({ liability, ytd, projected, harbor }: {
   return {
     segments: raw.filter((segment) => segment.grow > 0),
     liabilityTick: withheld > tax ? pct(tax) : null,
-    // Under 40% of the track the label would run off its left edge: it sits right of the tick.
-    harbor: harborPct === null ? null : { pct: harborPct, side: harborPct < 40 ? 'right' : 'left' },
+    // The label takes the roomier side of the tick: right of it in the first half of the track.
+    harbor: harborPct === null ? null : { pct: harborPct, side: harborPct < 50 ? 'right' : 'left' },
   }
 }
 

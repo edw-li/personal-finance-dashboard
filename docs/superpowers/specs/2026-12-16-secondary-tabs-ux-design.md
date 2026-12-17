@@ -79,7 +79,7 @@ h2  Will I owe? — 2026 (i)
   - **even:** two segments only.
   - **Safe-harbor tick** when `safe_harbor !== null`: at `effective_threshold` on the same scale (clamped to the
     track), with the label "Safe harbor (approx.) {effective_threshold} · ✓ covered" in `--positive`, or
-    "· not covered" in `--warn`. The label sits left of the tick; under 40% of the track it sits right of it.
+    "· not covered" in `--warn`. The label sits left of the tick; under 50% of the track it sits right of it.
     The full statutory sentence stays in the disclosure.
   - Segments and ticks are `aria-hidden`; the legend carries the figures.
 - **Legend:** "Withheld so far · {total.ytd}", "Projected for the year · {total.projected}" (with the

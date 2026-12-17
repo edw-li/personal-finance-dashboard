@@ -41,11 +41,13 @@ describe('trackGeometry (spec §1.2)', () => {
     expect(kinds(geometry)).toEqual([['sofar', 800], ['gap', 200]])
   })
 
-  it('sets the harbor label right of a tick in the first 40% of the track', () => {
-    expect(trackGeometry({ liability: '1000.00', ytd: '0', projected: '500.00', harbor: '390.00' })?.harbor)
-      .toEqual({ pct: 39, side: 'right' })
-    expect(trackGeometry({ liability: '1000.00', ytd: '0', projected: '500.00', harbor: '400.00' })?.harbor)
-      .toEqual({ pct: 40, side: 'left' })
+  // The roomier side of the tick: right of it in the first half of the track, left of it from the
+  // middle on (spec §1.2, as amended after the browser pass).
+  it('sets the harbor label right of a tick in the first half of the track', () => {
+    expect(trackGeometry({ liability: '1000.00', ytd: '0', projected: '500.00', harbor: '490.00' })?.harbor)
+      .toEqual({ pct: 49, side: 'right' })
+    expect(trackGeometry({ liability: '1000.00', ytd: '0', projected: '500.00', harbor: '500.00' })?.harbor)
+      .toEqual({ pct: 50, side: 'left' })
   })
 
   it('clamps every position to the track', () => {

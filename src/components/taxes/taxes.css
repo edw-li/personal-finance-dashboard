@@ -752,7 +752,7 @@ form.bracket-person {
 
 /* The year's tax as one track: solid = withheld so far, dim = still to come (the pace-meter
    grammar), outlined = what filing settles, green = withholding past the liability. A tick marks
-   the safe harbor; its label sits above it, left of it unless the tick is in the first 40%. */
+   the safe harbor; its label sits above it, left of it unless the tick is in the first half. */
 .wio-track { margin: .9rem 0 0; }
 .wio-barline { position: relative; }
 .wio-track .tax-breakdown-bar { height: .7rem; overflow: visible; background: transparent; gap: 2px; }
