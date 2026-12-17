@@ -198,8 +198,8 @@
 }
 
 /* Panel-scoped, like roster.css and categories.css: the row buttons' size here, and the is-editing
-   class's ground, reach these tables only. The actions cells themselves are real table cells: RowActions lays their buttons
-   out (2026-12-16 secondary tabs UX spec §3.1). */
+   class's ground, reach these tables only. The actions cells themselves are real table cells:
+   RowActions lays their buttons out (2026-12-16 secondary tabs UX spec §3.1). */
 .accounts-table .row-actions .button,
 .category-table .row-actions .button {
   padding: 0.3rem 0.6rem;

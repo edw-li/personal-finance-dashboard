@@ -48,7 +48,7 @@ describe('CreditCardsPage.css — the word-box rule, the page’s and its two Ma
 })
 
 describe('CreditCardsPage.css — the roster’s menu is the shared RowActions menu (2026-12-16 secondary tabs UX spec §3.2)', () => {
-  it('keeps nothing of the roster’s own popover, and gives a finger tall buttons but leaves the kebab its square', () => {
+  it('keeps nothing of the roster’s own popover, and gives a finger a tall Edit, whose height the kebab then takes (rowActions.css)', () => {
     expect(PAGE).not.toMatch(/roster-more|roster-popover|roster-actions|categories-actions/)
     expect(flat(PAGE)).toContain(
       '.data-table:is(.roster-table, .categories-table) td.row-actions .button:not(.row-action-more) { min-height: 2.5rem; }',

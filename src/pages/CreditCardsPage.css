@@ -66,6 +66,6 @@
   }
   .data-table.categories-table td.num { grid-column: 2 / -1; }
   .data-table:is(.roster-table, .categories-table) td.row-actions { grid-column: 2 / -1; }
-  /* A finger's height for the row's buttons; the kebab keeps its square (rowActions.css). */
+  /* A finger's height for the row's Edit; the kebab stretches to Edit's height (rowActions.css). */
   .data-table:is(.roster-table, .categories-table) td.row-actions .button:not(.row-action-more) { min-height: 2.5rem; }
 }
