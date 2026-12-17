@@ -24,6 +24,11 @@ function typeWords(external: ConnectionAccountOut): string {
   return (external.subtype ?? external.kind).replace(/_/g, ' ')
 }
 
+/** The row's kebab, which stays on screen when its menu closes; the item itself if there is none. */
+function kebabOf(item: HTMLElement): HTMLElement {
+  return item.closest('.row-actions-group')?.querySelector<HTMLElement>('[data-row-more]') ?? item
+}
+
 /**
  * The logins (2026-12-17 account connections spec §11.2): one row group per login — the institution,
  * its provider, whose login, its status and its last read, with Reconnect and Remove — and under it
@@ -167,7 +172,9 @@ export default function LoginsTable({
                         className="button"
                         aria-label={`Remove ${login.institution_name}`}
                         inert={locked}
-                        onClick={(event) => void remove(login, event.currentTarget)}
+                        // The menu hides its items before this runs, so the question is asked beside the
+                        // row's kebab, which stays on screen and takes the caret back (as CoverageTable's).
+                        onClick={(event) => void remove(login, kebabOf(event.currentTarget))}
                       >
                         Remove
                       </BusyButton>

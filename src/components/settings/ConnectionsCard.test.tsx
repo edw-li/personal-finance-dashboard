@@ -272,6 +272,20 @@ describe('ConnectionsCard — the logins (§11.2)', () => {
     expect(await screen.findByText('the request timed out')).toBeTruthy()
     expect(await screen.findByText('No logins yet. Add one to start reading balances.')).toBeTruthy()
   })
+
+  it('asks about Remove beside the row’s kebab, which is on screen, and hands the caret back to it', async () => {
+    mount()
+    const remove = await screen.findByRole('button', { name: 'Remove Example Bank' })
+    const kebab = remove.closest('.row-actions-group')?.querySelector<HTMLElement>('[data-row-more]') as HTMLElement
+    expect(kebab).toBeTruthy()
+    kebab.focus()
+    fireEvent.click(remove)
+    expect(await screen.findByText('Remove the Example Bank login?')).toBeTruthy()
+    fireEvent.keyDown(window, { key: 'Escape' })
+    await waitFor(() => expect(screen.queryByText('Remove the Example Bank login?')).toBeNull())
+    expect(document.activeElement).toBe(kebab)
+    expect(removeConnection).not.toHaveBeenCalled()
+  })
 })
 
 describe('ConnectionsCard — how each account updates (§11.4)', () => {
