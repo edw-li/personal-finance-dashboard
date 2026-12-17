@@ -1,7 +1,7 @@
 import type { MonthProposal, ProposalRow, ProposalSource, ProposalSummary } from '../../api/monthProposal'
 import { canonicalAmount, isAmount, quantize } from '../../utils/amount'
 import { addMonths } from '../../utils/months'
-import { dayOf } from './monthlyCopy'
+import { dayOf, monthNameOf } from './monthlyCopy'
 
 // Where each balance came from (account connections spec §12): the pure half of the Balances step's
 // prefill, source marks, summary line and "Use the readings". The page keeps the state; this module
@@ -127,6 +127,9 @@ export function differsSentence(count: number): string {
     : `${count} accounts have a newer reading than what is entered.`
 }
 
-export function recordedSentence(day: string): string {
-  return `Recorded automatically on ${dayOf(day)}. Check the figures, then confirm.`
+/** The job's note on a month it recorded (spec §12.3). It names the action that marks the month
+ *  reviewed — the Review step's close — so it stays true after the reader edits a figure: the
+ *  machine never certifies (spec §3.1). */
+export function recordedSentence(day: string, month: string): string {
+  return `Recorded automatically on ${dayOf(day)}. It counts as reviewed only once you choose Save and close ${monthNameOf(month)} on the Review step.`
 }

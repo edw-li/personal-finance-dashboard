@@ -174,7 +174,9 @@ describe('the step’s sentences (spec §12.3)', () => {
     expect(differsSentence(1)).toBe('1 account has a newer reading than what is entered.')
   })
 
-  it('says once that the job recorded the month', () => {
-    expect(recordedSentence('2027-01-01')).toBe('Recorded automatically on Jan 1. Check the figures, then confirm.')
+  it('says once that the job recorded the month, and names the action that marks it reviewed', () => {
+    expect(recordedSentence('2027-01-02', '2027-01-01')).toBe(
+      'Recorded automatically on Jan 2. It counts as reviewed only once you choose Save and close January on the Review step.',
+    )
   })
 })

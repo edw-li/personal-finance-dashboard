@@ -497,6 +497,22 @@ describe('the summary line and Use the readings (spec §12.3)', () => {
     expect(screen.queryByRole('button', { name: 'Use the readings' })).toBeNull()
   })
 
+  it('says nothing about sources over a stored month the reader typed: its figures were neither read nor carried', async () => {
+    withAugustStored(JULY)
+    renderPage()
+    // The proposal has landed: the carried row's note is on screen.
+    await screen.findAllByText('No reading yet from Example Brokerage')
+    expect(card().querySelector('.entry-sources')).toBeNull()
+    expect(screen.queryByText(/read from your accounts/)).toBeNull()
+  })
+
+  it('counts the sources over a stored month the job recorded', async () => {
+    withAugustStored(JULY)
+    vi.mocked(getMonthProposal).mockResolvedValue(proposal({ recorded_automatically: true }))
+    renderPage()
+    expect(await screen.findByText('1 read from your accounts, 2 estimated, 1 by rule, 1 carried from Jul 1.')).toBeTruthy()
+  })
+
   it('offers the newer readings on a month that has a snapshot, and fills them as typing would, saving nothing', async () => {
     withAugustStored([
       { account_id: 1, balance: '1200.00' },
@@ -538,7 +554,7 @@ describe('the summary line and Use the readings (spec §12.3)', () => {
       summary: { synced: 1, estimated: 2, rule: 1, carried: 1, none: 0, differs: 1 },
     }))
     const first = renderPage()
-    await screen.findByText(/read from your accounts/)
+    await screen.findAllByText('No reading yet from Example Brokerage')
     expect(screen.queryByText(/newer reading/)).toBeNull()
     expect(screen.queryByRole('button', { name: 'Use the readings' })).toBeNull()
     first.unmount()
@@ -562,8 +578,14 @@ describe('the summary line and Use the readings (spec §12.3)', () => {
   it('says once that the job recorded the month', async () => {
     withAugustStored(JULY)
     vi.mocked(getMonthProposal).mockResolvedValue(proposal({ recorded_automatically: true }))
-    renderPage()
-    expect(await screen.findByText('Recorded automatically on Aug 2. Check the figures, then confirm.')).toBeTruthy()
+    const page = renderPage()
+    expect(await screen.findByText(
+      'Recorded automatically on Aug 2. It counts as reviewed only once you choose Save and close August on the Review step.',
+    )).toBeTruthy()
+    page.unmount()
+    // The control it names is the Review step's own, by that name.
+    renderPage('/update?month=2026-08-01&step=review')
+    expect(await screen.findByRole('button', { name: 'Save and close August' })).toBeTruthy()
   })
 
   it('never says so for a month that has no snapshot', async () => {

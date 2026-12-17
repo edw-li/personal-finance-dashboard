@@ -1684,6 +1684,12 @@ function MonthlyUpdateWizard() {
     ? readingsToUse(sources, balances, new Set(accounts.filter((a) => !isReadOnlyRow(a)).map((a) => a.id)))
     : {}
   const readingCount = Object.keys(readingFills).length
+  // §12.3's count of sources describes figures the proposal put there: a month with no snapshot yet
+  // (its boxes were seeded from it) or one the job recorded. Over a month the reader typed, or closed
+  // after typing, "N read" or "N carried" would describe figures that were neither.
+  const summaryLine = sources !== null && (!monthExisted || sources.recorded_automatically)
+    ? summarySentence(sources.summary, month)
+    : null
 
   // Live subtotal + its prior twin for ANY row set (components excluded, exactly like net
   // worth) — one helper now serves the per-group rows and the per-owner section above them.
@@ -1943,13 +1949,13 @@ function MonthlyUpdateWizard() {
               </p>
             )}
             {/* Where the figures came from (2026-12-17 account connections spec §12.3): one line
-                while a proposal is active, the job's note on a month it recorded, and the one bulk
-                action. Additions only — nothing above or below moves for them. */}
-            {sources !== null && summarySentence(sources.summary, month) !== null && (
-              <p className="entry-sources">{summarySentence(sources.summary, month)}</p>
-            )}
+                where it is true — a month with no snapshot, whose boxes the proposal seeded, or one
+                the job recorded; never over figures the reader typed (review finding 7) — the job's
+                note on a month it recorded, and the one bulk action. Additions only — nothing above
+                or below moves for them. */}
+            {summaryLine !== null && <p className="entry-sources">{summaryLine}</p>}
             {sources !== null && sources.recorded_automatically && monthExisted && !monthClosed && (
-              <p className="part-note">{recordedSentence(balancesMeta.recorded_on ?? month)}</p>
+              <p className="part-note">{recordedSentence(balancesMeta.recorded_on ?? month, month)}</p>
             )}
             {readingCount > 0 && (
               <div className="part-note entry-readings">

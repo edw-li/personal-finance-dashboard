@@ -808,14 +808,18 @@ row that was expected to be read is visible. Colour never carries the meaning al
 ### 12.3 Summary and the one bulk action
 
 Above the table, one line when the proposal is active: "29 read from your accounts, 7 estimated, 2 by rule, 3
-carried from Dec 1." When the month has a snapshot and `summary.differs` is above zero: "5 accounts have a
+carried from Dec 1." It is shown only where it describes the figures: on a month with no snapshot yet (its boxes
+were seeded from the proposal) or on one the job recorded (`recorded_automatically`), never over a month whose
+stored figures the reader typed. When the month has a snapshot and `summary.differs` is above zero: "5 accounts have a
 newer reading than what is entered." and **Use the readings**. It fills those rows' boxes (a draft, exactly as
 if typed: dirty state, derived parents, Δ column and the save all behave as for typing) and saves nothing by
 itself. Only synced and estimated rows are offered: a rule seeds a month that has no figure yet and never
 argues with a stored one. A closed month offers nothing, because its figures were confirmed.
 
 When the job recorded the month (`recorded_automatically`) and the month is not closed, the step says so
-once: "Recorded automatically on Jan 1. Check the figures, then confirm."
+once: "Recorded automatically on Jan 1. It counts as reviewed only once you choose Save and close January on the
+Review step." (It names the Review step's close, the action that marks the month reviewed, so it stays true after
+the reader edits a figure.)
 
 ### 12.4 What does not change
 
