@@ -24,6 +24,7 @@ from app.models import (
     SpendingSyncMonth,
 )
 from app.services.snapshot import EXCLUDED_TABLES, EXPORTED_TABLES
+from tests import spending_feed_factories as factories
 
 SPENDING_TABLES = {
     "bank_transactions",
@@ -386,3 +387,60 @@ async def test_a_spending_switch_needs_its_account(db):
     with pytest.raises(IntegrityError):
         await db.commit()
     await db.rollback()
+
+
+# ── the factories later lanes build on (tests/spending_feed_factories.py) ─────────────
+
+
+@pytest.mark.parametrize(
+    ("pfc", "primary"),
+    [
+        ("FOOD_AND_DRINK_GROCERIES", "FOOD_AND_DRINK"),
+        ("TRANSFER_IN_ACCOUNT_TRANSFER", "TRANSFER_IN"),
+        ("TRANSFER_OUT_SAVINGS", "TRANSFER_OUT"),
+        ("INCOME_SALARY", "INCOME"),
+        ("LOAN_PAYMENTS_CREDIT_CARD_PAYMENT", "LOAN_PAYMENTS"),
+        ("GOVERNMENT_AND_NON_PROFIT_DONATIONS", "GOVERNMENT_AND_NON_PROFIT"),
+        ("OTHER_OTHER", "OTHER"),
+        ("MYSTERY_CODE", "MYSTERY"),
+    ],
+)
+def test_primary_of_reads_the_longest_primary_that_fits(pfc, primary):
+    assert factories.primary_of(pfc) == primary
+
+
+async def test_categories_are_appended_in_order_and_the_first_person_is_primary(db):
+    groceries = await factories.category(db, "Groceries")
+    dining = await factories.category(db, "Dining", active=False)
+    taxes = await factories.category(db, "Income Tax", kind="tax")
+    assert [c.sort_order for c in (groceries, dining, taxes)] == [0, 1, 2]
+    assert (dining.is_active, taxes.kind, taxes.slug) == (False, "tax", "income-tax")
+    alex = await factories.person(db, "Alex")
+    sam = await factories.person(db, "Sam")
+    assert (alex.is_primary, sam.is_primary) == (True, False)
+
+
+async def test_bank_txn_by_feed_and_by_hand(db):
+    login = await _login(db)
+    checking = await _external(db, login)
+    first = await factories.bank_txn(db, checking, spent_on=date(2026, 11, 3), amount="12.50")
+    second = await factories.bank_txn(db, checking, spent_on=date(2026, 11, 3), amount="-4")
+    assert first.external_id and second.external_id and first.external_id != second.external_id
+    assert first.posted_on == date(2026, 11, 3) and first.amount == Decimal("12.50")
+    assert first.decided_at is None
+    by_hand = await factories.bank_txn(
+        db,
+        spent_on=date(2026, 11, 4),
+        amount=Decimal("30.00"),
+        description="Farmers market cash",
+        merchant=None,
+        decision="category",
+        decision_category_id=7,
+    )
+    assert (by_hand.connection_account_id, by_hand.external_id) == (None, None)
+    assert by_hand.decided_at is not None
+    row = await factories.map_row(db, "FOOD_AND_DRINK_GROCERIES", target=None)
+    assert (row.primary, row.chosen_by) == ("FOOD_AND_DRINK", "suggested")
+    switch = await factories.counts(db, checking, False)
+    assert switch.counts is False
+    await db.commit()
