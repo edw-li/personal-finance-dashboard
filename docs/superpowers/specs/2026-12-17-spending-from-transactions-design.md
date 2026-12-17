@@ -331,7 +331,11 @@ class Placement:
 first that applies:
 
 1. **The account does not count** (`counts` false; §6.1) → `not_counted`, how `account`. A transaction added by
-   hand has no account and always counts.
+   hand has no account and always counts. Such a transaction stays stored but is nobody's to place: the store's
+   readers (`placed_month`, `placed_all`) leave it out, so it is in no list, no count and no sum (§7, §9.1,
+   §9.4, §9.6) until the reader turns its account's switch on, which brings every stored one back. A
+   mortgage's own ledger or a savings account's sweeps would otherwise bury the few transactions that need the
+   reader under hundreds that never can.
 2. **Not US dollars** (`currency` not null and not `USD`) → `not_counted`, how `currency`. A figure in another
    currency cannot be added to dollar totals; the reader adds the dollar amount by hand.
 3. **The reader's decision**, when its category (if any) still exists → how `you`.
@@ -455,8 +459,8 @@ class SpendingProposal:
     take_home: TakeHome
     unplaced_count: int
     unplaced_value: Decimal              # sum of amount over transactions that need the reader
-    not_counted: int
-    transactions: int                    # all of the month's transactions
+    not_counted: int                     # placed not counted: a rule, the list, the reader, or not dollars
+    transactions: int                    # the month's transactions on accounts that count, and those by hand
     accounts: int                        # distinct counting accounts with a transaction in M
     waiting: list[str]                   # §7.2: why the month is not yet whole, one sentence each
 ```
@@ -599,9 +603,14 @@ The Connections page's Spending card in one read.
   as spaces, sentence case ("Rent and utilities · Gas and electricity"); `primary_label` is the first half.
   The list is ordered by primary, then by detailed code.
 - A rule's `label` is the stored one, or its pattern when none was stored.
-- `transactions` on a list row or a rule is how many stored transactions it currently places.
-- `counts.unplaced` is over all stored transactions; `unplaced_months` names the months that hold them,
-  newest first, at most 24.
+- `transactions` on a rule is how many stored transactions it currently places. On a list row it is how many
+  carry its code and are the list's to answer for: those it places, and, for a row set to ask each time, those
+  it leaves waiting for the reader (so the row says how many it holds up). One the reader or a rule placed is
+  not the list's.
+- `counts.transactions` and `counts.unplaced` are over the stored transactions of accounts that count and
+  those added by hand (§6 step 1); `unplaced_months` names the months that hold the unplaced ones, newest
+  first, at most 24. An account's own `transactions`, `oldest_on` and `newest_on` are of everything stored
+  under it, counting or not: that is how the reader sees what turning its switch on would bring in.
 
 ### 9.2 Settings
 
@@ -656,6 +665,8 @@ placements. Newest first, then by id. `limit` is 1 to 500.
 
 `counts` ignores every filter but the month (they are the tabs' numbers); `total` is the filtered count.
 `first_month` and `last_month` bound the months that have any transaction (both null when none is stored).
+A transaction on an account that does not count is not listed and is in none of these numbers (§6 step 1);
+`not_counted` is those the reader, a rule or the list placed as not counted, and those not in US dollars.
 `plaid_category` is null for one added by hand. `placement.rule_label` is the placing rule's label (or its
 pattern when it has none), null unless a rule placed the transaction.
 `rule_offer` is the rule the reader could make from this transaction: by merchant when it has one, else by
@@ -868,7 +879,8 @@ both this dialog and the Spending page use:
   only when the reader has decided this one, **Back to automatic**. Under the select, quietly, how it was
   placed: "You chose this", "Your rule for Example Market", "Plaid calls it Groceries", "Plaid calls it
   Groceries (suggested match)", "Its account is not counted", "Not in US dollars", or, in the attention tone,
-  "Needs a category". A transaction from an account that does not count, or not in dollars, has no select.
+  "Needs a category". A transaction not in dollars has no select. (One from an account that does not count is
+  not listed at all, §9.4; the words "Its account is not counted" remain for an answer that names one.)
 - After the reader places a transaction that offers a rule, a line appears under that row until the dialog
   closes or the row is changed again: "Always put Example Market in Groceries?" and **Always**. Pressing it
   saves the rule and says how many others moved ("Moved 6 other Example Market transactions.").

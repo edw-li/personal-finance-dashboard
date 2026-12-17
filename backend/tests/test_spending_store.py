@@ -19,6 +19,7 @@ from app.models import (
     SpendingCategory,
     SpendingSyncMonth,
 )
+from app.services.connections.feed_accounts import set_counts
 from app.services.connections.placing import Placement
 from app.services.connections.spending_store import (
     as_txn,
@@ -266,6 +267,70 @@ async def test_placed_all_leaves_out_the_other_plaid_environments_rows(db):
     ids = {row.id for row, _ in await placed_all(db, await load_context(db))}
     assert ids == {by_hand.id, on_gone.id}
     assert elsewhere.id not in ids
+
+
+async def test_rows_on_an_account_that_does_not_count_are_left_out_until_it_does(db):
+    """A savings account's sweeps and a switched-off card's purchases are stored but neither
+    listed nor counted; turning a switch on brings its rows back, and off takes them away."""
+    groceries, _, _, bank, checking, card = await household(db)
+    savings = await external(db, bank, "s-1", name="Rainy Day Savings")
+    savings.subtype = "savings"
+    await counts(db, card, False)
+    kept = await bank_txn(db, checking, spent_on=date(2026, 11, 2), amount="1.00")
+    swept = await bank_txn(db, savings, spent_on=date(2026, 11, 3), amount="500.00")
+    on_card = await bank_txn(db, card, spent_on=date(2026, 11, 4), amount="30.00")
+    # The reader's own decision on a row does not make its account count.
+    decided = await bank_txn(
+        db,
+        card,
+        spent_on=date(2026, 11, 5),
+        amount="40.00",
+        decision="category",
+        decision_category_id=groceries.id,
+    )
+    by_hand = await bank_txn(db, spent_on=date(2026, 11, 6), amount="5.00", merchant=None)
+    await db.commit()
+
+    ctx = await load_context(db)
+    assert {row.id for row, _ in await placed_month(db, ctx, NOV)} == {kept.id, by_hand.id}
+    assert {row.id for row, _ in await placed_all(db, ctx)} == {kept.id, by_hand.id}
+    assert all(p.how != "account" for _, p in await placed_all(db, ctx))
+    # Stored all the same: place_row still says why each is out.
+    assert place_row(ctx, swept) == Placement("not_counted", None, None, "account")
+    assert place_row(ctx, decided) == Placement("not_counted", None, None, "account")
+
+    await set_counts(db, savings.id, True)
+    await set_counts(db, card.id, None)
+    await db.commit()
+    ctx = await load_context(db)
+    everything = {kept.id, swept.id, on_card.id, decided.id, by_hand.id}
+    assert {row.id for row, _ in await placed_month(db, ctx, NOV)} == everything
+    by_id = {row.id: p for row, p in await placed_all(db, ctx)}
+    assert set(by_id) == everything
+    assert by_id[decided.id] == Placement("category", groceries.id, None, "you")
+
+    await set_counts(db, checking.id, False)
+    await db.commit()
+    ctx = await load_context(db)
+    assert kept.id not in {row.id for row, _ in await placed_month(db, ctx, NOV)}
+
+
+async def test_the_proposal_never_counts_a_row_on_an_account_that_does_not_count(db):
+    groceries, _, _, bank, checking, card = await household(db)
+    await counts(db, card, False)
+    await bank_txn(db, checking, spent_on=date(2026, 11, 2), amount="12.00")
+    await bank_txn(db, card, spent_on=date(2026, 11, 4), amount="300.00")
+    await db.commit()
+
+    month = await month_of(db)
+
+    assert month.proposal.active is True
+    assert [(line.category_id, line.value, line.count) for line in month.proposal.lines] == [
+        (groceries.id, D("12.00"), 1)
+    ]
+    # Neither a transaction of the month nor one "not counted": it is not the month's at all.
+    assert (month.proposal.transactions, month.proposal.not_counted) == (1, 0)
+    assert month.proposal.accounts == 1
 
 
 # --- feeds ---------------------------------------------------------------------------------

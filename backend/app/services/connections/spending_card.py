@@ -78,12 +78,14 @@ def _month_of(day: date) -> date:
 
 
 def _by_list_row(placed: Placed) -> Counter[str]:
-    """How many transactions each category-list row places now: those the list placed (as the
-    reader chose it or as suggested), by their detailed code."""
+    """How many transactions each category-list row answers for now, by their detailed code:
+    those the list placed (as the reader chose it or as suggested) and those it leaves for the
+    reader (a row set to ask each time still says how many are waiting on it). One the reader
+    or a rule placed is not the list's."""
     return Counter(
         row.pfc_detailed
         for row, placement in placed
-        if placement.how in ("list", "suggested") and row.pfc_detailed is not None
+        if placement.how in ("list", "suggested", "none") and row.pfc_detailed is not None
     )
 
 

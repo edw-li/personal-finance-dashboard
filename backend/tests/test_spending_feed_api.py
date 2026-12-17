@@ -210,7 +210,8 @@ async def test_the_card_answers_the_contract(auth_client, db, plaid):
         pfc_primary="OTHER",
         pfc_detailed="OTHER_OTHER",
     )
-    # An account that does not count, and the reader's own decision: neither is the list's.
+    # An account that does not count (its row is left out of every count but the account's
+    # own), and the reader's own decision: neither is the list's.
     await bank_txn(db, savings, spent_on=date(2026, 9, 1), amount="5.00")
     await bank_txn(
         db,
@@ -330,7 +331,8 @@ async def test_the_card_answers_the_contract(auth_client, db, plaid):
             "target": None,
             "category_id": None,
             "chosen_by": "suggested",
-            "transactions": 0,
+            # A row that asks each time says how many transactions are waiting on it.
+            "transactions": 1,
         },
     ]
     assert body["rules"] == [
@@ -355,8 +357,10 @@ async def test_the_card_answers_the_contract(auth_client, db, plaid):
             "transactions": 1,
         },
     ]
+    # Nine of the ten stored: the savings account's one is on an account that does not count
+    # (its own row above still says it holds one).
     assert body["counts"] == {
-        "transactions": 10,
+        "transactions": 9,
         "unplaced": 2,
         "unplaced_months": ["2026-12-01", "2026-10-01"],
     }
@@ -368,8 +372,10 @@ async def test_the_card_lists_only_live_plaid_logins_of_this_environment(auth_cl
     await feed(db, bank)
     removed = await login(db, "item-2", institution="Example Credit Union", status="removed")
     removed_account = await external(db, removed, "r-1")
+    removed_account.subtype = "checking"  # an account that counts, on a login now removed
     sandbox = await login(db, "item-3", environment="sandbox", institution="Example Sandbox")
     sandbox_account = await external(db, sandbox, "x-1")
+    sandbox_account.subtype = "checking"
     await feed(db, sandbox)
     brokerage = await login(db, "auth-1", provider="snaptrade", institution="Example Brokerage")
     await external(db, brokerage, "b-1", kind="investment")
@@ -575,9 +581,9 @@ async def test_the_category_list_row_is_set_and_becomes_the_readers(auth_client,
     body = (await auth_client.put(url, json={"target": "not_counted", "category_id": None})).json()
     assert (body["target"], body["category_id"], body["transactions"]) == ("not_counted", None, 1)
 
-    # Ask me each time: the row places nothing, and its transaction waits for the reader.
+    # Ask me each time: the row places nothing, and still counts the transaction waiting on it.
     body = (await auth_client.put(url, json={"target": None, "category_id": None})).json()
-    assert (body["target"], body["chosen_by"], body["transactions"]) == (None, "you", 0)
+    assert (body["target"], body["chosen_by"], body["transactions"]) == (None, "you", 1)
     assert (await auth_client.get(BASE)).json()["counts"]["unplaced"] == 1
 
     body = (await auth_client.put(url, json={"target": "take_home"})).json()

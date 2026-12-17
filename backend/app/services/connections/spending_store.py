@@ -20,7 +20,7 @@ a row the start-of-read prune has not reached yet places as it will once pruned.
 nothing here writes or commits.
 """
 
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
@@ -187,7 +187,8 @@ async def placed_month(
     db: AsyncSession, ctx: PlacingContext, month: date
 ) -> list[tuple[BankTransaction, Placement]]:
     """Every stored transaction of these books whose `spent_on` falls in `month`, with its
-    placement, oldest first (a Plaid login of the other environment's rows left out)."""
+    placement, oldest first (a Plaid login of the other environment's rows left out, and rows
+    on an account that does not count: see `_counting`)."""
     month = month.replace(day=1)
     rows = (
         await db.execute(
@@ -200,14 +201,27 @@ async def placed_month(
             .order_by(BankTransaction.spent_on, BankTransaction.id)
         )
     ).scalars()
-    return [(row, place_row(ctx, row)) for row in rows]
+    return _counting(ctx, rows)
+
+
+def _counting(
+    ctx: PlacingContext, rows: Iterable[BankTransaction]
+) -> list[tuple[BankTransaction, Placement]]:
+    """Rows with their placements, without those on an account that does not count.
+
+    A mortgage's own ledger or a savings account's sweeps are not the reader's spending
+    traffic: the Connections card says which accounts count and how much each has read, and
+    listing or counting those rows would bury the few that need the reader under hundreds that
+    never can. They stay stored, so turning an account's switch on brings them back."""
+    placed = ((row, place_row(ctx, row)) for row in rows)
+    return [(row, placement) for row, placement in placed if placement.how != "account"]
 
 
 async def placed_all(
     db: AsyncSession, ctx: PlacingContext
 ) -> list[tuple[BankTransaction, Placement]]:
     """Every stored transaction of these books with its placement, oldest first (a Plaid login
-    of the other environment's rows left out)."""
+    of the other environment's rows left out, and rows on an account that does not count)."""
     rows = (
         await db.execute(
             select(BankTransaction)
@@ -215,7 +229,7 @@ async def placed_all(
             .order_by(BankTransaction.spent_on, BankTransaction.id)
         )
     ).scalars()
-    return [(row, place_row(ctx, row)) for row in rows]
+    return _counting(ctx, rows)
 
 
 async def feed_facts(db: AsyncSession) -> list[FeedFact]:

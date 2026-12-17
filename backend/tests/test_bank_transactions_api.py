@@ -471,14 +471,22 @@ async def test_each_state_filters_and_counts_ignore_it(auth_client, db, home, st
     assert page["counts"] == {"all": 4, "unplaced": 1, "not_counted": 1, "counted": 2}
 
 
-async def test_an_account_that_does_not_count_is_not_counted(auth_client, db, home):
+async def test_an_account_that_does_not_count_is_not_listed_until_it_does(auth_client, db, home):
     savings = await external(db, home.bank, "s-1", name="Rainy Day Savings")
     savings.subtype = "savings"
     row = await grocery(db, savings, date(2026, 11, 3))
     await db.commit()
-    page = await listing(auth_client, month=NOV, state="not_counted")
+    # Its rows are neither listed nor counted: they are not the reader's spending traffic, and
+    # the Connections card is where the account's switch and its numbers are.
+    page = await listing(auth_client, month=NOV)
+    assert ids(page) == []
+    assert page["counts"] == {"all": 0, "unplaced": 0, "not_counted": 0, "counted": 0}
+    # They stay stored: the switch brings them back.
+    await counts(db, savings, True)
+    await db.commit()
+    page = await listing(auth_client, month=NOV)
     assert ids(page) == [row.id]
-    assert page["items"][0]["placement"]["how"] == "account"
+    assert page["items"][0]["placement"]["how"] == "suggested"
 
 
 async def test_category_id_filters_on_the_placed_category_whoever_placed_it(auth_client, db, home):
