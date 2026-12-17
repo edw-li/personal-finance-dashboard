@@ -163,7 +163,8 @@ describe('LocalSectionNav badges (2026-12-16 secondary tabs §5)', () => {
     expect(badge.getAttribute('aria-hidden')).toBe('true')
     expect(screen.getByRole('tab', { name: 'Inputs', description: '3 inputs differ from your records' })).toBe(tab)
     const description = document.getElementById(tab.getAttribute('aria-describedby') ?? '') as HTMLElement
-    expect(description.className).toBe('visually-hidden')
+    // Hidden from browse mode, still the tab's description (above).
+    expect(description.hidden).toBe(true)
     // Outside the tab: its text is not part of the name, and the strip's first child stays the tablist.
     expect(tab.contains(description)).toBe(false)
     expect(screen.getByRole('navigation', { name: 'Page views' }).children[0].getAttribute('role')).toBe('tablist')
@@ -177,8 +178,15 @@ describe('LocalSectionNav badges (2026-12-16 secondary tabs §5)', () => {
     cleanup()
     render(<MemoryRouter><Badged /></MemoryRouter>)
     expect(document.querySelector('.local-section-badge')).toBeNull()
-    expect(document.querySelector('.local-section-nav .visually-hidden')).toBeNull()
+    expect(document.querySelector('.local-section-nav [hidden]')).toBeNull()
     expect(screen.getByRole('tab', { name: 'Inputs' }).hasAttribute('aria-describedby')).toBe(false)
+  })
+
+  it('draws nothing for a badge with no words', () => {
+    render(<MemoryRouter><Badged badges={{ inputs: { text: '', tone: 'warn', description: 'Nothing to say' } }} /></MemoryRouter>)
+    const tab = screen.getByRole('tab', { name: 'Inputs' })
+    expect(tab.querySelector('.local-section-badge')).toBeNull()
+    expect(tab.hasAttribute('aria-describedby')).toBe(false)
   })
 
   it('marks the tone, info by default', () => {

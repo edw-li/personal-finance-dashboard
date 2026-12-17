@@ -184,10 +184,17 @@ export function LocalSectionNav<T extends string>({ state, label, onChange, trai
   badges?: Partial<Record<T, LocalBadge>>
 }) {
   const change = onChange ?? state.setSection
-  const badgeOf = (id: T): LocalBadge | undefined => badges?.[id]
+  // A badge with no words is no badge: nothing drawn, nothing described.
+  const badgeOf = (id: T): LocalBadge | undefined => {
+    const badge = badges?.[id]
+    return badge !== undefined && badge.text !== '' ? badge : undefined
+  }
   // A badge landing, changing or leaving moves the tabs after it without resizing the tablist, so
   // no ResizeObserver hears it: the placement effect re-runs on this key instead.
-  const badgeKey = state.sections.map((item) => badgeOf(item.id)?.text ?? '').join('\u0000')
+  const badgeKey = state.sections.map((item) => {
+    const badge = badgeOf(item.id)
+    return badge ? `b:${badge.text}` : ''
+  }).join('\u0000')
   const descriptionId = (id: T) => `${state.tabId(id)}-badge`
   const listRef = useRef<HTMLDivElement>(null)
   const indicatorRef = useRef<HTMLSpanElement>(null)
@@ -233,10 +240,11 @@ export function LocalSectionNav<T extends string>({ state, label, onChange, trai
         }}>{item.label}{badge && <span className="local-section-badge" data-tone={badge.tone ?? 'info'} aria-hidden="true">{badge.text}</span>}</button>
       })}
     </div>
-    {/* Outside the tabs, so none of it joins a tab's name; each tab points at its own. */}
+    {/* Outside the tabs, so none of it joins a tab's name; each tab points at its own. Hidden, so
+        browse mode never reads it as loose text: aria-describedby still follows a hidden node. */}
     {state.sections.map((item) => {
       const badge = badgeOf(item.id)
-      return badge && <span key={item.id} id={descriptionId(item.id)} className="visually-hidden">{badge.description}</span>
+      return badge && <span key={item.id} id={descriptionId(item.id)} hidden>{badge.description}</span>
     })}
     {trailing !== undefined && <div className="local-section-trailing">{trailing}</div>}
   </nav>
