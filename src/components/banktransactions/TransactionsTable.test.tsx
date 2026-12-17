@@ -122,6 +122,15 @@ describe('reading the month', () => {
     expect(selectFor('Example Hardware').value).toBe('')
   })
 
+  it('lets a screen reader read the date the phone layout shows beside the account', async () => {
+    answerAlways(page([txn()]))
+    render(<Host />)
+    await screen.findByText('Example Market')
+    const inline = rowOf('Example Market').querySelector('.txn-date-inline') as HTMLElement
+    expect(inline.textContent).toBe('Nov 28 · ')
+    expect(inline.hasAttribute('aria-hidden')).toBe(false)
+  })
+
   it('names each select for its transaction and offers the house list', async () => {
     answerAlways(page([txn()]))
     render(<Host />)
@@ -375,6 +384,39 @@ describe('the rule offer', () => {
     expect(await screen.findByText('Saved the rule.')).toBeTruthy()
   })
 
+  it('announces the offer, and names the question the Always button answers', async () => {
+    const row = txn()
+    const after = { ...row, decided: true, placement: { target: 'category' as const, category_id: 5, person_id: null, how: 'you' as const, rule_id: null } }
+    await placeAndSee(row, 'category:5', after)
+    const question = await screen.findByText('Always put Example Market in Dining?')
+    const always = within(question.closest('tr') as HTMLElement).getByRole('button', { name: 'Always' })
+    expect(question.id).not.toBe('')
+    expect(always.getAttribute('aria-describedby')).toBe(question.id)
+    expect(question.closest('[role="status"]')).toBeTruthy()
+  })
+
+  it('holds a new choice for the row until its Always has answered', async () => {
+    const row = txn()
+    const after = { ...row, decided: true, placement: { target: 'category' as const, category_id: 5, person_id: null, how: 'you' as const, rule_id: null } }
+    await placeAndSee(row, 'category:5', after)
+    await screen.findByText('Always put Example Market in Dining?')
+    let release: (value: Placed) => void = () => {}
+    placed.mockImplementationOnce(() => new Promise((resolve) => { release = resolve }))
+    fireEvent.click(screen.getByRole('button', { name: 'Always' }))
+    expect(placed).toHaveBeenCalledTimes(2)
+    const billed = { ...after, placement: { ...after.placement, category_id: 6 } }
+    placed.mockResolvedValueOnce({ transaction: billed, also_placed: 0 })
+    fireEvent.change(selectFor('Example Market'), { target: { value: 'category:6' } })
+    // Two saves for one row never cross: the choice waits for the rule.
+    expect(placed).toHaveBeenCalledTimes(2)
+    expect(selectFor('Example Market').value).toBe('category:6')
+    answerAlways(page([billed]))
+    await act(async () => release({ transaction: after, also_placed: 2 }))
+    await waitFor(() => expect(placed).toHaveBeenCalledTimes(3))
+    expect(placed.mock.calls[2]).toEqual([row.id, { target: 'category', category_id: 6, person_id: null, remember: false }])
+    await waitFor(() => expect(selectFor('Example Market').value).toBe('category:6'))
+  })
+
   it('keeps the offer and says why when the rule is refused', async () => {
     const row = txn()
     const after = { ...row, decided: true, placement: { target: 'category' as const, category_id: 5, person_id: null, how: 'you' as const, rule_id: null } }
@@ -472,6 +514,31 @@ describe('transactions added by hand', () => {
     await waitFor(() => expect(onChanged).toHaveBeenCalledTimes(1))
     expect(vi.mocked(editBankTransaction).mock.calls[0][0]).toBe(hand.id)
     await waitFor(() => expect(fetched.mock.calls.length).toBe(before + 1))
+  })
+
+  it('asks beside the row’s kebab and hands the caret back to it when the question is turned down', async () => {
+    answerAlways(page([byHand()]))
+    render(<Host />)
+    await screen.findByText('Cash at the farmers market')
+    const remove = screen.getByRole('button', { name: 'Remove Cash at the farmers market, Nov 12' })
+    const kebab = remove.closest('.row-actions-group')?.querySelector<HTMLElement>('[data-row-more]') as HTMLElement
+    expect(kebab).toBeTruthy()
+    kebab.getBoundingClientRect = () =>
+      ({ top: 300, bottom: 328, left: 500, right: 528, width: 28, height: 28, x: 500, y: 300, toJSON: () => ({}) }) as DOMRect
+    fireEvent.click(remove)
+    await screen.findByText('Remove this transaction?')
+    // Placed by the kebab the reader can see (6px below it, right edges aligned), not by the hidden menu item.
+    const popover = screen.getByRole('alertdialog')
+    expect(popover.style.top).toBe('334px')
+    expect(popover.style.left).toBe('528px')
+    fireEvent.keyDown(window, { key: 'Escape' })
+    await waitFor(() => expect(screen.queryByText('Remove this transaction?')).toBeNull())
+    expect(document.activeElement).toBe(kebab)
+    expect(removeBankTransaction).not.toHaveBeenCalled()
+    fireEvent.click(remove)
+    fireEvent.click(await screen.findByRole('button', { name: 'Cancel' }))
+    await waitFor(() => expect(screen.queryByText('Remove this transaction?')).toBeNull())
+    expect(document.activeElement).toBe(kebab)
   })
 
   it('says why under the row when a removal is refused, and keeps the row', async () => {

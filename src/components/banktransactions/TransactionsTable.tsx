@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useMemo, useRef, useState } from 'react'
+import { Fragment, useEffect, useId, useMemo, useRef, useState } from 'react'
 import {
   fetchBankTransactions,
   placeBankTransaction,
@@ -71,6 +71,11 @@ export interface TransactionsTableProps {
 interface RowNote {
   offer?: { where: Where; offer: RuleOffer }
   message?: { text: string; tone: 'error' | 'info' }
+}
+
+/** The row's kebab: what the reader sees once the menu that held Edit and Remove has closed. */
+function kebabOf(item: HTMLElement): HTMLElement {
+  return item.closest('.row-actions-group')?.querySelector<HTMLElement>('[data-row-more]') ?? item
 }
 
 /** The rows a re-read answers, with the ones the reader wrote to this session kept where they were
@@ -155,7 +160,7 @@ export default function TransactionsTable({
   const [editing, setEditing] = useState<BankTransaction | null>(null)
   // The rows written to since the filters last changed, as the server last answered them (see merge).
   const kept = useRef(new Map<number, BankTransaction>())
-  // One placement per row on the wire; the latest choice made meanwhile waits for it.
+  // One placement per row on the wire, its Always included; the latest choice made meanwhile waits for it.
   const inFlight = useRef(new Set<number>())
   const waiting = useRef(new Map<number, string>())
   // Only the newest read may land.
@@ -176,6 +181,7 @@ export default function TransactionsTable({
     })
   }
   const ask = useConfirm()
+  const offerId = useId()
 
   // A new query is a fresh list: busy from the render that asks it.
   const [asked, setAsked] = useState(query)
@@ -339,14 +345,33 @@ export default function TransactionsTable({
   const always = (row: BankTransaction, where: Where, offer: RuleOffer) => {
     if (alwaysBusy !== null) return
     setAlwaysBusy(row.id)
+    inFlight.current.add(row.id)
     const sentUnder = live.current.query
+    // A choice made for the row while the rule is on the wire goes next, after the rule's answer.
+    const waited = () => {
+      inFlight.current.delete(row.id)
+      const next = waiting.current.get(row.id)
+      waiting.current.delete(row.id)
+      return next
+    }
     writing(placeBankTransaction(row.id, { ...where, remember: true }))
       .then(({ transaction, also_placed }) => {
-        if (replace(transaction, sentUnder)) note(row.id, { message: { text: movedWords(offer.label, also_placed), tone: 'info' } })
+        const here = replace(transaction, sentUnder)
         changed()
+        const next = waited()
+        if (next !== undefined) {
+          send(transaction, next)
+          return
+        }
+        if (here) note(row.id, { message: { text: movedWords(offer.label, also_placed), tone: 'info' } })
         refresh()
       })
       .catch((err: unknown) => {
+        const next = waited()
+        if (next !== undefined) {
+          send(row, next)
+          return
+        }
         if (live.current.query === sentUnder) note(row.id, { offer: { where, offer }, message: { text: errorDetail(err), tone: 'error' } })
       })
       .finally(() => setAlwaysBusy(null))
@@ -477,7 +502,7 @@ export default function TransactionsTable({
                             <td className="col-identity txn-what">
                               <span className="txn-name">{name}</span>
                               <span className="txn-meta">
-                                <span className="txn-date-inline" aria-hidden="true">{`${day} · `}</span>
+                                <span className="txn-date-inline">{`${day} · `}</span>
                                 {accountWords(row)}
                               </span>
                             </td>
@@ -524,7 +549,7 @@ export default function TransactionsTable({
                                         type="button"
                                         className="button"
                                         aria-label={`Remove ${rowName}`}
-                                        onClick={(event) => remove(row, event.currentTarget)}
+                                        onClick={(event) => remove(row, kebabOf(event.currentTarget))}
                                       >
                                         Remove
                                       </BusyButton>
@@ -538,11 +563,14 @@ export default function TransactionsTable({
                             <tr className="txn-note-row">
                               <td colSpan={columns}>
                                 {rowNote.offer !== undefined && (
-                                  <span className="txn-offer">
-                                    <span>{offerQuestion(rowNote.offer.offer, rowNote.offer.where, categories, people)}</span>{' '}
+                                  <span className="txn-offer" role="status">
+                                    <span id={`${offerId}-offer-${row.id}`}>
+                                      {offerQuestion(rowNote.offer.offer, rowNote.offer.where, categories, people)}
+                                    </span>{' '}
                                     <BusyButton
                                       type="button"
                                       className="button"
+                                      aria-describedby={`${offerId}-offer-${row.id}`}
                                       busy={alwaysBusy === row.id}
                                       inert={alwaysBusy !== null && alwaysBusy !== row.id}
                                       onClick={() => {
