@@ -1,0 +1,216 @@
+import { api } from './client'
+
+// Account connections (2026-12-17 spec §10): the types and one function per route, key for key with
+// the contract — the backend is written against the same sentences. Money is a decimal string, dates
+// are ISO, timestamps ISO with an offset. Nothing here is a secret: link tokens are short-lived and
+// single use, live only in the call that asked for them, and are never stored.
+
+export type ConnectionProvider = 'plaid' | 'snaptrade'
+export type ConnectionEnvironment = 'production' | 'sandbox'
+export type ConnectionStatus = 'active' | 'needs_reconnect' | 'error' | 'removed'
+export type MappingMode = 'unmapped' | 'direct' | 'split' | 'ignored'
+/** What goes into a split member: pre-tax, Roth, after-tax, employer match, or no new money. */
+export type SplitKind = 'pre_tax' | 'roth' | 'after_tax' | 'employer_match' | 'none'
+export type CoverageMechanism = 'synced' | 'estimated' | 'rule' | 'manual' | 'derived'
+export type RuleKind = 'carry_forward' | 'monthly_step'
+
+export interface PlaidProviderOut {
+  configured: boolean
+  environment?: ConnectionEnvironment
+  /** Plaid logins of the production environment ever created here, removed ones included. */
+  items_used?: number
+  items_limit?: number
+  missing: string[]
+}
+
+export interface SnaptradeProviderOut {
+  configured: boolean
+  missing: string[]
+}
+
+export interface SplitMember {
+  account_id: number
+  kind: SplitKind
+}
+
+export interface AccountMappingOut {
+  mode: MappingMode
+  account_id: number | null
+  invert_sign: boolean
+  members: SplitMember[]
+}
+
+/** One account the provider lists under a login. `last_balance` is the raw provider value. */
+export interface ConnectionAccountOut {
+  id: number
+  name: string
+  official_name: string | null
+  mask: string | null
+  kind: string
+  subtype: string | null
+  currency: string | null
+  is_gone: boolean
+  last_balance: string | null
+  last_balance_at: string | null
+  mapping: AccountMappingOut
+}
+
+export interface ConnectionOut {
+  id: number
+  provider: ConnectionProvider
+  environment: ConnectionEnvironment
+  institution_name: string
+  person_id: number | null
+  status: ConnectionStatus
+  status_detail: string | null
+  consent_expires_at: string | null
+  last_synced_at: string | null
+  created_at: string
+  accounts: ConnectionAccountOut[]
+}
+
+export interface AccountRuleOut {
+  kind: RuleKind
+  amount: string | null
+}
+
+export interface CoverageRowOut {
+  account_id: number
+  mechanism: CoverageMechanism
+  detail: string | null
+  rule: AccountRuleOut | null
+}
+
+export interface CoverageCountsOut {
+  /** Active accounts, derived parents left out. */
+  accounts: number
+  synced: number
+  estimated: number
+  rule: number
+  manual: number
+}
+
+export interface SyncRunConnectionOut {
+  connection_id: number
+  provider: ConnectionProvider
+  institution_name: string
+  ok: boolean
+  accounts: number
+  error: string | null
+}
+
+export interface SyncRunMonthOut {
+  month: string
+  action: string
+  detail: string | null
+  batch_id: string | null
+}
+
+/** One run of the daily read (spec §7 step 9). */
+export interface SyncRunOut {
+  at: string
+  trigger: string
+  ok: boolean
+  duration_ms: number
+  connections: SyncRunConnectionOut[]
+  month: SyncRunMonthOut | null
+  error: string | null
+}
+
+export interface ConnectionsOverviewOut {
+  providers: { plaid: PlaidProviderOut; snaptrade: SnaptradeProviderOut }
+  auto_record: boolean
+  connections: ConnectionOut[]
+  coverage: CoverageRowOut[]
+  counts: CoverageCountsOut
+  last_run: SyncRunOut | null
+  runs: SyncRunOut[]
+  next_run_at: string | null
+  scheduler_running: boolean
+}
+
+export type PlaidLinkMode = 'bank' | 'investment' | 'update'
+
+export interface PlaidExchangeIn {
+  public_token: string
+  institution_id: string | null
+  institution_name: string | null
+  person_id: number | null
+  confirm_duplicate: boolean
+}
+
+export type AccountMappingIn =
+  | { mode: 'direct'; account_id: number; invert_sign?: boolean }
+  | { mode: 'split'; invert_sign?: boolean; members: readonly SplitMember[] }
+  | { mode: 'ignored' }
+  | { mode: 'unmapped' }
+
+export type AccountRuleIn = { kind: 'carry_forward' } | { kind: 'monthly_step'; amount: string }
+
+export function fetchConnections(): Promise<ConnectionsOverviewOut> {
+  return api<ConnectionsOverviewOut>('/connections')
+}
+
+/** 409 `plaid_not_configured`, 409 `plaid_limit_reached` for a new login at the limit. */
+export function createPlaidLinkToken(body: {
+  mode: PlaidLinkMode
+  connection_id?: number
+}): Promise<{ link_token: string; expiration: string }> {
+  return api('/connections/plaid/link-token', { method: 'POST', body: JSON.stringify(body) })
+}
+
+/** 201 with the new login; 409 `duplicate_institution` (with `connection_id`) unless confirmed. */
+export function exchangePlaidToken(body: PlaidExchangeIn): Promise<ConnectionOut> {
+  return api<ConnectionOut>('/connections/plaid/exchange', { method: 'POST', body: JSON.stringify(body) })
+}
+
+/** The portal URL, valid for minutes: the page goes there at once. */
+export function snaptradePortal(body: { return_url: string; connection_id?: number }): Promise<{ redirect_uri: string }> {
+  return api('/connections/snaptrade/portal', { method: 'POST', body: JSON.stringify(body) })
+}
+
+export function reconcileSnaptrade(): Promise<{ added: number; connections: ConnectionOut[] }> {
+  return api('/connections/snaptrade/reconcile', { method: 'POST' })
+}
+
+export function refreshConnection(id: number): Promise<ConnectionOut> {
+  return api<ConnectionOut>(`/connections/${id}/refresh`, { method: 'POST' })
+}
+
+export function patchConnection(id: number, body: { person_id: number | null }): Promise<ConnectionOut> {
+  return api<ConnectionOut>(`/connections/${id}`, { method: 'PATCH', body: JSON.stringify(body) })
+}
+
+/** 204. A 502 means the provider could not be reached and the login was kept. */
+export function removeConnection(id: number): Promise<void> {
+  return api<void>(`/connections/${id}`, { method: 'DELETE' })
+}
+
+/** The run record; 409 `sync_busy`. */
+export function syncConnections(): Promise<SyncRunOut> {
+  return api<SyncRunOut>('/connections/sync', { method: 'POST' })
+}
+
+export function putConnectionSettings(body: { auto_record: boolean }): Promise<{ auto_record: boolean }> {
+  return api('/connections/settings', { method: 'PUT', body: JSON.stringify(body) })
+}
+
+/** The external account as the overview lists it; 422 with its own sentence for a refused target. */
+export function putAccountMapping(externalAccountId: number, body: AccountMappingIn): Promise<ConnectionAccountOut> {
+  return api<ConnectionAccountOut>(`/connections/accounts/${externalAccountId}/mapping`, {
+    method: 'PUT',
+    body: JSON.stringify(body),
+  })
+}
+
+export function putAccountRule(
+  accountId: number,
+  body: AccountRuleIn,
+): Promise<{ account_id: number; kind: RuleKind; amount: string | null }> {
+  return api(`/connections/rules/${accountId}`, { method: 'PUT', body: JSON.stringify(body) })
+}
+
+/** 204, also when no rule exists. */
+export function deleteAccountRule(accountId: number): Promise<void> {
+  return api<void>(`/connections/rules/${accountId}`, { method: 'DELETE' })
+}
