@@ -615,3 +615,25 @@ async def test_the_spending_route_marks_the_month(db, auth_client):
     assert response.status_code == 200, response.text
     assert response.json()["unchanged"] == 1
     assert (await _marker(db, NOV)).reader_saved_at is not None
+
+
+async def test_prune_reads_each_referenced_id_once(db):
+    """Many decisions name the same few categories: the read that checks them asks for each id
+    once, not one row per decided transaction."""
+    from sqlalchemy import event
+
+    ids = await _book(db)
+    statements: list[str] = []
+
+    def seen(conn, cursor, statement, parameters, context, executemany):
+        statements.append(statement)
+
+    bind = db.sync_session.get_bind()
+    event.listen(bind, "before_cursor_execute", seen)
+    try:
+        assert await prune_dangling(db) == 0
+    finally:
+        event.remove(bind, "before_cursor_execute", seen)
+    await _assert_healthy(db, ids)
+    reads = [s for s in statements if "bank_transactions.decision_category_id" in s]
+    assert reads and all("SELECT DISTINCT" in s for s in reads)

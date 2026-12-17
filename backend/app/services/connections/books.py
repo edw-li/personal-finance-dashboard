@@ -247,7 +247,10 @@ async def _category_names(db: AsyncSession) -> dict[int, str]:
 async def _ids_in(db: AsyncSession, *columns: InstrumentedAttribute[int | None]) -> set[int]:
     ids: set[int] = set()
     for column in columns:
-        ids.update((await db.execute(select(column).where(column.is_not(None)))).scalars())
+        # Distinct: many decided transactions name the same few categories and people.
+        ids.update(
+            (await db.execute(select(column).where(column.is_not(None)).distinct())).scalars()
+        )
     return ids
 
 
