@@ -921,7 +921,7 @@ async def test_no_refresh_after_a_restore(db, monkeypatch, auth_client):
     assert b.travel.id not in await amounts(db, NOV)
 
 
-# --- take-home when only one earner's pay is visible ---------------------------------------
+# --- take-home names every household member, as a typed save does -------------------------
 
 
 async def earlier_breakdown(db, b: Books, month: date, by_person: dict) -> None:
@@ -955,7 +955,18 @@ async def test_take_home_withheld_when_an_earlier_earner_is_missing(db, monkeypa
     assert found.proposal.take_home.by_person == {b.alex.id: D("2500.00")}
 
 
-async def test_take_home_written_when_every_earlier_earner_is_present(db, monkeypatch):
+async def test_the_proposal_route_still_offers_the_visible_figure(db, monkeypatch, auth_client):
+    b = await books(db, people=2)
+    await earlier_breakdown(db, b, OCT, {b.alex.id: "2400.00", b.sam.id: "1700.00"})
+    await run(monkeypatch, db, DEC_5)
+    response = await auth_client.get(f"/api/v1/connections/months/{NOV}/spending")
+    assert response.status_code == 200, response.text
+    take_home = response.json()["take_home"]
+    assert take_home["by_person"] == [{"person_id": b.alex.id, "value": "2500.00"}]
+    assert (take_home["value"], take_home["stored"]) == ("2500.00", None)
+
+
+async def test_take_home_written_when_every_member_has_pay(db, monkeypatch):
     b = await books(db, people=2)
     await earlier_breakdown(db, b, OCT, {b.alex.id: "2400.00", b.sam.id: "1700.00"})
     await sams_pay(db, b)
@@ -965,29 +976,99 @@ async def test_take_home_written_when_every_earlier_earner_is_present(db, monkey
     assert flow.net_pay_by_person == {str(b.alex.id): "2500.00", str(b.sam.id): "1800.00"}
 
 
-async def test_only_the_most_recent_earlier_breakdown_is_compared(db, monkeypatch):
+async def test_a_member_at_zero_last_time_is_written_at_zero(db, monkeypatch):
+    """The reader's own last word was that Sam had no pay: the job writes Sam's 0.00, as a
+    typed save would, and the total is Alex's alone."""
     b = await books(db, people=2)
-    # September had both; October, the latest, only Alex (Sam at zero): Sam is not required.
-    await earlier_breakdown(db, b, date(2026, 9, 1), {b.alex.id: "2400.00", b.sam.id: "1700.00"})
     await earlier_breakdown(db, b, OCT, {b.alex.id: "2400.00", b.sam.id: "0.00"})
     assert (await run(monkeypatch, db, DEC_5))["action"] == "recorded"
-    assert (await cashflow(db, NOV)).net_pay_by_person == {str(b.alex.id): "2500.00"}
+    flow = await cashflow(db, NOV)
+    assert flow.net_pay == D("2500.00")
+    assert flow.net_pay_by_person == {str(b.alex.id): "2500.00", str(b.sam.id): "0.00"}
+    # Recorded again the same day: the zero compares equal, nothing new.
+    assert (await run(monkeypatch, db, DEC_5))["detail"] == (
+        "Nothing new for Nov 2026 from your transactions."
+    )
 
 
-async def test_take_home_with_no_earlier_breakdown_follows_the_visible_pay(db, monkeypatch):
+async def test_only_the_most_recent_earlier_breakdown_is_compared(db, monkeypatch):
+    b = await books(db, people=2)
+    # September had Sam at zero; October, the latest, had Sam paid: Sam's pay is missing.
+    await earlier_breakdown(db, b, date(2026, 9, 1), {b.alex.id: "2400.00", b.sam.id: "0.00"})
+    await earlier_breakdown(db, b, OCT, {b.alex.id: "2400.00", b.sam.id: "1700.00"})
+    assert (await run(monkeypatch, db, DEC_5))["action"] == "recorded"
+    assert await cashflow(db, NOV) is None
+
+
+async def test_a_member_absent_from_the_earlier_breakdown_withholds(db, monkeypatch):
+    b = await books(db, people=2)
+    await earlier_breakdown(db, b, OCT, {b.alex.id: "2400.00"})
+    assert (await run(monkeypatch, db, DEC_5))["action"] == "recorded"
+    assert await cashflow(db, NOV) is None
+
+
+async def test_no_earlier_breakdown_withholds_a_breakdown_missing_someone(db, monkeypatch):
     b = await books(db, people=2)
     db.add(MonthlyCashflow(month=OCT, net_pay=D("4100.00")))  # a household figure only
     await db.commit()
     assert (await run(monkeypatch, db, DEC_5))["action"] == "recorded"
-    flow = await cashflow(db, NOV)
-    assert (flow.net_pay, flow.net_pay_by_person) == (D("2500.00"), {str(b.alex.id): "2500.00"})
+    assert await cashflow(db, NOV) is None
+    assert await amounts(db, NOV) == {b.groceries.id: D("100.00"), b.dining.id: D("25.50")}
 
 
 async def test_a_later_breakdown_is_not_compared(db, monkeypatch):
     b = await books(db, people=2)
-    await earlier_breakdown(db, b, DEC, {b.alex.id: "2400.00", b.sam.id: "1700.00"})
+    await earlier_breakdown(db, b, DEC, {b.alex.id: "2400.00", b.sam.id: "0.00"})
     assert (await run(monkeypatch, db, DEC_5))["action"] == "recorded"
-    assert (await cashflow(db, NOV)).net_pay_by_person == {str(b.alex.id): "2500.00"}
+    assert await cashflow(db, NOV) is None
+
+
+async def test_someone_who_no_longer_exists_is_ignored(db, monkeypatch):
+    b = await books(db, people=2)
+    await sams_pay(db, b)
+    # A former member, paid last time, is not looked for.
+    await earlier_breakdown(
+        db, b, OCT, {b.alex.id: "2400.00", b.sam.id: "1700.00", 999_999: "900.00"}
+    )
+    assert (await run(monkeypatch, db, DEC_5))["action"] == "recorded"
+    assert (await cashflow(db, NOV)).net_pay_by_person == {
+        str(b.alex.id): "2500.00",
+        str(b.sam.id): "1800.00",
+    }
+
+
+async def three_people(db, monkeypatch, earlier: dict):
+    b = await books(db, people=2)
+    b.robin = await person(db, "Robin")
+    await sams_pay(db, b)
+    await earlier_breakdown(db, b, OCT, earlier(b))
+    return b
+
+
+async def test_three_people_one_at_zero_last_time(db, monkeypatch):
+    b = await three_people(
+        db,
+        monkeypatch,
+        lambda b: {b.alex.id: "2400.00", b.sam.id: "1700.00", b.robin.id: "0.00"},
+    )
+    assert (await run(monkeypatch, db, DEC_5))["action"] == "recorded"
+    flow = await cashflow(db, NOV)
+    assert flow.net_pay == D("4300.00")
+    assert flow.net_pay_by_person == {
+        str(b.alex.id): "2500.00",
+        str(b.sam.id): "1800.00",
+        str(b.robin.id): "0.00",
+    }
+
+
+async def test_three_people_one_paid_last_time_and_missing_now(db, monkeypatch):
+    await three_people(
+        db,
+        monkeypatch,
+        lambda b: {b.alex.id: "2400.00", b.sam.id: "0.00", b.robin.id: "600.00"},
+    )
+    assert (await run(monkeypatch, db, DEC_5))["action"] == "recorded"
+    assert await cashflow(db, NOV) is None
 
 
 async def test_take_home_is_refreshed_only_while_the_rule_allows_it(db, monkeypatch):
@@ -1004,13 +1085,26 @@ async def test_take_home_is_refreshed_only_while_the_rule_allows_it(db, monkeypa
         str(b.alex.id): "2600.00",
         str(b.sam.id): "1800.00",
     }
-    # Sam's deposit placed as not counted: Sam has no figure now, so the job leaves the
-    # take-home it wrote as it stands.
+    # Sam's deposit placed as not counted: Sam was paid last time and has no figure now, so
+    # the job leaves the take-home it wrote as it stands.
     await place(db, sam_deposit, "not_counted")
     assert (await run(monkeypatch, db, date(2026, 12, 7)))["action"] == "none"
     flow = await cashflow(db, NOV)
     assert flow.net_pay == D("4400.00")
     assert flow.net_pay_by_person == {str(b.alex.id): "2600.00", str(b.sam.id): "1800.00"}
+
+
+async def test_a_refresh_keeps_a_member_at_zero_last_time_at_zero(db, monkeypatch):
+    b = await books(db, people=2)
+    await earlier_breakdown(db, b, OCT, {b.alex.id: "2400.00", b.sam.id: "0.00"})
+    await run(monkeypatch, db, DEC_5)
+    await b.deposit(db, b.checking, "-100.00", date(2026, 11, 29))
+    await db.commit()
+    refreshed = await run(monkeypatch, db, date(2026, 12, 6))
+    assert refreshed["detail"].endswith("take-home changed")
+    flow = await cashflow(db, NOV)
+    assert flow.net_pay == D("2600.00")
+    assert flow.net_pay_by_person == {str(b.alex.id): "2600.00", str(b.sam.id): "0.00"}
 
 
 # --- the typed save and delete take the job's lock -----------------------------------------

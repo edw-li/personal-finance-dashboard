@@ -20,11 +20,12 @@ month before the product day's month, and never for any other month.
 
 Take-home is written only when the month has a take-home transaction and the total is not
 negative: per person (`net_pay_by_person`) in a household of two or more, and only when every
-pay deposit has a person, no person's figure is negative, and everyone who had a positive
-figure in the most recent earlier month with a per-person breakdown has a figure now (one
-earner's pay alone would understate the household's take-home until the reader looked); the
-household figure (`net_pay`) in a household of one or none. Withheld, the spending lines are
-still written and take-home is left for the reader, whom the wizard still offers the visible
+pay deposit has a person, no person's figure is negative, and every household member either
+has a figure or was at exactly 0.00 in the most recent earlier month with a per-person breakdown
+(then written at 0.00): the breakdown names everyone, as a typed save does. Anyone else missing
+(paid last time, absent from that breakdown, or no earlier breakdown at all) withholds it; the
+household figure (`net_pay`) goes to a household of one or none. Withheld, the spending lines
+are still written and take-home is left for the reader, whom the wizard still offers the visible
 figure.
 
 Every write goes through month_writes.write_spending, under lock_review_inputs and a
@@ -78,6 +79,7 @@ logger = logging.getLogger(__name__)
 # reminder date + 15 days, the 16th by default). Past it the wizard still fills its boxes.
 RECORD_UNTIL_DAY = 15
 ZERO = Decimal("0")
+CENTS_ZERO = Decimal("0.00")
 LEFT_FOR_THE_UPDATE = "changes from transactions are left for the Monthly update."
 # What the run record says when a recorded month is no longer the job's, by reason.
 TAKEN_OVER = {
@@ -112,33 +114,32 @@ def _refreshed_label(month: date, categories: int, take_home: bool) -> str:
     return f"Updated {month:%b %Y} spending from your transactions — {', '.join(parts)}"
 
 
-def _take_home(
-    proposal: SpendingProposal, household: int, earners: frozenset[int] | None
-) -> dict | None:
+def _take_home(proposal: SpendingProposal, people: set[int], zeros: frozenset[int]) -> dict | None:
     """The take-home part of the write body, or None when the rule withholds it (§8).
-    `earners` are the people with a positive figure in the latest earlier per-person month,
-    None when there is none to compare with."""
+    `people` is the household; `zeros` the people present with exactly 0.00 in the latest
+    earlier per-person breakdown (empty when there is none)."""
     pay = proposal.take_home
     if pay.count == 0 or pay.value < ZERO:
         return None
-    if household < 2:
+    if len(people) < 2:
         return {"net_pay": pay.value}
     # A deposit with no person would leave someone's pay out of the breakdown; a person's
     # negative figure is one the books refuse. Either way the reader settles it in the wizard.
     if pay.unassigned_count or not pay.by_person or any(v < ZERO for v in pay.by_person.values()):
         return None
-    # Someone who was paid last time and shows no pay now is most likely paid into an account
-    # the feed cannot see: one earner's figure alone would understate the household.
-    if earners is not None and not earners <= pay.by_person.keys():
+    # A breakdown names every member, as a typed save does (the wizard reads one that leaves
+    # someone out as unfinished). A member with no pay now is written at 0.00 only when the
+    # reader's own last breakdown said 0.00; anyone else is most likely paid into an account
+    # the feed cannot see, and one earner's figure alone would understate the household.
+    missing = people - pay.by_person.keys()
+    if not missing <= zeros:
         return None
-    return {"net_pay_by_person": dict(pay.by_person)}
+    return {"net_pay_by_person": dict(pay.by_person) | {pid: CENTS_ZERO for pid in missing}}
 
 
-async def _earlier_earners(
-    db: AsyncSession, month: date, people: set[int]
-) -> frozenset[int] | None:
-    """The people (who still exist) with a positive figure in the most recent per-person
-    take-home before `month`, or None when no earlier month has a breakdown."""
+async def _earlier_zeros(db: AsyncSession, month: date, people: set[int]) -> frozenset[int]:
+    """The people (who still exist) present with exactly 0.00 in the most recent per-person
+    take-home before `month`; empty when no earlier month has a breakdown."""
     breakdowns = (
         await db.execute(
             select(MonthlyCashflow.net_pay_by_person)
@@ -151,9 +152,9 @@ async def _earlier_earners(
             return frozenset(
                 int(key)
                 for key, value in breakdown.items()
-                if Decimal(str(value)) > ZERO and int(key) in people
+                if Decimal(str(value)) == ZERO and int(key) in people
             )
-    return None
+    return frozenset()
 
 
 def _take_home_differs(found: MonthSpending, take_home: dict) -> bool:
@@ -264,7 +265,7 @@ async def record_spending(db: AsyncSession, *, today: date, actor: str | None) -
             await _release(db)
             return None
         people = set((await db.execute(select(Person.id))).scalars())
-        take_home = _take_home(proposal, len(people), await _earlier_earners(db, month, people))
+        take_home = _take_home(proposal, people, await _earlier_zeros(db, month, people))
         review = await db.get(MonthReview, month, populate_existing=True)
         if marker is None:
             if found.stored.amounts or found.stored.take_home is not None:

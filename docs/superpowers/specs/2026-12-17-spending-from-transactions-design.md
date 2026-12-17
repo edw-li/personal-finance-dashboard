@@ -559,13 +559,17 @@ Then, through `month_writes.write_spending` and a `ChangeBatch(source="scheduler
 - every line whose value is not zero is written (a zero is "not entered" in these books and is left out);
 - take-home is written only when the proposal has at least one take-home transaction and its value is not
   negative. A household of two or more people gets it per person (`net_pay_by_person`), and only when no pay
-  deposit is without a person, no person's figure is negative, and every person who has a positive figure in
-  the most recent earlier month with a per-person breakdown (the latest `monthly_cashflow` row before T with a
-  non-empty `net_pay_by_person`; people who no longer exist left out) has a figure in the proposal: one
-  earner's pay alone, the other's paid into an account the feed cannot see, would understate the household's
-  take-home. With no earlier breakdown there is nothing to compare with and the rule stands without it.
-  Withheld, the lines are still written and take-home is left to the reader, whom the wizard still offers the
-  visible figure. A household of one or none gets the household figure (`net_pay`);
+  deposit is without a person, no person's figure is negative, and every household member (every `people`
+  row) either has a figure in the proposal or is present with exactly 0.00 in the most recent earlier month
+  with a per-person breakdown (the latest `monthly_cashflow` row before T with a non-empty
+  `net_pay_by_person`): the reader's own last word was that this person had no pay, and the job writes 0.00
+  for them. So the breakdown names every member, as a typed save does (the wizard reads one that leaves
+  someone out as unfinished), and the total is unchanged by the zeros. Anyone else missing (a positive
+  figure in that earlier month, absent from it, or no earlier per-person month at all) withholds take-home:
+  that person is most likely paid into an account the feed cannot see. A person in the earlier breakdown who
+  no longer exists is ignored. Withheld, the lines are still written and take-home is left to the reader,
+  whom the wizard still offers the visible figure. A household of one or none gets the household figure
+  (`net_pay`);
 - the batch label reads `Recorded Nov 2026 spending automatically — 11 categories from 143 transactions, 4
   left to place` (the last clause only when there are some);
 - the marker row is written in the same transaction.
