@@ -497,11 +497,15 @@ class SpendingProposal:
 `load_spending_proposal(db, month)` wraps it with what is stored: each category's stored amount, the stored
 take-home (total and per person), and the marker row if any, and derives
 
-- `recorded_automatically`: a marker exists, the month still has spending rows, `reader_saved_at` is null and
-  the month has no review row;
-- `differs`: the number of proposal lines whose value is not the stored amount, plus stored amounts of
-  categories that have no line any more **only when the job wrote the month** (a typed month's other
-  categories are the reader's business).
+- `recorded_automatically`: a marker exists and the month is still the job's own, by the one test the recorder
+  refreshes on (`services/connections/spending_ownership.py`, §8): the month still has spending rows,
+  `reader_saved_at` is null, its review row (if any) is not closed and has none of `spending_reviewed`,
+  `take_home_reviewed`, `zero_spending_confirmed`, and nobody but the job has written to it since the record
+  batch (an import or a restore included). A review row holding only `balances_reviewed` (the balances are
+  confirmed early in the month, before its spending exists) does not count;
+- `differs`: the number of proposal lines whose value is not the stored amount (no stored row reads as 0.00),
+  plus stored non-zero amounts of categories that have no line any more **only while
+  `recorded_automatically`** (a typed or taken-over month's other categories are the reader's business).
 
 ### 7.1 Active
 
@@ -555,17 +559,29 @@ Then, through `month_writes.write_spending` and a `ChangeBatch(source="scheduler
 - every line whose value is not zero is written (a zero is "not entered" in these books and is left out);
 - take-home is written only when the proposal has at least one take-home transaction and its value is not
   negative. A household of two or more people gets it per person (`net_pay_by_person`), and only when no pay
-  deposit is without a person; a household of one or none gets the household figure (`net_pay`);
+  deposit is without a person, no person's figure is negative, and every person who has a positive figure in
+  the most recent earlier month with a per-person breakdown (the latest `monthly_cashflow` row before T with a
+  non-empty `net_pay_by_person`; people who no longer exist left out) has a figure in the proposal: one
+  earner's pay alone, the other's paid into an account the feed cannot see, would understate the household's
+  take-home. With no earlier breakdown there is nothing to compare with and the rule stands without it.
+  Withheld, the lines are still written and take-home is left to the reader, whom the wizard still offers the
+  visible figure. A household of one or none gets the household figure (`net_pay`);
 - the batch label reads `Recorded Nov 2026 spending automatically — 11 categories from 143 transactions, 4
   left to place` (the last clause only when there are some);
 - the marker row is written in the same transaction.
 
-**Refresh** when all hold: a marker for T exists; T still has spending rows; `reader_saved_at` is null; T has
-no review row at all; nobody but the job has written to T's spending since (no `change_log` row for T after
-the marker's batch from a source other than `scheduler`, and no import or restore summary row after it); the
-proposal now differs from what is stored. Then the stored figures are brought in line: changed lines updated,
-new ones inserted, a category the job wrote that has no transactions any more set to 0.00; take-home by the
-rule above, and only if the job wrote it. Labelled `Updated Nov 2026 spending from your transactions — 3
+**Refresh** when a marker for T exists, T is still the job's own, and the proposal now differs from what is
+stored. "Still the job's own" is one test (`spending_ownership.taken_over`), read by the recorder here and by
+the store's `recorded_automatically` (§7), so the screen and the job never disagree. It fails, with its own
+sentence in the run record, the first of these that applies: T has no spending rows any more (deleted or
+undone); T's review row is closed or carries a spending mark (`spending_reviewed`, `take_home_reviewed`,
+`zero_spending_confirmed`; a row with only `balances_reviewed` does not count); `reader_saved_at` is set;
+someone but the job has written to T since (a `change_log` row for T after the marker's batch from a source
+other than `scheduler`, or an import or restore summary row after it; a batch whose rows cannot be found
+counts as written). Then the stored figures are brought in line: changed lines updated, new ones inserted, a
+category the job wrote that has no transactions any more set to 0.00; take-home only if the job wrote it and
+the rule above still allows it (otherwise it stands as it is). A refresh that would leave no non-zero category
+is not made. Labelled `Updated Nov 2026 spending from your transactions — 3
 categories changed`. `refreshed_at` is set. Refreshing has no last day: an unconfirmed month keeps following
 its transactions until the reader takes it over.
 
@@ -575,8 +591,10 @@ the write (a refusal) is reported as `none` with its sentence and never raised.
 
 `month_writes.write_spending` sets the marker's `reader_saved_at` on any spending save of T whose batch source
 is not `scheduler`, changed figures or not (`books.note_reader_spending_save`, beside phase 1's
-`note_reader_save`). The wizard's "Confirm … is complete" writes a review row, which stops refreshing by the
-rule above.
+`note_reader_save`). The wizard's "Confirm … is complete" sets `spending_reviewed` on the review row, which
+stops refreshing by the rule above. The typed `PUT` and `DELETE /spending/months/{month}` take
+`lock_review_inputs` first, as the month-review save does, so neither can interleave with a recording or a
+refresh.
 
 What the existing month status makes of it, unchanged: a `scheduler` write is not a reader's save, so the month
 reads as **partly entered** (`month_status`), Overview keeps its "Finish {Month} spending" line, and the wizard

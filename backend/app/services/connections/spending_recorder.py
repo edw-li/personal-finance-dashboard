@@ -8,19 +8,24 @@ month before the product day's month, and never for any other month.
   no `monthly_spending` row and no `monthly_cashflow` row at all, no marker, no close, and its
   proposal is active, waits for nothing and has a line that is not zero: every non-zero line
   is written, and take-home when the rule below allows it.
-- **Refresh** when the job recorded T, T still has spending rows, nobody has saved T's spending
-  since, T has no review row of any kind, nobody but the job has written to T since, and the
-  proposal now differs from what is stored: changed lines updated, new ones inserted, a line the
-  job wrote that has no transactions any more set to 0.00, and take-home only if the job wrote
-  it. Refreshing has no last day: an unconfirmed month follows its transactions until the
-  reader takes it over.
+- **Refresh** while T is still the job's own (spending_ownership.py: T still has spending
+  rows, nobody has saved T's spending since, T's review row (if any) is not closed and has no
+  spending mark, and nobody but the job has written to T since) and the proposal now differs
+  from what is stored: changed lines updated, new ones inserted, a line the job wrote that has
+  no transactions any more set to 0.00, and take-home only if the job wrote it and the rule
+  below still allows it. Refreshing has no last day: an unconfirmed month follows its
+  transactions until the reader takes it over.
 - **Never** a month someone typed or closed, a month the job wrote that was then deleted or
   undone (the marker outlives the rows on purpose), or any month but T.
 
 Take-home is written only when the month has a take-home transaction and the total is not
 negative: per person (`net_pay_by_person`) in a household of two or more, and only when every
-pay deposit has a person and no person's figure is negative; the household figure (`net_pay`)
-in a household of one or none.
+pay deposit has a person, no person's figure is negative, and everyone who had a positive
+figure in the most recent earlier month with a per-person breakdown has a figure now (one
+earner's pay alone would understate the household's take-home until the reader looked); the
+household figure (`net_pay`) in a household of one or none. Withheld, the spending lines are
+still written and take-home is left for the reader, whom the wizard still offers the visible
+figure.
 
 Every write goes through month_writes.write_spending, under lock_review_inputs and a
 ChangeBatch with source `scheduler` (undoable from Activity like a typed save), in ONE
@@ -28,31 +33,38 @@ transaction with the marker. A `scheduler` write is not a reader's save, so mont
 the month as partly entered until the reader saves or confirms it (spec §3.1): no review mark,
 no close, no MonthReview row is ever written here.
 
-"Nobody but the job has written since" is recorder.py's test, shared: no change_log row for T
-from another source, and no import or restore summary row, after the record batch's last row.
-The marker's `reader_saved_at` covers a save that changed nothing (and so logged nothing), and
-the month's review row is read as well, so neither rule rests on the log alone.
+Whether T is still the job's own is spending_ownership.py's one test, which the month's
+proposal (spending_store.py) reads too, so the screen never calls a month "recorded
+automatically" that the job has let go, nor the other way round. A review row holding only the
+balances mark does not count: the balances are confirmed early in the month, long before its
+spending exists.
 
 Nothing about a transaction (its description, merchant or amount) is logged or put in a
 sentence: the run record holds counts, institution names and month names only (spec §3.5).
 """
 
 import logging
-import uuid
 from datetime import date
 from decimal import Decimal
 
 from fastapi import HTTPException
-from sqlalchemy import func, select
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models import MonthReview, Person, SpendingSyncMonth
+from app.models import MonthlyCashflow, MonthReview, Person, SpendingSyncMonth
 from app.schemas.spending import AmountEntry, SpendingMonthUpsert
 from app.services import clock
 from app.services.changelog import ChangeBatch
 from app.services.connections.keys import JOB_SOURCE
-from app.services.connections.recorder import _release, _result, _written_since
+from app.services.connections.recorder import _release, _result
 from app.services.connections.runs import read_auto_record_spending
+from app.services.connections.spending_ownership import (
+    CHANGED,
+    REMOVED,
+    REVIEWED,
+    SAVED,
+    taken_over,
+)
 from app.services.connections.spending_proposal import SETTLE_DAY, SpendingProposal
 from app.services.connections.spending_store import MonthSpending, load_spending_proposal
 from app.services.month_review import lock_review_inputs, month_shift
@@ -67,6 +79,13 @@ logger = logging.getLogger(__name__)
 RECORD_UNTIL_DAY = 15
 ZERO = Decimal("0")
 LEFT_FOR_THE_UPDATE = "changes from transactions are left for the Monthly update."
+# What the run record says when a recorded month is no longer the job's, by reason.
+TAKEN_OVER = {
+    REMOVED: "{month} was recorded automatically and later removed; it is left alone.",
+    REVIEWED: "{month} has been reviewed; " + LEFT_FOR_THE_UPDATE,
+    SAVED: "{month} was saved by hand since it was recorded; " + LEFT_FOR_THE_UPDATE,
+    CHANGED: "{month} was changed since it was recorded; " + LEFT_FOR_THE_UPDATE,
+}
 
 
 def _plural(count: int, one: str, many: str) -> str:
@@ -93,8 +112,12 @@ def _refreshed_label(month: date, categories: int, take_home: bool) -> str:
     return f"Updated {month:%b %Y} spending from your transactions — {', '.join(parts)}"
 
 
-def _take_home(proposal: SpendingProposal, household: int) -> dict | None:
-    """The take-home part of the write body, or None when the rule withholds it (§8)."""
+def _take_home(
+    proposal: SpendingProposal, household: int, earners: frozenset[int] | None
+) -> dict | None:
+    """The take-home part of the write body, or None when the rule withholds it (§8).
+    `earners` are the people with a positive figure in the latest earlier per-person month,
+    None when there is none to compare with."""
     pay = proposal.take_home
     if pay.count == 0 or pay.value < ZERO:
         return None
@@ -104,7 +127,33 @@ def _take_home(proposal: SpendingProposal, household: int) -> dict | None:
     # negative figure is one the books refuse. Either way the reader settles it in the wizard.
     if pay.unassigned_count or not pay.by_person or any(v < ZERO for v in pay.by_person.values()):
         return None
+    # Someone who was paid last time and shows no pay now is most likely paid into an account
+    # the feed cannot see: one earner's figure alone would understate the household.
+    if earners is not None and not earners <= pay.by_person.keys():
+        return None
     return {"net_pay_by_person": dict(pay.by_person)}
+
+
+async def _earlier_earners(
+    db: AsyncSession, month: date, people: set[int]
+) -> frozenset[int] | None:
+    """The people (who still exist) with a positive figure in the most recent per-person
+    take-home before `month`, or None when no earlier month has a breakdown."""
+    breakdowns = (
+        await db.execute(
+            select(MonthlyCashflow.net_pay_by_person)
+            .where(MonthlyCashflow.month < month, MonthlyCashflow.net_pay_by_person.is_not(None))
+            .order_by(MonthlyCashflow.month.desc())
+        )
+    ).scalars()
+    for breakdown in breakdowns:
+        if breakdown:
+            return frozenset(
+                int(key)
+                for key, value in breakdown.items()
+                if Decimal(str(value)) > ZERO and int(key) in people
+            )
+    return None
 
 
 def _take_home_differs(found: MonthSpending, take_home: dict) -> bool:
@@ -122,29 +171,20 @@ def _body(amounts: dict[int, Decimal], take_home: dict | None) -> SpendingMonthU
     return SpendingMonthUpsert(amounts=entries, **(take_home or {}))
 
 
-def _batch_id(text: str) -> uuid.UUID | None:
-    """The marker keeps its batch as text; one that does not parse proves nothing, so
-    _written_since counts it as written."""
-    try:
-        return uuid.UUID(text)
-    except ValueError:
-        return None
-
-
 async def _none(db: AsyncSession, month: date, detail: str) -> dict:
     await _release(db)
     return _result(month, "none", detail)
 
 
 async def _record(
-    db: AsyncSession, month: date, found: MonthSpending, household: int, actor: str | None
+    db: AsyncSession, month: date, found: MonthSpending, take_home: dict | None, actor: str | None
 ) -> dict:
     proposal = found.proposal
     # A zero is "not entered" in these books: it is left out, never written.
     amounts = {line.category_id: line.value for line in proposal.lines if line.value != ZERO}
     batch = ChangeBatch(db, source=JOB_SOURCE, actor=actor)
     batch.month = month
-    await write_spending(month, _body(amounts, _take_home(proposal, household)), db, batch)
+    await write_spending(month, _body(amounts, take_home), db, batch)
     db.add(SpendingSyncMonth(month=month, recorded_at=clock.change_stamp(), batch_id=str(batch.id)))
     await db.flush()
     batch.label = _recorded_label(month, len(amounts), proposal)
@@ -157,7 +197,7 @@ async def _refresh(
     month: date,
     found: MonthSpending,
     marker: SpendingSyncMonth,
-    household: int,
+    take_home: dict | None,
     actor: str | None,
 ) -> dict:
     stored = found.stored.amounts
@@ -178,9 +218,10 @@ async def _refresh(
             "for the Monthly update.",
         )
     changed = sum(1 for cid, value in amounts.items() if stored.get(cid) != value)
-    take_home = (
-        _take_home(found.proposal, household) if found.stored.take_home is not None else None
-    )
+    # Take-home only where the job wrote it (it recorded an empty month, so a cashflow row is
+    # its own) and the rule still allows it; otherwise it stands as it is.
+    if found.stored.take_home is None:
+        take_home = None
     if take_home is not None and not _take_home_differs(found, take_home):
         take_home = None
     if not changed and take_home is None:
@@ -222,7 +263,8 @@ async def record_spending(db: AsyncSession, *, today: date, actor: str | None) -
         if not proposal.active:
             await _release(db)
             return None
-        household = await db.scalar(select(func.count()).select_from(Person)) or 0
+        people = set((await db.execute(select(Person.id))).scalars())
+        take_home = _take_home(proposal, len(people), await _earlier_earners(db, month, people))
         review = await db.get(MonthReview, month, populate_existing=True)
         if marker is None:
             if found.stored.amounts or found.stored.take_home is not None:
@@ -240,29 +282,14 @@ async def record_spending(db: AsyncSession, *, today: date, actor: str | None) -
                 return await _none(
                     db, month, f"{month:%b %Y} has no spending from transactions to record."
                 )
-            return await _record(db, month, found, household, actor)
+            return await _record(db, month, found, take_home, actor)
         verb = "updated"
-        if not found.stored.amounts:
-            return await _none(
-                db,
-                month,
-                f"{month:%b %Y} was recorded automatically and later removed; it is left alone.",
-            )
-        if review is not None:
-            return await _none(db, month, f"{month:%b %Y} has been reviewed; {LEFT_FOR_THE_UPDATE}")
-        if marker.reader_saved_at is not None:
-            return await _none(
-                db,
-                month,
-                f"{month:%b %Y} was saved by hand since it was recorded; {LEFT_FOR_THE_UPDATE}",
-            )
-        if await _written_since(db, month, _batch_id(marker.batch_id)):
-            return await _none(
-                db,
-                month,
-                f"{month:%b %Y} was changed since it was recorded; {LEFT_FOR_THE_UPDATE}",
-            )
-        return await _refresh(db, month, found, marker, household, actor)
+        why = await taken_over(
+            db, month, marker, has_rows=bool(found.stored.amounts), review=review
+        )
+        if why is not None:
+            return await _none(db, month, TAKEN_OVER[why].format(month=f"{month:%b %Y}"))
+        return await _refresh(db, month, found, marker, take_home, actor)
     except HTTPException as exc:
         # write_spending's refusals can name categories and figures; the run record keeps
         # neither, and neither does the log.

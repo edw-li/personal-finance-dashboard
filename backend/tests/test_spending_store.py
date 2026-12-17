@@ -5,6 +5,7 @@ automatically, recorded on, differs). The engine's own sums and sentences are pi
 test_spending_proposal.py and test_spending_placing.py; these pin what the store hands them.
 Invented names and figures only."""
 
+import uuid
 from datetime import UTC, date, datetime
 
 import pytest
@@ -12,6 +13,7 @@ from fastapi import HTTPException
 from sqlalchemy import delete
 
 from app.models import (
+    ChangeLog,
     MonthlyCashflow,
     MonthlySpending,
     MonthReview,
@@ -678,16 +680,101 @@ async def test_nothing_stored(db):
     assert (found.recorded_automatically, found.recorded_on) == (False, None)
 
 
+RECORD_BATCH = uuid.UUID("00000000-0000-0000-0000-000000000001")
+
+
 async def marker(db, month=NOV, **kwargs):
+    """The job's marker, with one change-log row of its record batch: without the batch's rows
+    nothing proves nobody else wrote since, and the month is not the job's."""
     row = SpendingSyncMonth(
         month=month,
         recorded_at=kwargs.pop("recorded_at", datetime(2026, 12, 5, 14, tzinfo=UTC)),
-        batch_id="00000000-0000-0000-0000-000000000001",
+        batch_id=str(RECORD_BATCH),
         **kwargs,
     )
     db.add(row)
+    db.add(
+        ChangeLog(
+            batch_id=RECORD_BATCH,
+            source="scheduler",
+            actor=None,
+            label="Recorded Nov 2026 spending automatically",
+            table_name="monthly_spending",
+            pk={},
+            op="insert",
+            month=month,
+            at=datetime(2026, 12, 5, 14, tzinfo=UTC),
+        )
+    )
     await db.flush()
     return row
+
+
+async def test_not_recorded_automatically_without_the_record_batchs_log_rows(db):
+    groceries, *_ = await household(db)
+    await stored_spending(db, NOV, {groceries.id: "60.00"})
+    db.add(SpendingSyncMonth(month=NOV, batch_id=str(uuid.uuid4())))
+    await db.commit()
+    assert (await month_of(db)).recorded_automatically is False
+
+
+async def test_not_recorded_automatically_with_an_unreadable_batch_id(db):
+    groceries, *_ = await household(db)
+    await stored_spending(db, NOV, {groceries.id: "60.00"})
+    db.add(SpendingSyncMonth(month=NOV, batch_id="not-a-batch"))
+    await db.commit()
+    assert (await month_of(db)).recorded_automatically is False
+
+
+async def test_recorded_automatically_beside_a_balances_only_review_row(db):
+    groceries, *_ = await household(db)
+    await stored_spending(db, NOV, {groceries.id: "60.00"})
+    await marker(db)
+    db.add(MonthReview(month=NOV, balances_reviewed=True))
+    await db.commit()
+    assert (await month_of(db)).recorded_automatically is True
+
+
+@pytest.mark.parametrize(
+    "fields",
+    [
+        {"spending_reviewed": True},
+        {"take_home_reviewed": True},
+        {"zero_spending_confirmed": True},
+        {"closed_at": datetime(2026, 12, 6, tzinfo=UTC), "closed_by": "reader"},
+    ],
+)
+async def test_not_recorded_automatically_beside_a_spending_mark(db, fields):
+    groceries, dining, _, _, _, card = await household(db)
+    await bank_txn(db, card, spent_on=date(2026, 11, 2), amount="60.00")
+    await stored_spending(db, NOV, {groceries.id: "60.00", dining.id: "20.00"})
+    await marker(db)
+    db.add(MonthReview(month=NOV, **fields))
+    await db.commit()
+    found = await month_of(db)
+    assert found.recorded_automatically is False
+    assert found.differs == 0  # Dining is the reader's business now
+
+
+async def test_not_recorded_automatically_after_someone_else_wrote(db):
+    groceries, *_ = await household(db)
+    await stored_spending(db, NOV, {groceries.id: "60.00"})
+    await marker(db)
+    db.add(
+        ChangeLog(
+            batch_id=uuid.uuid4(),
+            source="ui",
+            actor=None,
+            label="Saved Nov 2026 spending",
+            table_name="monthly_spending",
+            pk={},
+            op="update",
+            month=NOV,
+            at=datetime(2026, 12, 6, tzinfo=UTC),
+        )
+    )
+    await db.commit()
+    assert (await month_of(db)).recorded_automatically is False
 
 
 async def test_recorded_automatically_while_nobody_has_taken_the_month_over(db):

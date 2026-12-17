@@ -46,6 +46,7 @@ from app.models import (
 from app.services import clock
 from app.services.connections.feed_accounts import counting_by_account, fills_before
 from app.services.connections.placing import MapRow, Placement, Rule, Txn, place
+from app.services.connections.spending_ownership import taken_over
 from app.services.connections.spending_proposal import FeedFact, SpendingProposal, build_proposal
 from app.services.connections.store import _login_is_read, _of_this_environment
 from app.services.money import require_first_of_month
@@ -361,11 +362,12 @@ async def load_spending_proposal(
     stored = await _stored(db, month)
     marker = await db.get(SpendingSyncMonth, month, populate_existing=True)
     review = await db.get(MonthReview, month, populate_existing=True)
+    # The recorder's own test (spending_ownership.py), so the screen and the job agree on
+    # whose month it is.
     recorded_automatically = (
         marker is not None
-        and bool(stored.amounts)
-        and marker.reader_saved_at is None
-        and review is None
+        and await taken_over(db, month, marker, has_rows=bool(stored.amounts), review=review)
+        is None
     )
     return MonthSpending(
         proposal=proposal,

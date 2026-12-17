@@ -31,9 +31,13 @@ from app.services.connections.spending_recorder import (
     SETTLE_DAY,
     record_spending,
 )
+from app.services.connections.spending_store import load_spending_proposal
 from app.services.coverage import load_coverage
+from app.services.snapshot import build_snapshot_zip
 from tests.connections_factories import D, configure_plaid, external, login
+from tests.ordering_helpers import first_position, recorded_sql
 from tests.spending_feed_factories import bank_txn, category, feed, map_row, person
+from tests.workbook_builder import build_workbook
 
 OCT = date(2026, 10, 1)
 NOV = date(2026, 11, 1)
@@ -719,15 +723,49 @@ async def test_no_refresh_after_a_confirm(db, monkeypatch, auth_client):
     assert b.travel.id not in await amounts(db, NOV)
 
 
-async def test_no_refresh_once_any_review_row_exists(db, monkeypatch):
-    """The log is not the only guard: a review row of any kind is the reader's."""
+@pytest.mark.parametrize(
+    "mark", ["spending_reviewed", "take_home_reviewed", "zero_spending_confirmed"]
+)
+async def test_no_refresh_once_a_spending_mark_is_set_even_with_no_trace_in_the_log(
+    db, monkeypatch, mark
+):
+    """The log is not the only guard: a review row that speaks for the month's spending is
+    the reader's word, however it got there."""
+    b = await books(db)
+    await run(monkeypatch, db, DEC_5)
+    db.add(MonthReview(month=NOV, **{mark: True}))
+    await db.commit()
+    await place(db, b.unknown, "category", b.travel.id)
+    result = await run(monkeypatch, db, date(2026, 12, 6))
+    assert result["detail"] == (
+        "Nov 2026 has been reviewed; changes from transactions are left for the Monthly update."
+    )
+    assert b.travel.id not in await amounts(db, NOV)
+    assert (await load_spending_proposal(db, NOV)).recorded_automatically is False
+
+
+async def test_a_review_row_with_only_the_balances_mark_does_not_stop_the_job(db, monkeypatch):
+    """The ordinary flow: November's balances confirmed early in November, its spending
+    recorded on Dec 5. The balances mark says nothing about the spending."""
+    b = await books(db)
+    db.add(MonthReview(month=NOV, balances_reviewed=True))
+    await db.commit()
+    assert (await run(monkeypatch, db, DEC_5))["action"] == "recorded"
+    assert (await load_spending_proposal(db, NOV)).recorded_automatically is True
+    await place(db, b.unknown, "category", b.travel.id)
+    assert (await run(monkeypatch, db, date(2026, 12, 6)))["action"] == "refreshed"
+    assert (await amounts(db, NOV))[b.travel.id] == D("99.00")
+    found = await load_spending_proposal(db, NOV)
+    assert found.recorded_automatically is True and found.differs == 0
+
+
+async def test_a_bare_review_row_does_not_stop_the_job(db, monkeypatch):
     b = await books(db)
     await run(monkeypatch, db, DEC_5)
     db.add(MonthReview(month=NOV))
     await db.commit()
     await place(db, b.unknown, "category", b.travel.id)
-    assert (await run(monkeypatch, db, date(2026, 12, 6)))["action"] == "none"
-    assert b.travel.id not in await amounts(db, NOV)
+    assert (await run(monkeypatch, db, date(2026, 12, 6)))["action"] == "refreshed"
 
 
 async def test_no_refresh_after_a_close(db, monkeypatch):
@@ -793,6 +831,7 @@ async def test_no_refresh_after_an_import_or_a_restore(db, monkeypatch, source):
         "the Monthly update."
     )
     assert b.travel.id not in await amounts(db, NOV)
+    assert (await load_spending_proposal(db, NOV)).recorded_automatically is False
 
 
 async def test_a_refresh_refused_is_reported_and_not_raised(db, monkeypatch):
@@ -810,3 +849,197 @@ async def test_a_refresh_refused_is_reported_and_not_raised(db, monkeypatch):
         "Nov 2026 could not be updated: its spending did not pass the month's checks."
     )
     assert (await marker(db)).refreshed_at is None
+
+
+# --- taken over through the real paths -----------------------------------------------------
+
+
+async def test_no_refresh_after_a_refresh_was_undone(db, monkeypatch, auth_client):
+    b = await books(db)
+    await run(monkeypatch, db, DEC_5)
+    await place(db, b.unknown, "category", b.travel.id)
+    refreshed = await run(monkeypatch, db, date(2026, 12, 6))
+    assert refreshed["action"] == "refreshed"
+    response = await auth_client.post(f"/api/v1/activity/batches/{refreshed['batch_id']}/undo")
+    assert response.status_code == 200, response.text
+    assert b.travel.id not in await amounts(db, NOV)
+
+    result = await run(monkeypatch, db, date(2026, 12, 7))
+    assert result["detail"] == (
+        "Nov 2026 was changed since it was recorded; changes from transactions are left for "
+        "the Monthly update."
+    )
+    assert b.travel.id not in await amounts(db, NOV)
+    assert (await load_spending_proposal(db, NOV)).recorded_automatically is False
+
+
+async def test_no_refresh_after_a_workbook_import(db, monkeypatch, auth_client):
+    b = await books(db)
+    await run(monkeypatch, db, DEC_5)
+    sheet = [
+        [None, "Groceries", "Dining", "TOTAL", "Net Pay", "4% Portfolio", "Savings Rate"],
+        ["Average", 10, 20, 30, None, None, None],
+        [datetime(2026, 11, 1), 130.0, 25.5, 155.5, 2500.0, 50.0, 0.5],
+    ]
+    response = await auth_client.post(
+        "/api/v1/import/xlsx?dry_run=false",
+        files={
+            "file": ("workbook.xlsx", build_workbook(spending=sheet), "application/octet-stream")
+        },
+    )
+    assert response.status_code == 200, response.text
+    assert (await amounts(db, NOV))[b.groceries.id] == D("130.00")
+    assert (await marker(db)).reader_saved_at is None  # the import leaves no mark of its own
+
+    await place(db, b.unknown, "category", b.travel.id)
+    on(monkeypatch, date(2026, 12, 6))
+    found = await load_spending_proposal(db, NOV)
+    assert found.recorded_automatically is False
+    result = await run(monkeypatch, db, date(2026, 12, 6))
+    assert result["action"] == "none" and "changed since it was recorded" in result["detail"]
+    assert (await amounts(db, NOV))[b.groceries.id] == D("130.00")
+    assert b.travel.id not in await amounts(db, NOV)
+
+
+async def test_no_refresh_after_a_restore(db, monkeypatch, auth_client):
+    b = await books(db)
+    await run(monkeypatch, db, DEC_5)
+    snap = await build_snapshot_zip(db)
+    response = await auth_client.post(
+        "/api/v1/import/snapshot?dry_run=false",
+        files={"file": ("finance-export.zip", snap.payload, "application/zip")},
+    )
+    assert response.status_code == 200, response.text
+    assert response.json()["applied"] is True
+    assert await amounts(db, NOV) == {b.groceries.id: D("100.00"), b.dining.id: D("25.50")}
+
+    await place(db, b.unknown, "category", b.travel.id)
+    on(monkeypatch, date(2026, 12, 6))
+    assert (await load_spending_proposal(db, NOV)).recorded_automatically is False
+    result = await run(monkeypatch, db, date(2026, 12, 6))
+    assert result["action"] == "none" and "changed since it was recorded" in result["detail"]
+    assert b.travel.id not in await amounts(db, NOV)
+
+
+# --- take-home when only one earner's pay is visible ---------------------------------------
+
+
+async def earlier_breakdown(db, b: Books, month: date, by_person: dict) -> None:
+    db.add(
+        MonthlyCashflow(
+            month=month,
+            net_pay=sum((D(value) for value in by_person.values()), D("0")),
+            net_pay_by_person={str(pid): value for pid, value in by_person.items()},
+        )
+    )
+    await db.commit()
+
+
+async def sams_pay(db, b: Books, amount: str = "-1800.00"):
+    sams = await login(db, "item-2", institution="Example Credit Union", person_id=b.sam.id)
+    sams_checking = await checking_of(db, sams, "a-2")
+    await feed(db, sams, read_at=READ)
+    row = await b.deposit(db, sams_checking, amount, date(2026, 11, 28))
+    await db.commit()
+    return row
+
+
+async def test_take_home_withheld_when_an_earlier_earner_is_missing(db, monkeypatch):
+    b = await books(db, people=2)
+    await earlier_breakdown(db, b, OCT, {b.alex.id: "2400.00", b.sam.id: "1700.00"})
+    assert (await run(monkeypatch, db, DEC_5))["action"] == "recorded"
+    assert await amounts(db, NOV) == {b.groceries.id: D("100.00"), b.dining.id: D("25.50")}
+    assert await cashflow(db, NOV) is None
+    # The wizard is still offered the visible figure.
+    found = await load_spending_proposal(db, NOV)
+    assert found.proposal.take_home.by_person == {b.alex.id: D("2500.00")}
+
+
+async def test_take_home_written_when_every_earlier_earner_is_present(db, monkeypatch):
+    b = await books(db, people=2)
+    await earlier_breakdown(db, b, OCT, {b.alex.id: "2400.00", b.sam.id: "1700.00"})
+    await sams_pay(db, b)
+    assert (await run(monkeypatch, db, DEC_5))["action"] == "recorded"
+    flow = await cashflow(db, NOV)
+    assert flow.net_pay == D("4300.00")
+    assert flow.net_pay_by_person == {str(b.alex.id): "2500.00", str(b.sam.id): "1800.00"}
+
+
+async def test_only_the_most_recent_earlier_breakdown_is_compared(db, monkeypatch):
+    b = await books(db, people=2)
+    # September had both; October, the latest, only Alex (Sam at zero): Sam is not required.
+    await earlier_breakdown(db, b, date(2026, 9, 1), {b.alex.id: "2400.00", b.sam.id: "1700.00"})
+    await earlier_breakdown(db, b, OCT, {b.alex.id: "2400.00", b.sam.id: "0.00"})
+    assert (await run(monkeypatch, db, DEC_5))["action"] == "recorded"
+    assert (await cashflow(db, NOV)).net_pay_by_person == {str(b.alex.id): "2500.00"}
+
+
+async def test_take_home_with_no_earlier_breakdown_follows_the_visible_pay(db, monkeypatch):
+    b = await books(db, people=2)
+    db.add(MonthlyCashflow(month=OCT, net_pay=D("4100.00")))  # a household figure only
+    await db.commit()
+    assert (await run(monkeypatch, db, DEC_5))["action"] == "recorded"
+    flow = await cashflow(db, NOV)
+    assert (flow.net_pay, flow.net_pay_by_person) == (D("2500.00"), {str(b.alex.id): "2500.00"})
+
+
+async def test_a_later_breakdown_is_not_compared(db, monkeypatch):
+    b = await books(db, people=2)
+    await earlier_breakdown(db, b, DEC, {b.alex.id: "2400.00", b.sam.id: "1700.00"})
+    assert (await run(monkeypatch, db, DEC_5))["action"] == "recorded"
+    assert (await cashflow(db, NOV)).net_pay_by_person == {str(b.alex.id): "2500.00"}
+
+
+async def test_take_home_is_refreshed_only_while_the_rule_allows_it(db, monkeypatch):
+    b = await books(db, people=2)
+    await earlier_breakdown(db, b, OCT, {b.alex.id: "2400.00", b.sam.id: "1700.00"})
+    sam_deposit = await sams_pay(db, b)
+    await run(monkeypatch, db, DEC_5)
+    # A second deposit for Alex: allowed, followed.
+    await b.deposit(db, b.checking, "-100.00", date(2026, 11, 29))
+    await db.commit()
+    refreshed = await run(monkeypatch, db, date(2026, 12, 6))
+    assert refreshed["detail"].endswith("take-home changed")
+    assert (await cashflow(db, NOV)).net_pay_by_person == {
+        str(b.alex.id): "2600.00",
+        str(b.sam.id): "1800.00",
+    }
+    # Sam's deposit placed as not counted: Sam has no figure now, so the job leaves the
+    # take-home it wrote as it stands.
+    await place(db, sam_deposit, "not_counted")
+    assert (await run(monkeypatch, db, date(2026, 12, 7)))["action"] == "none"
+    flow = await cashflow(db, NOV)
+    assert flow.net_pay == D("4400.00")
+    assert flow.net_pay_by_person == {str(b.alex.id): "2600.00", str(b.sam.id): "1800.00"}
+
+
+# --- the typed save and delete take the job's lock -----------------------------------------
+
+
+@pytest.mark.parametrize("method", ["put", "delete"])
+async def test_a_typed_save_or_delete_takes_the_review_locks_first(
+    db, monkeypatch, auth_client, method
+):
+    """The job reads and writes a month under lock_review_inputs; a typed save or delete of
+    the same month takes the same locks before it reads a row, so neither can land in the
+    middle of the other (an unchanged save over a figure the job just moved, or a delete that
+    leaves a row the job just inserted)."""
+    b = await books(db)
+    await run(monkeypatch, db, DEC_5)
+    with recorded_sql(db) as statements:
+        if method == "put":
+            response = await auth_client.put(
+                f"{SPENDING}/months/{NOV}",
+                json={"amounts": [{"category_id": b.groceries.id, "amount": "100.00"}]},
+            )
+        else:
+            response = await auth_client.delete(f"{SPENDING}/months/{NOV}")
+    assert response.status_code in (200, 204), response.text
+    lock = first_position(statements, "LOCK TABLE")
+    touching = [
+        index
+        for index, (sql, _) in enumerate(statements)
+        if "LOCK TABLE" not in sql
+        and any(table in sql for table in ("monthly_spending", "monthly_cashflow"))
+    ]
+    assert touching and min(touching) > lock

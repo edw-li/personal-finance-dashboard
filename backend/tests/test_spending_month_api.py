@@ -5,12 +5,19 @@ src/api/spendingProposal.ts was written against §9.5 key for key, so the shapes
 as exact key sets. The sums and sentences themselves are pinned in test_spending_proposal.py and
 test_spending_store.py; these pin what the route serves. Invented names and figures only."""
 
+import uuid
 from datetime import UTC, date, datetime
 from decimal import Decimal
 
 import pytest
 
-from app.models import MonthlyCashflow, MonthlySpending, MonthReview, SpendingSyncMonth
+from app.models import (
+    ChangeLog,
+    MonthlyCashflow,
+    MonthlySpending,
+    MonthReview,
+    SpendingSyncMonth,
+)
 from app.services import clock
 from tests.connections_factories import configure_plaid, external, login
 from tests.spending_feed_factories import bank_txn, category, feed, map_row, person
@@ -216,6 +223,21 @@ async def test_a_job_recorded_month(auth_client, db, home):
             month=NOV,
             recorded_at=datetime(2026, 12, 5, 14, tzinfo=UTC),
             batch_id="00000000-0000-0000-0000-000000000001",
+        )
+    )
+    # The record batch's own log row: without it nothing proves nobody else wrote since, and
+    # the month would not be the job's (spending_ownership.taken_over).
+    db.add(
+        ChangeLog(
+            batch_id=uuid.UUID("00000000-0000-0000-0000-000000000001"),
+            source="scheduler",
+            actor=None,
+            label="Recorded Nov 2026 spending automatically",
+            table_name="monthly_spending",
+            pk={},
+            op="insert",
+            month=NOV,
+            at=datetime(2026, 12, 5, 14, tzinfo=UTC),
         )
     )
     await db.commit()

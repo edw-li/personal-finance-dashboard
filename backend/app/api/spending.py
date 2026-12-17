@@ -674,6 +674,11 @@ async def put_month(
     db: AsyncSession = Depends(get_db),
     batch: ChangeBatch = Depends(change_batch),
 ) -> SpendingUpsertResult:
+    # The month save's own locks, taken before anything is read (save_month's order), so this
+    # save and the job's spending record (connections/spending_recorder.py) cannot interleave:
+    # an unchanged save landing over a figure the job just moved would mark the month as the
+    # reader's on figures they never saw.
+    await lock_review_inputs(db)
     result = await write_spending(month, body, db, batch)
     result.batch_id = await batch.commit()
     return result
@@ -700,6 +705,9 @@ async def delete_month(
     spending missing", which is exactly what it is.
     """
     require_first_of_month(month)
+    # The review locks first, as put_month takes them and for its reason: a delete racing the
+    # job's refresh could otherwise leave behind a row the job had just inserted.
+    await lock_review_inputs(db)
     rows_only = batch.source == "repair"
     rows = (
         (await db.execute(select(MonthlySpending).where(MonthlySpending.month == month)))
