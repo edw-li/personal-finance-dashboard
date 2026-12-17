@@ -546,3 +546,48 @@ describe('the caret never falls to <body> (spec §6.3, review #5)', () => {
     expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Delete VTI' }))
   })
 })
+
+// A named destination that cannot take the caret (2026-12-16 secondary tabs UX spec §3.2: the row kebab a
+// browser without the Popover API hides) falls through to the row beside the deleted one.
+function UnfocusableDestinationList() {
+  const [rows, setRows] = useState<Security[]>(stored)
+  const remove = useDeleteWithUndo()
+  return (
+    <ul>
+      {rows.map((row) => (
+        <li key={row.id} data-row={row.id}>
+          <button type="button" disabled data-row-more>More {row.ticker}</button>
+          <button
+            type="button"
+            onClick={(event) => {
+              results.push(
+                remove({
+                  name: `security ${row.ticker}`,
+                  row: event.currentTarget.closest('li'),
+                  request,
+                  onDeleted: async () => setRows([...stored]),
+                  focusAfter: () => document.querySelector<HTMLElement>('[data-row="2"] [data-row-more]'),
+                  restoredRow: () => document.querySelector<HTMLElement>(`[data-row="${row.id}"]`),
+                }),
+              )
+            }}
+          >
+            Delete {row.ticker}
+          </button>
+        </li>
+      ))}
+    </ul>
+  )
+}
+
+describe('useDeleteWithUndo — a destination that cannot take the caret', () => {
+  it('falls through to the row beside the deleted one, where the delete was pressed', async () => {
+    request.mockImplementationOnce(deletes(1))
+    render(<ToastProvider><UnfocusableDestinationList /></ToastProvider>)
+    const del = screen.getByRole('button', { name: 'Delete VOO' })
+    del.focus()
+    fireEvent.click(del)
+    await waitFor(() => expect(polite()).toContain('Deleted security VOO'))
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Delete VTI' }))
+  })
+})

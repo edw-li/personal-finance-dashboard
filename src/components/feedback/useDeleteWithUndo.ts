@@ -174,8 +174,13 @@ export function useDeleteWithUndo(): (options: DeleteWithUndoOptions) => Promise
       const handBack = (onlyIfLost: boolean) => {
         if (onlyIfLost && !caretLost()) return
         const named = options.focusAfter?.() ?? null
-        if (named?.isConnected) named.focus()
-        else focusIn(neighbour, asked)
+        if (named?.isConnected) {
+          named.focus()
+          if (document.activeElement === named) return
+        }
+        // No destination, or one that would not take the caret (a kebab a no-Popover-API browser hides,
+        // 2026-12-16 secondary tabs UX spec §3.2): the row beside the deleted one.
+        focusIn(neighbour, asked)
       }
       // A table row rolls up, measured as it stands: before data-leaving fades it.
       const collapse = row === null ? null : collapseOut(row)
