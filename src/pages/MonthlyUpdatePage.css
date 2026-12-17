@@ -540,6 +540,44 @@
   white-space: nowrap;
 }
 .entry-balances .entry-source-note { color: var(--warn); white-space: normal; }
+/* The Spending step's marks (2026-12-17 spending from transactions spec §11.2): the source mark's look,
+   as a button that opens the month's transactions. No fill and no border; a dotted underline says it
+   can be pressed without leaning on colour, and the house focus ring shows it to a keyboard. */
+.entry-spending .entry-source,
+.entry-take-home-card .entry-source {
+  margin-inline-start: 0.5rem;
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  font-size: 0.75rem;
+  color: var(--muted);
+  white-space: nowrap;
+  text-decoration: underline dotted;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+.entry-spending .entry-source:hover,
+.entry-take-home-card .entry-source:hover { color: var(--text); }
+/* The take-home mark sits on a line of its own under the boxes, flush with them. */
+.entry-take-home-source { margin: 0.5rem 0 0; }
+.entry-take-home-source .entry-source { margin-inline-start: 0; }
+/* The lines above the Spending table (§11.3): the summary line's register, Review transactions at the
+   end of the row, wrapping under them on a narrow page. What needs the reader takes the advisory
+   --warn; its words carry the meaning. */
+.entry-feed {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 0.5rem 0.75rem;
+  margin: 0 0 0.9rem;
+  color: var(--muted);
+  font-size: 0.85rem;
+}
+.entry-feed-lines { min-width: 0; }
+.entry-feed-lines p { margin: 0; }
+.entry-feed-attention { color: var(--warn); }
 
 /* ── What's due (2026-09-23 spec §M2) ─────────────────────────────────────────────────── */
 /* One chip per due part at the top of the wizard. Overdue chips wear --warn on the border AND say

@@ -102,6 +102,34 @@ describe('MonthlyUpdatePage.css — the Spending step (2026-12-08 input pages re
     expect(css.indexOf(narrow)).toBeGreaterThan(css.indexOf('.entry-table .entry-budget-col { width: 120px;'))
   })
 
+  // The marks (2026-12-17 spending from transactions spec §11.2) are buttons wearing the Balances step's
+  // source mark: muted, smaller, on one line, with nothing of a button's fill or border; an underline,
+  // never colour alone, says they can be pressed. Tokens only, so both themes hold.
+  it('dresses the transaction marks as the source mark, and lays out the lines above the table', () => {
+    for (const selector of ['.entry-spending .entry-source', '.entry-take-home-card .entry-source']) {
+      const mark = declarationsFor(selector)
+      expect(mark).toContain('margin-inline-start: 0.5rem;')
+      expect(mark).toContain('font-size: 0.75rem;')
+      expect(mark).toContain('color: var(--muted);')
+      expect(mark).toContain('white-space: nowrap;')
+      expect(mark).toContain('border: 0;')
+      expect(mark).toContain('background: none;')
+      expect(mark).toContain('text-decoration: underline dotted;')
+      // font: inherit first, or the shorthand would undo the size.
+      expect(mark.indexOf('font: inherit;')).toBeLessThan(mark.indexOf('font-size: 0.75rem;'))
+      expect(mark).not.toMatch(/#[0-9a-f]{3,8}\b/i)
+    }
+    expect(declarationsFor('.entry-spending .entry-source:hover')).toContain('color: var(--text);')
+    expect(declarationsFor('.entry-take-home-source .entry-source')).toContain('margin-inline-start: 0;')
+    const feed = declarationsFor('.entry-feed')
+    expect(feed).toContain('display: flex;')
+    expect(feed).toContain('flex-wrap: wrap;')
+    expect(feed).toContain('color: var(--muted);')
+    expect(feed).toContain('font-size: 0.85rem;')
+    expect(declarationsFor('.entry-feed-attention')).toContain('color: var(--warn);')
+    expect(declarationsFor('.entry-feed-lines p')).toContain('margin: 0;')
+  })
+
   it('lets the sub-card frame the take-home', () => {
     expect(declarationsFor('.entry-take-home-card .entry-take-home')).toContain('margin: 0;')
     expect(declarationsFor('.entry-take-home-card > .meta-row')).toContain('margin: 0;')
