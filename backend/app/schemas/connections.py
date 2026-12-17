@@ -1,0 +1,254 @@
+"""Account connections wire shapes (2026-12-17 account connections spec §10), key for key with
+src/api/connections.ts and src/api/monthProposal.ts: the frontend was written against the
+same contract.
+
+Money is a decimal string with two places (Money below), dates ISO, timestamps ISO with an
+offset. Nothing here carries a secret: no access token, ciphertext, provider key or client id
+has a field to land in, and the one link token leaves through LinkTokenOut alone (§5.3).
+"""
+
+from datetime import date, datetime
+from decimal import ROUND_HALF_UP, Decimal
+from typing import Annotated, Literal
+
+from pydantic import BaseModel, Field, PlainSerializer
+
+CENT = Decimal("0.01")
+
+# Two places always: a Numeric(14,2) column already reads that way, but a value computed in
+# Python (a sum, a negation of zero) may not, and the browser compares the strings.
+Money = Annotated[
+    Decimal,
+    PlainSerializer(
+        lambda value: str(value.quantize(CENT, rounding=ROUND_HALF_UP) + 0),
+        return_type=str,
+        when_used="json",
+    ),
+]
+
+
+# ── The overview (§10.1) ──────────────────────────────────────────────────────────────────
+
+
+class PlaidProviderOut(BaseModel):
+    configured: bool
+    environment: Literal["production", "sandbox"]
+    # Plaid logins of the production environment ever created here, removed ones included:
+    # the Trial plan never gives a slot back.
+    items_used: int
+    items_limit: int
+    missing: list[str]
+
+
+class SnaptradeProviderOut(BaseModel):
+    configured: bool
+    missing: list[str]
+
+
+class ProvidersOut(BaseModel):
+    plaid: PlaidProviderOut
+    snaptrade: SnaptradeProviderOut
+
+
+class SplitMemberOut(BaseModel):
+    account_id: int
+    kind: str
+
+
+class AccountMappingOut(BaseModel):
+    mode: str
+    account_id: int | None
+    invert_sign: bool
+    members: list[SplitMemberOut]
+
+
+class ConnectionAccountOut(BaseModel):
+    id: int
+    name: str
+    official_name: str | None
+    mask: str | None
+    kind: str
+    subtype: str | None
+    currency: str | None
+    is_gone: bool
+    last_balance: Money | None  # the raw provider value, before any sign flip
+    last_balance_at: datetime | None
+    mapping: AccountMappingOut
+
+
+class ConnectionOut(BaseModel):
+    id: int
+    provider: str
+    environment: str
+    institution_name: str
+    person_id: int | None
+    status: str
+    status_detail: str | None
+    consent_expires_at: datetime | None
+    last_synced_at: datetime | None
+    created_at: datetime
+    accounts: list[ConnectionAccountOut]
+
+
+class RuleOut(BaseModel):
+    kind: str
+    amount: Money | None
+
+
+class CoverageRowOut(BaseModel):
+    account_id: int
+    mechanism: Literal["synced", "estimated", "rule", "manual", "derived"]
+    detail: str | None
+    rule: RuleOut | None
+
+
+class CoverageCountsOut(BaseModel):
+    accounts: int  # active accounts, derived parents left out
+    synced: int
+    estimated: int
+    rule: int
+    manual: int
+
+
+class SyncRunConnectionOut(BaseModel):
+    connection_id: int
+    provider: str
+    institution_name: str
+    ok: bool
+    accounts: int
+    error: str | None
+
+
+class SyncRunMonthOut(BaseModel):
+    month: date
+    action: str
+    detail: str | None
+    batch_id: str | None
+
+
+class SyncRunOut(BaseModel):
+    """One run of the daily read (§7 step 9)."""
+
+    at: datetime
+    trigger: str
+    ok: bool
+    duration_ms: int
+    connections: list[SyncRunConnectionOut]
+    month: SyncRunMonthOut | None
+    error: str | None
+
+
+class ConnectionsOverviewOut(BaseModel):
+    providers: ProvidersOut
+    auto_record: bool
+    connections: list[ConnectionOut]
+    coverage: list[CoverageRowOut]
+    counts: CoverageCountsOut
+    last_run: SyncRunOut | None
+    runs: list[SyncRunOut]
+    next_run_at: datetime | None
+    scheduler_running: bool
+
+
+# ── Linking and logins (§10.2) ────────────────────────────────────────────────────────────
+
+
+class LinkTokenIn(BaseModel):
+    mode: Literal["bank", "investment", "update"]
+    connection_id: int | None = None
+
+
+class LinkTokenOut(BaseModel):
+    link_token: str
+    expiration: datetime | None
+
+
+class PlaidExchangeIn(BaseModel):
+    public_token: str = Field(min_length=1)
+    institution_id: str | None = None
+    institution_name: str | None = None
+    person_id: int | None = None
+    confirm_duplicate: bool = False
+
+
+class SnaptradePortalIn(BaseModel):
+    return_url: str
+    connection_id: int | None = None
+
+
+class SnaptradePortalOut(BaseModel):
+    redirect_uri: str
+
+
+class ReconcileOut(BaseModel):
+    added: int  # logins the dashboard had not seen before
+    connections: list[ConnectionOut]
+
+
+class ConnectionPatchIn(BaseModel):
+    person_id: int | None  # required, null = joint or not said
+
+
+class ConnectionSettingsIn(BaseModel):
+    auto_record: bool
+
+
+class ConnectionSettingsOut(BaseModel):
+    auto_record: bool
+
+
+# ── Mapping and rules (§10.3) ─────────────────────────────────────────────────────────────
+
+
+class SplitMemberIn(BaseModel):
+    account_id: int
+    kind: str  # checked against SPLIT_KINDS by the service, so the refusal has its sentence
+
+
+class AccountMappingIn(BaseModel):
+    mode: str  # checked by the service, for the same reason
+    account_id: int | None = None
+    invert_sign: bool | None = None  # omitted keeps the stored flag
+    members: list[SplitMemberIn] | None = None
+
+
+class AccountRuleIn(BaseModel):
+    kind: str
+    amount: Decimal | None = None
+
+
+class AccountRuleOut(BaseModel):
+    account_id: int
+    kind: str
+    amount: Money | None
+
+
+# ── The month proposal (§10.4) ────────────────────────────────────────────────────────────
+
+
+class ProposalRowOut(BaseModel):
+    account_id: int
+    source: Literal["synced", "estimated", "rule", "carried", "none"]
+    value: Money | None
+    reading_date: date | None
+    label: str | None
+    note: str | None
+    stored: Money | None
+
+
+class ProposalSummaryOut(BaseModel):
+    synced: int
+    estimated: int
+    rule: int
+    carried: int
+    none: int
+    differs: int
+
+
+class MonthProposalOut(BaseModel):
+    month: date
+    active: bool
+    recorded_automatically: bool
+    window_end: date
+    rows: list[ProposalRowOut]
+    summary: ProposalSummaryOut
