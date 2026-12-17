@@ -16,11 +16,12 @@ function valueOf(row: Pick<CategoryMapRow, 'target' | 'category_id'>): string {
   return row.target
 }
 
-/** What a value sends. */
+/** What a value sends. Only the select's own option values arrive here. */
 function bodyOf(value: string): CategoryMapIn {
   if (value === ASK) return { target: null, category_id: null }
+  if (value === 'take_home' || value === 'not_counted') return { target: value, category_id: null }
   if (value.startsWith('category:')) return { target: 'category', category_id: Number(value.slice('category:'.length)) }
-  return { target: value as 'take_home' | 'not_counted', category_id: null }
+  throw new Error(`Not an option of the category list's select: ${value}`)
 }
 
 /** The rows under each primary, in the server's order (by primary, then by detailed code). */
