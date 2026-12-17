@@ -36,7 +36,7 @@ export default function CategoryHistory({ matrix, categoryId, index, onInspect, 
   const since = series && budgetSinceIndex(series.budgets, index)
   const value = series?.values[index] ?? null
   const gap = budget === null || value === null ? null : Math.round((Number(value) - Number(budget)) * 100) / 100
-  const title = `${category?.name} · ${month === undefined ? '' : formatMonth(month)}`
+  const title = `${category?.name ?? ''} · ${month === undefined ? '' : formatMonth(month)}`
   const verdict = gap === null ? null : gap === 0 ? 'At budget' : formatCurrency(Math.abs(gap)) + (gap > 0 ? ' over budget' : ' under budget')
   const limit = (budget === null ? 'No budget in force' : 'Limit ' + formatCurrency(budget))
     + (since != null ? ' · since ' + formatMonth(matrix.months[since]) : '')

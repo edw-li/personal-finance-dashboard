@@ -226,7 +226,9 @@ it('puts every listed row on one dollar scale, under a key, and draws a row with
   expect(empty.getAttribute('aria-valuetext')).toBe('No entry')
   expect(marks(empty)).toMatchObject({ fill: '0.00%', tick: '25.00%', cut: '', over: false })
   const key = document.querySelector('.budget-key') as HTMLElement
-  expect(Array.from(key.children, item => item.textContent)).toEqual([
+  // A list, so a screen reader reads four items rather than one run-on string.
+  expect(key.tagName).toBe('UL')
+  expect(within(key).getAllByRole('listitem').map(item => item.textContent)).toEqual([
     'Spent within the limit', 'Past the limit', 'Limit', 'One dollar scale for the list',
   ])
   // Above the list it reads.
@@ -1138,6 +1140,8 @@ describe('the selection carries (secondary tabs §6.2)', () => {
       expect(marker.hasAttribute('data-placed')).toBe(true)
       // The list of rows without a budget selects nothing, and has no marker.
       expect(document.querySelectorAll('.budget-marker')).toHaveLength(1)
+      // After the rows, so meters.css's :nth-child count for the arrival stagger starts at the first row.
+      expect(list.firstElementChild?.classList.contains('budget-entry')).toBe(true)
     } finally {
       restore()
     }
@@ -1158,6 +1162,36 @@ describe('the selection carries (secondary tabs §6.2)', () => {
       expect(marker.style.transform).toBe('translateY(0px)')
     } finally {
       restore()
+    }
+  })
+
+  it('places a marker afresh, without a glide, when the layout comes back side by side', () => {
+    let narrow = false
+    const listeners = new Set<() => void>()
+    vi.stubGlobal('matchMedia', (query: string) => ({
+      get matches() { return narrow && query.includes('max-width: 1100px') },
+      addEventListener: (_: string, listener: () => void) => listeners.add(listener),
+      removeEventListener: (_: string, listener: () => void) => listeners.delete(listener),
+    }))
+    const flip = (next: boolean) => act(() => {
+      narrow = next
+      listeners.forEach(listener => listener())
+    })
+    const restore = layOut()
+    try {
+      render(<AsInTheApp><BudgetPanel matrix={both} monthIndex={1} onBudgetsChanged={onBudgetsChanged} /></AsInTheApp>)
+      fireEvent.click(screen.getByRole('button', { name: 'Food' }))
+      expect(document.querySelector('.budget-marker')?.hasAttribute('data-placed')).toBe(true)
+      flip(true)
+      expect(document.querySelector('.budget-marker')).toBeNull()
+      flip(false)
+      const marker = document.querySelector('.budget-marker') as HTMLElement
+      // A new marker lives where it lands; it does not glide in from the list's top.
+      expect(marker.hasAttribute('data-placed')).toBe(false)
+      expect(marker.style.transform).toBe('translateY(48px)')
+    } finally {
+      restore()
+      vi.unstubAllGlobals()
     }
   })
 

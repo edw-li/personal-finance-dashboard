@@ -122,12 +122,16 @@ function BudgetRows({ children, label, selected, inline }: {
   const marked = selected !== undefined && !inline
   const markerRef = useRef<HTMLSpanElement>(null)
   // The FIRST placement is where the marker lives, not a move (LocalSectionNav's idiom): data-placed goes
-  // on from the second placement, and the glide hangs on that attribute. A new month or order remounts
-  // the list (its key), so the marker lands there without travelling.
+  // on from the second placement, and the glide hangs on that attribute. A new month or mode remounts
+  // the list (its key is month + mode), so the marker lands there without travelling; a new order within
+  // a mode does not, and the marker glides. A marker gone (the narrow layout) and back is placed afresh.
   const placedRef = useRef(false)
   useLayoutEffect(() => {
     const box = ref.current
-    if (!marked || box === null) return
+    if (!marked || box === null) {
+      placedRef.current = false
+      return
+    }
     const place = () => {
       const marker = markerRef.current
       const entry = box.querySelector<HTMLElement>(`.budget-entry[data-budget-category="${selected}"]`)
@@ -149,9 +153,11 @@ function BudgetRows({ children, label, selected, inline }: {
   return (
     <div ref={ref} className={marked ? 'budget-rows has-marker' : 'budget-rows'} role={capped ? 'region' : undefined}
       aria-label={capped ? label : undefined} tabIndex={capped ? 0 : undefined}>
-      {/* Decorative: the name's aria-pressed already says which row is selected. */}
-      {marked && <span ref={markerRef} className="budget-marker" aria-hidden="true" />}
       {children}
+      {/* Decorative: the name's aria-pressed already says which row is selected. After the rows, so
+          meters.css's :nth-child count for the arrival stagger starts at the first row; it paints
+          behind them all the same (z-index -1 in the isolated list). */}
+      {marked && <span ref={markerRef} className="budget-marker" aria-hidden="true" />}
     </div>
   )
 }
@@ -709,12 +715,12 @@ export default function BudgetPanel({
             <div>
               {ordered.length > 0 && (
                 // The meters' legend (secondary tabs §6.1): the swatches are drawn, the words are read.
-                <p className="budget-key">
-                  <span><i className="budget-key-within" aria-hidden="true" />Spent within the limit</span>
-                  <span><i className="budget-key-past" aria-hidden="true" />Past the limit</span>
-                  <span><i className="budget-key-limit" aria-hidden="true" />Limit</span>
-                  <span>One dollar scale for the list</span>
-                </p>
+                <ul className="budget-key">
+                  <li><i className="budget-key-within" aria-hidden="true" />Spent within the limit</li>
+                  <li><i className="budget-key-past" aria-hidden="true" />Past the limit</li>
+                  <li><i className="budget-key-limit" aria-hidden="true" />Limit</li>
+                  <li>One dollar scale for the list</li>
+                </ul>
               )}
               <BudgetRows key={month + mode} label="Budgeted categories" selected={current?.category.id} inline={inlineHistory}>
                 {ordered.map(({ category, since, spent, progress }) => (

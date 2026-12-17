@@ -3,7 +3,8 @@ import { prefersReducedMotion } from '../useReducedMotion'
 
 const FADING = 'is-crossfading'
 
-/** Fades an element's new content in whenever `key` changes (2026-12-16 secondary tabs §6.2): the
+/** Fades an element's new content in whenever `key` changes (the old content is not faded out: it is
+ *  replaced, and the new one rises from transparent). 2026-12-16 secondary tabs §6.2: the
  *  inspector's title and notes as the selection moves. It restarts a CSS animation (budgets.css
  *  `.is-crossfading`, on --t-xfade) rather than queueing one, so the latest content always wins; first
  *  paint and reduced motion change at once. The class stays on after the fade: it is inert once played. */

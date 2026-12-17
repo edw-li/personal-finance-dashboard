@@ -40,7 +40,8 @@ it('keeps the month bars, their buttons and the headline as the same elements ac
   const headline = detail.querySelector('strong') as HTMLElement
   expect(bars.map(bar => bar.style.width)).toEqual(['50%', '100%', '75%'])
   rerender(view(2))
-  expect(within(detail).getAllByRole('button')).toEqual(buttons)
+  expect(within(detail).getAllByRole('button')).toHaveLength(buttons.length)
+  within(detail).getAllByRole('button').forEach((button, i) => expect(button).toBe(buttons[i]))
   const after = Array.from(detail.querySelectorAll<HTMLElement>('.category-track i'))
   after.forEach((bar, i) => expect(bar).toBe(bars[i]))
   // A missing month is an empty bar, still the same element.
