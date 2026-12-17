@@ -15,7 +15,7 @@ import type {
   TaxYearUpdate,
   WithholdingOut,
 } from '../types/api'
-import { clearSnapshots, setSnapshot } from '../api/snapshotCache'
+import { clearSnapshots, clearSnapshotsWhere, setSnapshot } from '../api/snapshotCache'
 import { setServerToday } from '../utils/productToday'
 import { currentYear } from '../utils/months'
 import { TAX_FLAG_SNAPSHOT } from '../components/shell/navTasks'
@@ -4306,6 +4306,28 @@ describe('TaxesPage — the Inputs tab’s badge (2026-12-16 secondary tabs §5)
     act(() => setSnapshot(TAX_FLAG_SNAPSHOT, { year, count: 0 }))
     expect(tab.querySelector('.local-section-badge')).toBeNull()
     expect(tab.hasAttribute('aria-describedby')).toBe(false)
+    // A dropped count (a save, then a re-read the shell could not make) is no count: the tab
+    // clears as the sidebar's mark does.
+    act(() => setSnapshot(TAX_FLAG_SNAPSHOT, { year, count: 2 }))
+    expect(tab.querySelector('.local-section-badge')?.textContent).toBe('2 differ')
+    act(() => clearSnapshotsWhere((key) => key === TAX_FLAG_SNAPSHOT))
+    expect(tab.querySelector('.local-section-badge')).toBeNull()
+  })
+
+  it('asks for nothing of its own: the badge costs no request', async () => {
+    vi.mocked(fetchTaxYears).mockResolvedValue([row(year - 1), row(year)])
+    renderPage(`/taxes?section=summary&year=${year}`)
+    await readyInputs()
+    await waitFor(() => expect(vi.mocked(fetchWithholding)).toHaveBeenCalled())
+    const without = vi.mocked(fetchWithholding).mock.calls.length
+    cleanup()
+    clearSnapshots()
+    vi.mocked(fetchWithholding).mockClear()
+    setSnapshot(TAX_FLAG_SNAPSHOT, { year, count: 3 })
+    renderPage(`/taxes?section=summary&year=${year}`)
+    await screen.findByRole('tab', { name: 'Inputs', description: '3 inputs differ from your records' })
+    await readyInputs()
+    expect(vi.mocked(fetchWithholding).mock.calls.length).toBe(without)
   })
 
   it('shows no badge on another year, or for a count read in another year', async () => {

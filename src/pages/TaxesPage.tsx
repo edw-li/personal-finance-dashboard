@@ -1,5 +1,5 @@
 import { LocalSectionNav, LocalSectionPanel, useLocalSections } from '../components/shell/LocalSections'
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { useLocation, useNavigate, useSearchParams } from 'react-router-dom'
 import { ApiError, describeError } from '../api/client'
 import { undoBatch } from '../api/lifecycle'
@@ -156,17 +156,19 @@ function mfsCaveat(primary: string | null): string {
   )
 }
 
+function subscribeTaxFlag(change: () => void): () => void {
+  return onSnapshotChange((key) => { if (key === TAX_FLAG_SNAPSHOT) change() })
+}
+const readTaxFlag = (): TaxFlag | null => getSnapshot<TaxFlag>(TAX_FLAG_SNAPSHOT) ?? null
+
 export default function TaxesPage() {
   const navigate = useNavigate()
   const location = useLocation()
   const views = useLocalSections(PAGE_SECTIONS, 'summary', { resolveLegacy: ({ searchParams, hash }) => searchParams.has('whatif') || searchParams.has('whatif-lot') || searchParams.has('sale_ticker') || searchParams.has('espp_lot') ? 'whatif' : hash.includes('bracket') ? 'tables' : hash.includes('input') ? 'inputs' : null })
   // The Inputs tab's "N differ" (2026-12-16 secondary tabs §5): the count the shell's sidebar
-  // mark already reads and caches, never a request of this page's. A drop (a tax-input save) keeps
-  // the last count until the shell's re-read lands, as the sidebar mark does.
-  const [taxFlag, setTaxFlag] = useState<TaxFlag | null>(() => getSnapshot<TaxFlag>(TAX_FLAG_SNAPSHOT) ?? null)
-  useEffect(() => onSnapshotChange((key, value) => {
-    if (key === TAX_FLAG_SNAPSHOT && value !== undefined) setTaxFlag(value as TaxFlag)
-  }), [])
+  // mark already reads and caches, never a request of this page's — read straight from the cache,
+  // so a failed read (which leaves no count there) clears the tab as it clears the mark.
+  const taxFlag = useSyncExternalStore(subscribeTaxFlag, readTaxFlag)
   // The selected tax year lives in the URL (2026-09-03 sandbox lane T). Every card on this
   // page answers for ONE year — the what-if card most of all, whose entries mean nothing
   // against the wrong one — so a shared address has to name it, and the assistant's
