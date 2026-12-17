@@ -1601,6 +1601,31 @@ describe('WithholdingPanel — your inputs vs your records (2026-09-23 spec §W4
     expect(within(recon()).queryByRole('row', { name: /^RSU income — Edward/ })).toBeNull()
   })
 
+  // A kept row outlives only the Apply that kept it: a reload the page asks for (an edit elsewhere,
+  // the refreshKey) lets it go, and a matching row hides again.
+  it('lets go of a kept row when the page reloads the card for an edit made elsewhere', async () => {
+    const applied = reconciled()
+    const rows = applied.reconciliation!.rows.map((row) =>
+      row.key === 'rsu'
+        ? { ...row, typed: '171235.24', difference: '0.00', tax_effect: '0.00', flagged: false, apply: null }
+        : row,
+    )
+    vi.mocked(fetchWithholding)
+      .mockResolvedValueOnce(reconciled())
+      .mockResolvedValue({ ...applied, reconciliation: { ...applied.reconciliation!, rows, flagged_count: 4 } })
+    vi.mocked(putTaxInputs).mockResolvedValue({ year: 2026, filing_status: 'married_joint', people: [], sections: [] })
+    const { rerender } = render(<WithholdingPanel year={2026} onVestApplied={vi.fn()} goTo={vi.fn()} refreshKey={0} />)
+    await screen.findByText('Your inputs vs your records')
+    fireEvent.click(within(recon()).getByRole('button', { name: 'Apply vest income to W-2 inputs' }))
+    await within(recon()).findByText('4 inputs differ from your records by more than $250 of tax')
+    expect(reconRow('Edward', 'RSU income')).toBeTruthy()
+
+    rerender(<WithholdingPanel year={2026} onVestApplied={vi.fn()} goTo={vi.fn()} refreshKey={1} />)
+    await waitFor(() => expect(vi.mocked(fetchWithholding)).toHaveBeenCalledTimes(3))
+    await waitFor(() => expect(within(recon()).queryByRole('row', { name: /^RSU income — Edward/ })).toBeNull())
+    expect(toggle().textContent).toBe('Show 3 matching lines')
+  })
+
   // Review M2: a drag or double-click that selects a figure ends in a click; it is not a door.
   it('does not open Inputs from a row click that selected text or began on a control', async () => {
     vi.mocked(fetchWithholding).mockResolvedValue(reconciled())

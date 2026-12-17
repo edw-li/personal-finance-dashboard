@@ -205,7 +205,7 @@ export function Facts({
       {/* Read-only on purpose: the Inputs view edits these rows, and a second editor here would be
           two write paths racing over one row. Simulated mode shows the leg the server computed. */}
       {withholding.partner_wages !== null && (
-        <p className="wio-facts wio-facts-partner">
+        <p className="wio-facts">
           Includes {partnerGrid?.name ?? 'your partner'}{' '}
           <span className="badge">{simulated ? 'simulated' : 'entered, not simulated'}</span>{' '}
           <span className="wio-fact">

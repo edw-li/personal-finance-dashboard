@@ -137,10 +137,13 @@ export default function WithholdingPanel({
   const [applyError, setApplyError] = useState<{ key: string; message: string } | null>(null)
   // The rows an Apply landed on, for the year it landed in: the reload usually brings such a row
   // back matching, and the reconciliation hides matching rows at rest — which would unmount the
-  // door the Apply just handed focus to. They stay shown until the toggle is pressed (review I1).
-  const [kept, setKept] = useState<{ year: number; keys: string[] }>({ year, keys: [] })
+  // door the Apply just handed focus to. They stay shown until the toggle is pressed (review I1),
+  // and no longer than the year and the page's refreshKey they were kept under: a reload the page
+  // asks for (an edit made elsewhere) is not the Apply's, and lets them go.
+  const [kept, setKept] = useState<{ year: number; refresh: number; keys: string[] }>({ year, refresh: refreshKey, keys: [] })
+  const keptNow = kept.year === year && kept.refresh === refreshKey ? kept.keys : undefined
   const confirm = useConfirm()
-  const latest = useLatest({ year, onVestApplied })
+  const latest = useLatest({ year, onVestApplied, refreshKey })
   const applyFlight = useRef(false)
   const alive = useRef(true)
   const panelRef = useRef<HTMLElement>(null)
@@ -231,7 +234,11 @@ export default function WithholdingPanel({
       if (alive.current && latest.current.year === year) {
         // The matched row will lose Apply when this read lands; its Inputs door stays.
         if (document.activeElement === anchor) anchor.closest('tr')?.querySelector<HTMLElement>('[aria-label^="Open Inputs"]')?.focus({ preventScroll: true })
-        setKept((was) => ({ year, keys: was.year === year ? [...was.keys, rowKey] : [rowKey] }))
+        setKept((was) => ({
+          year,
+          refresh: latest.current.refreshKey,
+          keys: was.year === year && was.refresh === latest.current.refreshKey ? [...was.keys, rowKey] : [rowKey],
+        }))
         // This card's own liability just moved with the input it wrote.
         setReload({})
       }
@@ -423,8 +430,8 @@ export default function WithholdingPanel({
                       }
                 }
                 goTo={goTo}
-                kept={kept.year === year ? kept.keys : undefined}
-                onToggle={() => setKept({ year, keys: [] })}
+                kept={keptNow}
+                onToggle={() => setKept({ year, refresh: refreshKey, keys: [] })}
               />
             )}
 
