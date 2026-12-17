@@ -953,3 +953,22 @@
   .connections-split-row { grid-template-columns: minmax(0, 1fr); }
 }
 .connections-rule { display: grid; gap: 0.75rem; }
+
+/* --- Spending from transactions: the Connections page's Spending card (2026-12-17 spec §10) --- */
+
+/* The head, the accounts table and three disclosures, one under the other. The body may shrink with
+   the card and a long institution or account name breaks rather than pushing the card wider. */
+.connections-spending-body { display: grid; gap: 0.9rem; min-width: 0; }
+.connections-spending-head { margin: 0; overflow-wrap: anywhere; }
+/* Each table scrolls inside its own box, sideways too on a narrow screen: never the page. */
+.connections-spending .settings-scroll { overflow-x: auto; max-width: 100%; }
+.connections-spending select.field-input { width: auto; max-width: min(16rem, 100%); }
+/* The switch box in the accent, as the Recording switches are. */
+.connections-counts-table input[type='checkbox'] { accent-color: var(--accent); width: 1rem; height: 1rem; }
+/* The category list's primaries head their rows as the coverage table's groups do. */
+.data-table.connections-map-table tbody > tr.accounts-group-row > th { padding-top: 0.9rem; }
+/* The comparison: each pair of figures on one line; a difference of more than a dollar in heavier
+   type, and said in words beside it for a screen reader, so weight is never the only carrier. */
+.connections-compare-table .num { white-space: nowrap; }
+.connections-compare-table > caption { caption-side: top; text-align: left; padding-bottom: 0.4rem; }
+.connections-compare-differs { font-weight: 600; }
