@@ -174,7 +174,8 @@ describe('the tile-row fence (2026-09-25 polish spec §4.1)', () => {
         'pages/OverviewPage.tsx', // a table of tile elements
       ]),
     )
-    expect(scanned.reduce((sum, { rows }) => sum + rows, 0)).toBeGreaterThanOrEqual(18)
+    // 16 since Will I owe? drew its answer without its two tile rows (2026-12-16 secondary tabs spec §1.9).
+    expect(scanned.reduce((sum, { rows }) => sum + rows, 0)).toBeGreaterThanOrEqual(16)
   }, 30_000)
 
   it('the matcher flags what is not a tile — and follows the shapes the pages write', () => {

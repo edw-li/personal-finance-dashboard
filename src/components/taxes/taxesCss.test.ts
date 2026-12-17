@@ -190,3 +190,65 @@ describe('the Taxes → Inputs cards (taxes.css)', () => {
     expect(CSS).not.toContain('.tax-input-grid.is-split')
   })
 })
+
+// "Will I owe?": answer, why, what to do (2026-12-16 secondary tabs spec §1). jsdom has no layout
+// and no container queries, so the geometry the mock fixed is pinned here as text.
+describe('the Will I owe? card (taxes.css)', () => {
+  it('sets the answer beside its action, in one column without one or under a 760px container', () => {
+    expect(CSS).toContain('.wio-answer { display: grid; grid-template-columns: minmax(0, 1fr);')
+    expect(CSS).toContain('.wio-answer:has(> .wio-act) { grid-template-columns: minmax(0, 1fr) 372px; }')
+    expect(CSS).toContain('@container page (width < 760px) { .wio-answer:has(> .wio-act) { grid-template-columns: minmax(0, 1fr); } }')
+  })
+
+  it('draws the track’s segments in tokens: solid and dim accent, the outlined gap, the green past the tax', () => {
+    expect(CSS).toContain('.wio-seg.is-sofar { background: var(--accent); }')
+    expect(CSS).toContain('.wio-seg.is-tocome { background: var(--accent); opacity: .45; }')
+    expect(CSS).toContain('.wio-seg.is-gap { background: color-mix(in srgb, var(--negative) 20%, transparent); outline: 1px solid var(--negative); outline-offset: -1px; }')
+    expect(CSS).toContain('.wio-seg.is-over-sofar { background: var(--positive); }')
+    expect(CSS).toContain('.wio-seg.is-over-tocome { background: var(--positive); opacity: .45; }')
+  })
+
+  it('places ticks and the harbor label on the track’s own scale, the label left of the tick unless it is near the start', () => {
+    expect(CSS).toMatch(/\.wio-tick \{[^}]*left: var\(--at\);/)
+    expect(CSS).toMatch(/\.wio-tick-label \{[^}]*left: var\(--at\);/)
+    expect(CSS).toContain('.wio-tick-label.is-left { transform: translateX(-100%); padding-right: 7px; }')
+    expect(CSS).toContain('.wio-tick-label.is-right { padding-left: 7px; }')
+    expect(CSS).toContain('.wio-tick-label .is-met { color: var(--positive); }')
+    expect(CSS).toContain('.wio-tick-label .is-unmet { color: var(--warn); }')
+  })
+
+  it('draws the tax effect as a diverging bar, half a cell each way from the axis', () => {
+    expect(CSS).toContain('.wio-div > span { position: absolute; top: 0; height: 100%; width: calc(var(--w) / 2); }')
+    expect(CSS).toContain('.wio-div > .is-down { right: 50%; background: var(--positive);')
+    expect(CSS).toContain('.wio-div > .is-up { left: 50%; background: var(--negative);')
+  })
+
+  it('makes a row the door to Inputs: a pointer, and a wash on hover or keyboard focus', () => {
+    expect(CSS).toContain('.recon-table tr.is-door { cursor: pointer; }')
+    expect(CSS).toContain('.recon-table tr.is-door:is(:hover, :focus-within) > td { background: color-mix(in srgb, var(--accent) 9%, transparent); }')
+    expect(CSS).toContain('.recon-table tr.is-flagged > td:first-child { box-shadow: inset 3px 0 0 var(--warn); }')
+    expect(CSS).toContain('.recon-table tr.is-quiet > td { color: var(--muted); }')
+  })
+
+  it('gives the side findings one register: an accent rule, amber for a warning', () => {
+    expect(CSS).toContain('.wio-notes li::before { content: \'\'; align-self: stretch; border-radius: 2px; background: var(--accent); }')
+    expect(CSS).toContain('.wio-notes li.is-warn::before { background: var(--warn); }')
+  })
+
+  it('retires the tiles’ partner block, the side-ruled sentences, the old strip and its chip', () => {
+    for (const gone of [
+      '.withholding-partner',
+      '.withholding-trap',
+      '.withholding-remedy',
+      '.withholding-cta',
+      '.withholding-start',
+      '.recon-strip',
+      '.recon-matched',
+      '.recon-flag',
+      '.recon-actions .chip + .chip',
+      '.withholding-panel .hint .chip',
+    ]) {
+      expect(CSS).not.toContain(gone)
+    }
+  })
+})
