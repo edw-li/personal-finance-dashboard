@@ -627,7 +627,7 @@ The Connections page's Spending card in one read.
   "accounts": [
     {"connection_account_id": 7, "connection_id": 2, "institution_name": "Example Bank",
      "name": "Everyday Checking", "mask": "1234", "kind": "depository", "subtype": "checking",
-     "counts": true, "by_default": true, "same_as": null, "transactions": 412,
+     "counts": true, "by_default": true, "default_counts": true, "same_as": null, "transactions": 412,
      "oldest_on": "2025-01-03", "newest_on": "2026-12-16"}
   ],
   "feeds": [
@@ -649,9 +649,10 @@ The Connections page's Spending card in one read.
 
 - `active` is §7.1's.
 - `accounts`: every external account of every Plaid login of this environment that is not removed, in the
-  logins' order. `by_default` is true when no row overrides the type's default. `same_as` is the
-  `connection_account_id` of the account this one stands behind (§6.1), null for an account that is nobody's
-  double; such an account has `counts` false by default and keeps its switch.
+  logins' order. `by_default` is true when no row overrides the type's default. `default_counts` is what
+  `counts` is with no word from the reader: the type's default, and false for an account that stands behind
+  another. `same_as` is the `connection_account_id` of the account this one stands behind (§6.1), null for an
+  account that is nobody's double; such an account has `counts` false by default and keeps its switch.
 - `label` is the code in words: the primary, then the detailed code without the primary's prefix, underscores
   as spaces, sentence case ("Rent and utilities · Gas and electricity"); `primary_label` is the first half.
   The list is ordered by primary, then by detailed code.
@@ -816,7 +817,9 @@ of its own writes, and again when the page's own overview is re-read.
 ### 10.1 Head
 
 One sentence: "Transactions from 6 accounts count as spending; 2,140 read so far, back to Jan 3, 2025." With
-nothing counting: "No linked account counts as spending yet." With transactions to place: a second sentence,
+nothing counting: "No linked account counts as spending yet." Accounts under a login whose feed is `none` give
+no transactions and are left out of the count; when every account switched on is under such a login: "No
+account that counts as spending is under a login that shares its transactions." With transactions to place: a second sentence,
 "12 transactions need a category." and a link **Place them →** to the Spending page's Transactions view on
 the newest month that holds one, filtered to those (`?section=transactions&month=…&state=unplaced`).
 
@@ -827,17 +830,26 @@ Checking ··1234"), its type, a checkbox **Counts as spending** (saved on chang
 the latest winning, as the Fills control does), and what has been read ("412 since Jan 3, 2025", "None yet",
 "History still arriving", "This login does not share transactions"). A feed's failure sentence is shown under
 its accounts. An account that stands behind the same account of another login (§6.1) says so under its name,
-quietly: "Also linked through another login, so its transactions are counted once, from that one."; once the
-reader has turned it on, "Also linked through another login and counted from both. Turn one off if they are
-the same account."
+quietly: "Also linked through another login and counted there. This one is used only for the days before
+that login's history starts."; once the reader has turned it on, "Also linked through another login and
+counted from both. Turn one off if they are the same account."; and for one the reader's own word holds off
+(set through the API; the checkbox cannot produce it), "Also linked through another login and counted there
+only. Switched off here, it fills no earlier days."
+
+The checkbox sends `counts: null` whenever the reader's choice equals the account's `default_counts`, and the
+boolean otherwise. Ticking and unticking therefore puts an account back ON its default rather than leaving
+an explicit word behind, which matters for an account standing behind another: on its default it still
+fills the days before the other login's history starts (§6.1), and an explicit off would lose that.
 
 ### 10.3 How Plaid's categories become yours
 
 A disclosure, closed by default, titled with the count ("How Plaid's categories become yours · 38"). One row
 per list entry, grouped under the primary in words: the detailed label, how many transactions carry it, and a
 select: the reader's active categories in order, then **Take-home pay**, **Not counted**, **Ask me each
-time**. A row still as suggested says "Suggested" beside the select; it goes once the reader chooses, even the
-same value. Saved on change.
+time**. A row still as suggested says "Suggested" beside the select; it goes once the reader chooses another
+value. Keeping a suggestion leaves the tag (a select reports no change when the value it already shows is
+picked again), which costs nothing: a suggested row and a chosen row place a transaction the same way. Saved
+on change.
 
 ### 10.4 Your rules
 

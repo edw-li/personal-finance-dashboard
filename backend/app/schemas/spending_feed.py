@@ -27,6 +27,10 @@ class SpendingFeedAccountOut(BaseModel):
     subtype: str | None
     counts: bool
     by_default: bool  # no reader's word overrides the type's default
+    # What `counts` is with no word from the reader: the type's default, and false for an
+    # account standing behind another login. The interface sends null (back to the default)
+    # when the reader's choice equals it, so an account never loses its default by a round trip.
+    default_counts: bool
     # The account this one stands behind: the same real account under another login, counted
     # there (spec §6.1). Null for an account that is nobody's double.
     same_as: int | None = None

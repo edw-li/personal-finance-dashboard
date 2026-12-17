@@ -42,7 +42,11 @@ from app.schemas.spending_feed import (
     SpendingFeedOut,
     SpendingRuleOut,
 )
-from app.services.connections.feed_accounts import counting_by_account, standing_behind
+from app.services.connections.feed_accounts import (
+    counting_by_account,
+    default_counts,
+    standing_behind,
+)
 from app.services.connections.placing import Placement
 from app.services.connections.spending_proposal import is_active
 from app.services.connections.spending_store import (
@@ -191,6 +195,7 @@ async def _accounts(db: AsyncSession, *, only: int | None = None) -> list[Spendi
                 subtype=row.subtype,
                 counts=counting.get(row.id, False),
                 by_default=override is None,
+                default_counts=default_counts(row.kind, row.subtype) and row.id not in behind,
                 same_as=behind.get(row.id),
                 transactions=count,
                 oldest_on=oldest,

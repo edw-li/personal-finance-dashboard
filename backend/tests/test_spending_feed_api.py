@@ -38,6 +38,7 @@ ACCOUNT_KEYS = {
     "subtype",
     "counts",
     "by_default",
+    "default_counts",
     "same_as",
     "transactions",
     "oldest_on",
@@ -251,6 +252,7 @@ async def test_the_card_answers_the_contract(auth_client, db, plaid):
             "subtype": "checking",
             "counts": True,
             "by_default": True,
+            "default_counts": True,
             "same_as": None,
             "transactions": 6,
             "oldest_on": "2026-10-15",
@@ -266,6 +268,7 @@ async def test_the_card_answers_the_contract(auth_client, db, plaid):
             "subtype": None,
             "counts": True,
             "by_default": True,
+            "default_counts": True,
             "same_as": None,
             "transactions": 3,
             "oldest_on": "2026-11-20",
@@ -281,6 +284,7 @@ async def test_the_card_answers_the_contract(auth_client, db, plaid):
             "subtype": "savings",
             "counts": False,
             "by_default": True,
+            "default_counts": False,
             "same_as": None,
             "transactions": 1,
             "oldest_on": "2026-09-01",
@@ -512,6 +516,8 @@ async def test_the_account_switch_overrides_the_default_and_null_returns_to_it(
     body = resp.json()
     assert set(body) == ACCOUNT_KEYS
     assert (body["counts"], body["by_default"], body["transactions"]) == (False, False, 1)
+    # What it counts as with no word from the reader is said whatever the reader's word is.
+    assert body["default_counts"] is True
     card = (await auth_client.get(BASE)).json()
     assert card["accounts"][0] == body
     assert card["counts"]["unplaced"] == 0  # its transaction is no longer the reader's to place
@@ -528,6 +534,7 @@ async def test_the_account_switch_overrides_the_default_and_null_returns_to_it(
 
     body = (await auth_client.put(f"{BASE}/accounts/{savings.id}", json={"counts": True})).json()
     assert (body["counts"], body["by_default"]) == (True, False)
+    assert body["default_counts"] is False  # a savings account's own default, switched on or not
 
 
 async def test_the_same_account_under_a_second_login_is_listed_standing_behind_the_first(
@@ -550,6 +557,8 @@ async def test_the_same_account_under_a_second_login_is_listed_standing_behind_t
     assert (by_id[checking.id]["counts"], by_id[checking.id]["by_default"]) == (True, True)
     listed = by_id[double.id]
     assert (listed["counts"], listed["by_default"], listed["same_as"]) == (False, True, checking.id)
+    # A checking account counts by default; one standing behind another login does not.
+    assert (by_id[checking.id]["default_counts"], listed["default_counts"]) == (True, False)
     # Its own stored transaction is still said on its row; the card counts the purchase once.
     assert listed["transactions"] == 1
     assert card["counts"]["transactions"] == 1
@@ -558,6 +567,9 @@ async def test_the_same_account_under_a_second_login_is_listed_standing_behind_t
     # it would be.
     body = (await auth_client.put(f"{BASE}/accounts/{double.id}", json={"counts": True})).json()
     assert (body["counts"], body["by_default"], body["same_as"]) == (True, False, checking.id)
+    # Switched on, it still says its default is off: switching it off again is "back to the
+    # default" for the interface, which keeps it filling the first login's earlier days.
+    assert body["default_counts"] is False
     assert (await auth_client.get(BASE)).json()["counts"]["transactions"] == 2
 
     body = (await auth_client.put(f"{BASE}/accounts/{double.id}", json={"counts": None})).json()
