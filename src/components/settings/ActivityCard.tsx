@@ -42,6 +42,11 @@ function ReportBody({ detail }: { detail: ActivityRunDetail }) {
   return <pre className="activity-raw">{JSON.stringify(detail.report, null, 2)}</pre>
 }
 
+// A source's word on its pill, where the stored name is the machinery's and not the reader's: the
+// daily job that records a month from the linked accounts (account connections spec §9) is stored as
+// `scheduler`. Every other source reads as it is stored.
+const SOURCE_WORDS: Record<string, string> = { scheduler: 'automatic' }
+
 /**
  * Activity (2026-09-03 data-lifecycle spec §9): the change log and the run trail as one
  * feed, newest first — every money-bearing write with its label, source and Undo where the
@@ -154,7 +159,7 @@ export default function ActivityCard() {
               entry.type === 'batch' ? (
                 <li key={`b:${entry.batch_id}`} className="activity-row" data-activity-batch={entry.batch_id} tabIndex={-1}>
                   <span className="settings-note">{formatDateTime(entry.at)}</span>
-                  <span className={`badge activity-source activity-source-${entry.source}`}>{entry.source}</span>
+                  <span className={`badge activity-source activity-source-${entry.source}`}>{SOURCE_WORDS[entry.source] ?? entry.source}</span>
                   <span className="activity-label">{entry.label}</span>
                   {entry.undone_by !== null && <span className="settings-note">undone</span>}
                   {entry.undoable && (

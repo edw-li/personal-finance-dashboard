@@ -77,6 +77,19 @@ describe('ActivityCard', () => {
     expect(document.activeElement).toBe(screen.getByText(SAVE.label).closest('li'))
   })
 
+  it('says “automatic” for what the daily job recorded, and offers its Undo like a typed save', async () => {
+    vi.mocked(fetchActivity).mockResolvedValue(page([{
+      ...SAVE, batch_id: 'b-9', source: 'scheduler', actor: null,
+      label: 'Recorded Jan 2027 balances automatically — 3 synced, 1 carried',
+    }]))
+    mount()
+    const row = (await screen.findAllByRole('listitem'))[0]
+    const pill = row.querySelector('.activity-source')
+    expect(pill?.textContent).toBe('automatic')
+    expect(pill?.classList.contains('activity-source-scheduler')).toBe(true)
+    expect(screen.getByRole('button', { name: 'Undo' })).toBeTruthy()
+  })
+
   it('lists batches and runs with source pills, and offers Undo only where undoable', async () => {
     mount()
     expect(await screen.findByRole('region', { name: 'Activity' })).toBeTruthy()
