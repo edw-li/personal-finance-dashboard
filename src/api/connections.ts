@@ -5,6 +5,13 @@ import { api } from './client'
 // are ISO, timestamps ISO with an offset. Nothing here is a secret: link tokens are short-lived and
 // single use, live only in the call that asked for them, and are never stored.
 
+// The calls that wait on a provider (the exchange, SnapTrade's reconcile, a refresh, a remove and a
+// read of every login): the server gives each provider call 30 s and some make several, so the caller's
+// signal REPLACES the client's 15 s default, as prices.ts does for its refresh.
+const PROVIDER_TIMEOUT_MS = 120_000
+
+const providerCall = () => ({ signal: AbortSignal.timeout(PROVIDER_TIMEOUT_MS) })
+
 export type ConnectionProvider = 'plaid' | 'snaptrade'
 export type ConnectionEnvironment = 'production' | 'sandbox'
 export type ConnectionStatus = 'active' | 'needs_reconnect' | 'error' | 'removed'
@@ -161,7 +168,11 @@ export function createPlaidLinkToken(body: {
 
 /** 201 with the new login; 409 `duplicate_institution` (with `connection_id`) unless confirmed. */
 export function exchangePlaidToken(body: PlaidExchangeIn): Promise<ConnectionOut> {
-  return api<ConnectionOut>('/connections/plaid/exchange', { method: 'POST', body: JSON.stringify(body) })
+  return api<ConnectionOut>('/connections/plaid/exchange', {
+    method: 'POST',
+    body: JSON.stringify(body),
+    ...providerCall(),
+  })
 }
 
 /** The portal URL, valid for minutes: the page goes there at once. */
@@ -170,11 +181,11 @@ export function snaptradePortal(body: { return_url: string; connection_id?: numb
 }
 
 export function reconcileSnaptrade(): Promise<{ added: number; connections: ConnectionOut[] }> {
-  return api('/connections/snaptrade/reconcile', { method: 'POST' })
+  return api('/connections/snaptrade/reconcile', { method: 'POST', ...providerCall() })
 }
 
 export function refreshConnection(id: number): Promise<ConnectionOut> {
-  return api<ConnectionOut>(`/connections/${id}/refresh`, { method: 'POST' })
+  return api<ConnectionOut>(`/connections/${id}/refresh`, { method: 'POST', ...providerCall() })
 }
 
 export function patchConnection(id: number, body: { person_id: number | null }): Promise<ConnectionOut> {
@@ -183,12 +194,12 @@ export function patchConnection(id: number, body: { person_id: number | null }):
 
 /** 204. A 502 means the provider could not be reached and the login was kept. */
 export function removeConnection(id: number): Promise<void> {
-  return api<void>(`/connections/${id}`, { method: 'DELETE' })
+  return api<void>(`/connections/${id}`, { method: 'DELETE', ...providerCall() })
 }
 
 /** The run record; 409 `sync_busy`. */
 export function syncConnections(): Promise<SyncRunOut> {
-  return api<SyncRunOut>('/connections/sync', { method: 'POST' })
+  return api<SyncRunOut>('/connections/sync', { method: 'POST', ...providerCall() })
 }
 
 export function putConnectionSettings(body: { auto_record: boolean }): Promise<{ auto_record: boolean }> {

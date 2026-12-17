@@ -162,6 +162,29 @@ describe('the account connections client', () => {
     }
   })
 
+  it('gives the five calls that wait on a provider two minutes, not the client’s 15 s', async () => {
+    const timeout = vi.spyOn(AbortSignal, 'timeout')
+    const slow: Array<[string, () => Promise<unknown>]> = [
+      ['exchange', () => exchangePlaidToken({
+        public_token: 'public-test', institution_id: null, institution_name: null, person_id: null, confirm_duplicate: false,
+      })],
+      ['reconcile', () => reconcileSnaptrade()],
+      ['refresh', () => refreshConnection(4)],
+      ['remove', () => removeConnection(4)],
+      ['sync', () => syncConnections()],
+    ]
+    for (const [what, run] of slow) {
+      timeout.mockClear()
+      const spy = stubFetch(200, {})
+      await run()
+      expect(timeout, what).toHaveBeenCalledWith(120_000)
+      const init = spy.mock.calls[0][1] as RequestInit
+      expect(init.signal, what).toBe(timeout.mock.results[0].value)
+      vi.unstubAllGlobals()
+    }
+    timeout.mockRestore()
+  })
+
   it('puts and deletes a rule', async () => {
     let spy = stubFetch(200, { account_id: 40, kind: 'carry_forward', amount: null })
     await putAccountRule(40, { kind: 'carry_forward' })
