@@ -120,6 +120,25 @@ export function slotSentence(plaid: PlaidProviderOut): string {
   return `Uses 1 of your ${limit} lifetime Plaid logins. ${limit - used} left.`
 }
 
+/** "A", "A and B", "A, B and C". */
+function listWords(names: readonly string[]): string {
+  if (names.length <= 1) return names.join('')
+  return `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`
+}
+
+/** The Add dialog's warning when a Plaid choice is picked (§11.3): the institutions that already have a
+ *  live Plaid login, each once, and the way to mend one that costs no login. Null when there are none. */
+export function plaidHoldersNote(logins: readonly ConnectionOut[]): string | null {
+  const names: string[] = []
+  for (const login of logins) {
+    if (login.provider !== 'plaid' || login.status === 'removed') continue
+    if (!names.some((name) => name.toLowerCase() === login.institution_name.toLowerCase())) names.push(login.institution_name)
+  }
+  if (names.length === 0) return null
+  const have = names.length === 1 ? 'a Plaid login' : 'Plaid logins'
+  return `You already have ${have} at ${listWords(names)}. To fix one that stopped reading, use Reconnect on its row instead: that does not use a Plaid login.`
+}
+
 /** True when no new Plaid login can be made. */
 export function plaidAtLimit(plaid: PlaidProviderOut): boolean {
   return plaid.items_used >= plaid.items_limit

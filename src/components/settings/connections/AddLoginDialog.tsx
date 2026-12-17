@@ -1,10 +1,10 @@
 import { useState, type RefObject } from 'react'
-import type { ConnectionsOverviewOut } from '../../../api/connections'
+import type { ConnectionOut, ConnectionsOverviewOut } from '../../../api/connections'
 import type { PersonOut } from '../../../types/api'
 import Dialog from '../../dialog/Dialog'
 import BusyButton from '../../feedback/BusyButton'
 import type { LoginChoice } from './useLinking'
-import { plaidAtLimit, slotSentence } from './words'
+import { plaidAtLimit, plaidHoldersNote, slotSentence } from './words'
 
 interface Choice {
   value: LoginChoice
@@ -41,6 +41,7 @@ function choicesFor(providers: ConnectionsOverviewOut['providers']): Choice[] {
 export default function AddLoginDialog({
   open,
   providers,
+  logins,
   people,
   returnTo,
   onClose,
@@ -48,6 +49,8 @@ export default function AddLoginDialog({
 }: {
   open: boolean
   providers: ConnectionsOverviewOut['providers']
+  /** The logins as the overview lists them: a Plaid choice names the institutions already linked. */
+  logins: readonly ConnectionOut[]
   people: PersonOut[]
   returnTo: RefObject<HTMLButtonElement | null>
   onClose: () => void
@@ -57,6 +60,8 @@ export default function AddLoginDialog({
   const [person, setPerson] = useState('')
   const choices = choicesFor(providers)
   const picked = choices.find((option) => option.value === choice && !option.disabled) ?? null
+  // Said before Plaid's window opens: a second login at one of these is rarely what a reader wants.
+  const holders = choice === 'bank' || choice === 'investment' ? plaidHoldersNote(logins) : null
 
   const close = () => {
     setChoice(null)
@@ -96,6 +101,7 @@ export default function AddLoginDialog({
             </label>
           ))}
         </fieldset>
+        {holders !== null && <p className="settings-note connections-holders">{holders}</p>}
         {choice === 'snaptrade' ? (
           <p className="settings-note">You choose whose login it is once it arrives.</p>
         ) : (

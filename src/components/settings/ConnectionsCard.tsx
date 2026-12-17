@@ -252,6 +252,7 @@ export default function ConnectionsCard({ returning = false }: { returning?: boo
           <AddLoginDialog
             open={adding}
             providers={overview.providers}
+            logins={overview.connections}
             people={people}
             returnTo={addRef}
             onClose={() => setAdding(false)}

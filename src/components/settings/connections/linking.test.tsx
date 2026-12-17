@@ -133,6 +133,38 @@ describe('Add a login — the choices (§11.3)', () => {
     expect(createPlaidLinkToken).not.toHaveBeenCalled()
   })
 
+  it('names the institutions that already have a Plaid login once a Plaid choice is picked, and points to Reconnect', async () => {
+    vi.mocked(fetchConnections).mockResolvedValue(overview({
+      connections: [
+        login({ id: 1, institution_name: 'First Example Bank' }),
+        login({ id: 2, institution_name: 'Sample Credit Union', status: 'needs_reconnect' }),
+        login({ id: 3, institution_name: 'Example Brokerage', provider: 'snaptrade' }),
+        login({ id: 4, institution_name: 'First Example Bank' }),
+        login({ id: 5, institution_name: 'Gone Example Bank', status: 'removed' }),
+      ],
+    }))
+    mount()
+    fireEvent.click(await screen.findByRole('button', { name: 'Add a login' }))
+    const note = 'You already have Plaid logins at First Example Bank and Sample Credit Union. To fix one that stopped reading, use Reconnect on its row instead: that does not use a Plaid login.'
+    expect(screen.queryByText(note)).toBeNull()
+    fireEvent.click(screen.getByRole('radio', { name: /A bank or credit card/ }))
+    expect(screen.getByText(note)).toBeTruthy()
+    fireEvent.click(screen.getByRole('radio', { name: /An investment account/ }))
+    expect(screen.getByText(note)).toBeTruthy()
+    fireEvent.click(screen.getByRole('radio', { name: /A brokerage or retirement plan/ }))
+    expect(screen.queryByText(note)).toBeNull()
+  })
+
+  it('names a single institution without a list', async () => {
+    vi.mocked(fetchConnections).mockResolvedValue(overview({ connections: [login({ institution_name: 'First Example Bank' })] }))
+    mount()
+    fireEvent.click(await screen.findByRole('button', { name: 'Add a login' }))
+    fireEvent.click(screen.getByRole('radio', { name: /A bank or credit card/ }))
+    expect(screen.getByText(
+      'You already have a Plaid login at First Example Bank. To fix one that stopped reading, use Reconnect on its row instead: that does not use a Plaid login.',
+    )).toBeTruthy()
+  })
+
   it('shuts both Plaid choices at the limit, and an unconfigured provider says why', async () => {
     vi.mocked(fetchConnections).mockResolvedValue(overview({
       providers: {
