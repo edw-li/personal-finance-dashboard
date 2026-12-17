@@ -321,6 +321,20 @@ def _reset_assistant_module_state():
 
 
 @pytest.fixture(autouse=True)
+def _reset_connections_module_state():
+    # The account connections' outbound-transport hook and the one-sync-at-a-time lock are
+    # module globals (2026-12-17 account connections spec §6, §7): a MockTransport left by one
+    # test would answer the next, and a lock a cancelled run left held would refuse every
+    # later run as busy. Imported here so conftest stays import-light.
+    import asyncio
+
+    from app.services.connections import factory, sync
+
+    factory.TRANSPORT_OVERRIDE = None
+    sync._LOCK = asyncio.Lock()
+
+
+@pytest.fixture(autouse=True)
 def _clear_read_caches():
     # The review book and the month savings are memoised per data fingerprint (2026-09-23
     # spec §P4). The db fixture's reset restarts every sequence, so two tests can seed

@@ -1,0 +1,647 @@
+"""The daily balance read (2026-12-17 account connections spec §6 factory, §7, §14 "sync").
+
+Providers answer through httpx.MockTransport on factory.TRANSPORT_OVERRIDE only. Every login is
+its own problem: one failing never stops the others, and nothing secret reaches a log, a status
+sentence or a run record. Invented names, ids and figures only."""
+
+import asyncio
+import logging
+from datetime import date, timedelta
+
+import httpx
+import pytest
+from sqlalchemy import func, select, text
+
+from app.config import settings
+from app.database import Base
+from app.models import (
+    AccountRule,
+    AppSetting,
+    BalanceReading,
+    Connection,
+    ConnectionAccount,
+)
+from app.services import clock
+from app.services.connections import factory, sync
+from app.services.connections.keys import LAST_SYNC_KEY, READING_RETENTION_DAYS
+from app.services.connections.providers.plaid import PlaidClient
+from app.services.connections.providers.snaptrade import SnapTradeClient
+from app.services.connections.runs import read_last_run, read_runs, write_auto_record
+from app.services.connections.sync import SyncBusy, apply_login, run_sync, sync_one
+from tests.connections_factories import (
+    D,
+    FakeProviders,
+    account,
+    configure_plaid,
+    configure_snaptrade,
+    external,
+    login,
+    plaid_account,
+    plaid_answer,
+    plaid_error,
+    reading,
+    snaptrade_account,
+    snaptrade_login,
+)
+
+TODAY = date(2027, 1, 14)  # past the window: these tests are about reading, not recording
+RUN_KEYS = {"at", "trigger", "ok", "duration_ms", "connections", "month", "error"}
+ENTRY_KEYS = {"connection_id", "provider", "institution_name", "ok", "accounts", "error"}
+
+
+@pytest.fixture
+def fake(monkeypatch) -> FakeProviders:
+    monkeypatch.setattr(clock, "product_today", lambda: TODAY)
+    providers = FakeProviders()
+    providers.install(monkeypatch)
+    return providers
+
+
+async def accounts_of(db, connection_id: int) -> dict[str, ConnectionAccount]:
+    rows = (
+        await db.execute(
+            select(ConnectionAccount)
+            .where(ConnectionAccount.connection_id == connection_id)
+            .execution_options(populate_existing=True)
+        )
+    ).scalars()
+    return {row.external_id: row for row in rows}
+
+
+async def readings_of(db, row_id: int) -> list[tuple[date, object]]:
+    rows = await db.execute(
+        select(BalanceReading.reading_date, BalanceReading.balance)
+        .where(BalanceReading.connection_account_id == row_id)
+        .order_by(BalanceReading.reading_date)
+    )
+    return list(rows.tuples().all())
+
+
+async def fresh(db, model, key):
+    return await db.get(model, key, populate_existing=True)
+
+
+# --- factory -------------------------------------------------------------------------------
+
+
+def test_no_client_for_a_provider_that_is_not_set_up():
+    assert factory.plaid_client() is None
+    assert factory.snaptrade_client() is None
+
+
+def test_the_clients_follow_the_settings(monkeypatch):
+    configure_plaid(monkeypatch, "sandbox")
+    configure_snaptrade(monkeypatch)
+    monkeypatch.setattr(settings, "connections_ca_bundle", "/certs/proxy.pem")
+    transport = httpx.MockTransport(lambda request: httpx.Response(500))
+    monkeypatch.setattr(factory, "TRANSPORT_OVERRIDE", transport)
+    plaid = factory.plaid_client()
+    assert isinstance(plaid, PlaidClient)
+    assert plaid.environment == "sandbox"
+    assert plaid._secret == "test-sandbox-secret"
+    assert (plaid._transport, plaid._verify) == (transport, "/certs/proxy.pem")
+    snap = factory.snaptrade_client()
+    assert isinstance(snap, SnapTradeClient)
+    assert (snap._transport, snap._verify) == (transport, "/certs/proxy.pem")
+
+
+def test_without_a_ca_bundle_the_clients_verify_normally(monkeypatch):
+    configure_plaid(monkeypatch)
+    assert factory.plaid_client()._verify is True
+
+
+# --- the whole run -------------------------------------------------------------------------
+
+
+async def test_a_run_with_nothing_set_up_and_no_logins_writes_nothing_at_all(db):
+    checking = await account(db, "Everyday Checking")
+    db.add(AccountRule(account_id=checking.id + 100, kind="carry_forward"))  # dangling
+    await db.commit()
+
+    async def dump() -> dict[str, list]:
+        out = {}
+        for table in Base.metadata.sorted_tables:
+            rows = await db.execute(text(f'SELECT * FROM "{table.name}"'))
+            out[table.name] = sorted(map(repr, rows.all()))
+        return out
+
+    before = await dump()
+    record = await run_sync(db, trigger="scheduled")
+    assert set(record) == RUN_KEYS
+    assert (record["ok"], record["connections"], record["month"]) == (True, [], None)
+    assert await dump() == before  # not even the dangling rule was pruned
+    assert await db.get(AppSetting, LAST_SYNC_KEY) is None
+
+
+async def test_every_login_read_is_recorded_with_its_accounts(db, fake, monkeypatch):
+    configure_plaid(monkeypatch)
+    bank = await login(db, "item-1", token="access-one")
+    card = await login(db, "item-2", institution="Sample Bank", token="access-two")
+    await db.commit()
+    fake.plaid["access-one"] = plaid_answer(
+        "item-1", [plaid_account("a-1", 1500.25), plaid_account("a-2", "300.10")]
+    )
+    fake.plaid["access-two"] = plaid_answer(
+        "item-2",
+        [plaid_account("c-1", 0.1 + 0.2, kind="credit", name="Rewards Card")],
+        institution="Sample Bank",
+    )
+
+    record = await run_sync(db, trigger="manual")
+
+    assert set(record) == RUN_KEYS
+    assert record["trigger"] == "manual"
+    assert record["ok"] is True and record["error"] is None
+    assert isinstance(record["duration_ms"], int)
+    assert record["connections"] == [
+        {
+            "connection_id": bank.id,
+            "provider": "plaid",
+            "institution_name": "Example Bank",
+            "ok": True,
+            "accounts": 2,
+            "error": None,
+        },
+        {
+            "connection_id": card.id,
+            "provider": "plaid",
+            "institution_name": "Sample Bank",
+            "ok": True,
+            "accounts": 1,
+            "error": None,
+        },
+    ]
+    assert await read_last_run(db) == record
+    assert await read_runs(db) == [record]
+
+    rows = await accounts_of(db, bank.id)
+    assert set(rows) == {"a-1", "a-2"}
+    assert rows["a-1"].mapping_mode == "unmapped" and rows["a-1"].invert_sign is False
+    assert rows["a-1"].last_balance == D("1500.25")
+    assert rows["a-1"].last_balance_at is not None
+    assert await readings_of(db, rows["a-1"].id) == [(TODAY, D("1500.25"))]
+    owed = (await accounts_of(db, card.id))["c-1"]
+    assert (owed.kind, owed.invert_sign, owed.last_balance) == ("credit", True, D("0.30"))
+
+    connection = await fresh(db, Connection, bank.id)
+    assert connection.status == "active" and connection.status_detail is None
+    assert connection.institution_id == "ins_1"
+    assert connection.last_synced_at is not None
+    assert connection.last_attempt_at == connection.last_synced_at
+
+
+async def test_the_run_history_grows_with_each_run(db, fake, monkeypatch):
+    configure_plaid(monkeypatch)
+    await login(db, "item-1", token="access-one")
+    await db.commit()
+    fake.plaid["access-one"] = plaid_answer("item-1", [plaid_account("a-1", 10)])
+    await run_sync(db, trigger="scheduled")
+    await run_sync(db, trigger="manual")
+    assert [run["trigger"] for run in await read_runs(db)] == ["manual", "scheduled"]
+
+
+async def test_a_dangling_mapping_is_pruned_before_anything_is_read(db, fake, monkeypatch):
+    configure_plaid(monkeypatch)
+    checking = await account(db, "Everyday Checking")
+    bank = await login(db, "item-1", token="access-one")
+    row = await external(db, bank, "a-1", mode="direct", target=checking)
+    await db.commit()
+    await db.delete(checking)
+    await db.commit()
+    fake.plaid["access-one"] = plaid_answer("item-1", [plaid_account("a-1", 10)])
+    await run_sync(db, trigger="scheduled")
+    pruned = await fresh(db, ConnectionAccount, row.id)
+    assert (pruned.mapping_mode, pruned.account_id) == ("unmapped", None)
+
+
+async def test_readings_are_dated_by_the_product_day(db, fake, monkeypatch):
+    configure_plaid(monkeypatch)
+    monkeypatch.setattr(clock, "product_today", lambda: date(2027, 3, 2))
+    bank = await login(db, "item-1", token="access-one")
+    await db.commit()
+    fake.plaid["access-one"] = plaid_answer("item-1", [plaid_account("a-1", 10)])
+    await run_sync(db, trigger="scheduled")
+    row = (await accounts_of(db, bank.id))["a-1"]
+    assert await readings_of(db, row.id) == [(date(2027, 3, 2), D("10.00"))]
+
+
+async def test_a_second_read_the_same_day_replaces_that_days_reading(db, fake, monkeypatch):
+    configure_plaid(monkeypatch)
+    bank = await login(db, "item-1", token="access-one")
+    await db.commit()
+    fake.plaid["access-one"] = plaid_answer("item-1", [plaid_account("a-1", 10)])
+    await run_sync(db, trigger="scheduled")
+    fake.plaid["access-one"] = plaid_answer("item-1", [plaid_account("a-1", 12.5)])
+    await run_sync(db, trigger="manual")
+    row = (await accounts_of(db, bank.id))["a-1"]
+    assert await readings_of(db, row.id) == [(TODAY, D("12.50"))]
+    assert row.last_balance == D("12.50")
+
+
+async def test_accounts_arrive_go_and_return(db, fake, monkeypatch):
+    configure_plaid(monkeypatch)
+    bank = await login(db, "item-1", token="access-one")
+    await db.commit()
+    fake.plaid["access-one"] = plaid_answer(
+        "item-1", [plaid_account("a-1", 10), plaid_account("a-2", 20)]
+    )
+    await run_sync(db, trigger="scheduled")
+
+    fake.plaid["access-one"] = plaid_answer("item-1", [plaid_account("a-1", 11)])
+    await run_sync(db, trigger="scheduled")
+    rows = await accounts_of(db, bank.id)
+    assert (rows["a-1"].is_gone, rows["a-2"].is_gone) == (False, True)
+    assert rows["a-2"].last_balance == D("20.00")  # what it last said, kept
+
+    fake.plaid["access-one"] = plaid_answer(
+        "item-1", [plaid_account("a-1", 11), plaid_account("a-2", 21)]
+    )
+    await run_sync(db, trigger="scheduled")
+    rows = await accounts_of(db, bank.id)
+    assert rows["a-2"].is_gone is False and rows["a-2"].last_balance == D("21.00")
+
+
+async def test_an_account_without_a_balance_gets_no_reading_and_keeps_its_last(
+    db, fake, monkeypatch
+):
+    configure_plaid(monkeypatch)
+    bank = await login(db, "item-1", token="access-one")
+    await db.commit()
+    fake.plaid["access-one"] = plaid_answer("item-1", [plaid_account("a-1", 10)])
+    monkeypatch.setattr(clock, "product_today", lambda: TODAY - timedelta(days=1))
+    await run_sync(db, trigger="scheduled")
+    monkeypatch.setattr(clock, "product_today", lambda: TODAY)
+    fake.plaid["access-one"] = plaid_answer("item-1", [plaid_account("a-1", None)])
+    record = await run_sync(db, trigger="scheduled")
+    assert record["connections"][0]["accounts"] == 0
+    row = (await accounts_of(db, bank.id))["a-1"]
+    assert row.last_balance == D("10.00")
+    assert await readings_of(db, row.id) == [(TODAY - timedelta(days=1), D("10.00"))]
+
+
+async def test_readings_older_than_the_retention_are_deleted(db, fake, monkeypatch):
+    configure_plaid(monkeypatch)
+    bank = await login(db, "item-1", token="access-one")
+    row = await external(db, bank, "a-1")
+    oldest_kept = TODAY - timedelta(days=READING_RETENTION_DAYS)
+    await reading(db, row, oldest_kept - timedelta(days=1), "1.00")
+    await reading(db, row, oldest_kept, "2.00")
+    await db.commit()
+    fake.plaid["access-one"] = plaid_answer("item-1", [plaid_account("a-1", 3)])
+    await run_sync(db, trigger="scheduled")
+    assert await readings_of(db, row.id) == [(oldest_kept, D("2.00")), (TODAY, D("3.00"))]
+
+
+# --- one login's problems ------------------------------------------------------------------
+
+
+async def test_a_login_needing_a_sign_in_says_so_in_the_providers_words(db, fake, monkeypatch):
+    configure_plaid(monkeypatch)
+    bank = await login(db, "item-1", token="access-one")
+    await db.commit()
+    fake.plaid["access-one"] = plaid_error("ITEM_LOGIN_REQUIRED", display="Sign in again, please.")
+    record = await run_sync(db, trigger="scheduled")
+    assert record["ok"] is False
+    assert record["connections"][0]["error"] == "Sign in again, please."
+    connection = await fresh(db, Connection, bank.id)
+    assert (connection.status, connection.status_detail) == (
+        "needs_reconnect",
+        "Sign in again, please.",
+    )
+    assert connection.last_attempt_at is not None and connection.last_synced_at is None
+
+
+async def test_a_login_flagged_in_a_successful_answer_still_reads(db, fake, monkeypatch):
+    configure_plaid(monkeypatch)
+    bank = await login(db, "item-1", token="access-one")
+    await db.commit()
+    answer = plaid_answer("item-1", [plaid_account("a-1", 10)])
+    answer["item"]["error"] = {"error_code": "ITEM_LOGIN_REQUIRED", "display_message": None}
+    fake.plaid["access-one"] = answer
+    record = await run_sync(db, trigger="scheduled")
+    assert record["connections"][0]["accounts"] == 1
+    connection = await fresh(db, Connection, bank.id)
+    assert connection.status == "needs_reconnect"
+    assert connection.status_detail == "The institution needs you to sign in again."
+
+
+async def test_an_unavailable_provider_leaves_the_status_alone(db, fake, monkeypatch):
+    configure_plaid(monkeypatch)
+    bank = await login(db, "item-1", token="access-one", status="needs_reconnect")
+    bank.status_detail = "Sign in again, please."
+    other = await login(db, "item-2", token="access-two")
+    await db.commit()
+    fake.plaid["access-one"] = httpx.Response(503)
+    fake.plaid["access-two"] = plaid_error("INSTITUTION_DOWN", status=400)
+    # A failing login's rollback expires every object the session holds: keep the ids.
+    bank_id, other_id = bank.id, other.id
+    record = await run_sync(db, trigger="scheduled")
+    assert record["ok"] is False
+    assert [entry["ok"] for entry in record["connections"]] == [False, False]
+    assert record["connections"][1]["error"] == (
+        "The institution is down at the moment; the next read will try again."
+    )
+    first = await fresh(db, Connection, bank_id)
+    assert (first.status, first.status_detail) == ("needs_reconnect", "Sign in again, please.")
+    assert first.last_attempt_at is not None
+    assert (await fresh(db, Connection, other_id)).status == "active"
+
+
+async def test_a_token_that_does_not_decrypt_is_that_logins_error(db, fake, monkeypatch):
+    configure_plaid(monkeypatch)
+    bank = await login(db, "item-1")
+    bank.secret = "not-a-fernet-token"
+    await db.commit()
+    record = await run_sync(db, trigger="scheduled")
+    sentence = "The stored credential cannot be read: the server's key changed"
+    assert record["connections"][0]["error"] == sentence
+    connection = await fresh(db, Connection, bank.id)
+    assert (connection.status, connection.status_detail) == ("error", sentence)
+    assert fake.requests == []
+
+
+async def test_another_provider_refusal_is_an_error_with_its_sentence(db, fake, monkeypatch):
+    configure_plaid(monkeypatch)
+    bank = await login(db, "item-1", token="access-one")
+    await db.commit()
+    fake.plaid["access-one"] = plaid_error("PRODUCTS_NOT_SUPPORTED")
+    await run_sync(db, trigger="scheduled")
+    connection = await fresh(db, Connection, bank.id)
+    assert (connection.status, connection.status_detail) == (
+        "error",
+        "Plaid refused the request (PRODUCTS_NOT_SUPPORTED).",
+    )
+
+
+async def test_an_unexpected_failure_leaks_nothing_and_loses_nothing_read_before_it(
+    db, fake, monkeypatch, caplog
+):
+    configure_plaid(monkeypatch)
+    secret_text = "access-production-FAKE-TOKEN-0000"
+    first = await login(db, "item-1", token="access-one")
+    second = await login(db, "item-2", token="access-two")
+    third = await login(db, "item-3", token="access-three")
+    await db.commit()
+    fake.plaid["access-one"] = plaid_answer("item-1", [plaid_account("a-1", 10)])
+    fake.plaid["access-two"] = plaid_answer("item-2", [plaid_account("b-1", 20)])
+
+    def explode():
+        raise RuntimeError(f"request failed with access_token={secret_text}")
+
+    fake.plaid["access-three"] = explode
+    caplog.set_level(logging.DEBUG)
+    ids = [first.id, second.id, third.id]
+
+    record = await run_sync(db, trigger="scheduled")
+
+    assert [entry["ok"] for entry in record["connections"]] == [True, True, False]
+    generic = record["connections"][2]["error"]
+    assert generic and secret_text not in generic
+    broken = await fresh(db, Connection, ids[2])
+    assert (broken.status, broken.status_detail) == ("error", generic)
+    for done, ext in ((ids[0], "a-1"), (ids[1], "b-1")):
+        row = (await accounts_of(db, done))[ext]
+        assert len(await readings_of(db, row.id)) == 1
+    stored = (await db.get(AppSetting, LAST_SYNC_KEY)).value
+    assert secret_text not in repr(stored)
+    for log in caplog.records:
+        assert secret_text not in log.getMessage()
+        assert secret_text not in repr(log.args)
+        assert log.exc_info is None or secret_text not in repr(log.exc_info[1])
+    assert any("RuntimeError" in log.getMessage() for log in caplog.records)
+
+
+async def test_a_login_of_the_other_plaid_environment_is_skipped_and_reported(
+    db, fake, monkeypatch
+):
+    configure_plaid(monkeypatch, "production")
+    sandbox = await login(db, "item-s", environment="sandbox", token="access-sandbox")
+    real = await login(db, "item-1", token="access-one")
+    await db.commit()
+    fake.plaid["access-one"] = plaid_answer("item-1", [plaid_account("a-1", 10)])
+    record = await run_sync(db, trigger="scheduled")
+    skipped, read = record["connections"]
+    assert skipped["connection_id"] == sandbox.id and skipped["ok"] is False
+    assert skipped["error"] == (
+        "This login was made in the Plaid sandbox; this server reads Plaid production."
+    )
+    assert read["connection_id"] == real.id and read["ok"] is True
+    assert record["ok"] is True  # every ATTEMPTED login read
+    assert len(fake.requests) == 1
+    assert (await fresh(db, Connection, sandbox.id)).last_attempt_at is None
+
+
+async def test_a_removed_login_is_never_read(db, fake, monkeypatch):
+    configure_plaid(monkeypatch)
+    await login(db, "item-1", token="access-one", status="removed")
+    await db.commit()
+    record = await run_sync(db, trigger="scheduled")
+    assert record["connections"] == [] and fake.requests == []
+
+
+# --- one at a time -------------------------------------------------------------------------
+
+
+async def test_a_second_run_while_one_is_reading_is_refused(db, fake, monkeypatch):
+    configure_plaid(monkeypatch)
+    await login(db, "item-1", token="access-one")
+    await db.commit()
+    started = asyncio.Event()
+    release = asyncio.Event()
+
+    async def slow(request: httpx.Request) -> httpx.Response:
+        started.set()
+        await release.wait()
+        return httpx.Response(200, json=plaid_answer("item-1", [plaid_account("a-1", 10)]))
+
+    class SlowTransport(httpx.AsyncBaseTransport):
+        async def handle_async_request(self, request):
+            return await slow(request)
+
+    monkeypatch.setattr(factory, "TRANSPORT_OVERRIDE", SlowTransport())
+    first = asyncio.create_task(run_sync(db, trigger="scheduled"))
+    await started.wait()
+    with pytest.raises(SyncBusy):
+        await run_sync(db, trigger="manual")
+    release.set()
+    assert (await first)["ok"] is True
+
+
+async def test_the_lock_is_released_when_a_run_raises(db, fake, monkeypatch):
+    configure_plaid(monkeypatch)
+    await login(db, "item-1", token="access-one")
+    await db.commit()
+    fake.plaid["access-one"] = plaid_answer("item-1", [plaid_account("a-1", 10)])
+
+    original = sync.record_run
+
+    async def broken(db, run):
+        raise RuntimeError("storage failed")
+
+    monkeypatch.setattr(sync, "record_run", broken)
+    with pytest.raises(RuntimeError):
+        await run_sync(db, trigger="scheduled")
+    await db.rollback()
+    monkeypatch.setattr(sync, "record_run", original)
+    assert (await run_sync(db, trigger="manual"))["ok"] is True
+
+
+# --- SnapTrade -----------------------------------------------------------------------------
+
+
+async def test_a_new_snaptrade_login_is_created_and_read(db, fake, monkeypatch):
+    configure_snaptrade(monkeypatch)
+    fake.authorizations = [snaptrade_login("auth-1")]
+    fake.snaptrade_accounts = [snaptrade_account("st-1", "auth-1", 2500.5)]
+    record = await run_sync(db, trigger="scheduled")
+    created = (await db.execute(select(Connection))).scalar_one()
+    assert (created.provider, created.environment, created.external_id) == (
+        "snaptrade",
+        "production",
+        "auth-1",
+    )
+    assert created.person_id is None and created.secret is None
+    assert (created.status, created.institution_name) == ("active", "Example Brokerage")
+    row = (await accounts_of(db, created.id))["st-1"]
+    assert await readings_of(db, row.id) == [(TODAY, D("2500.50"))]
+    assert record["connections"] == [
+        {
+            "connection_id": created.id,
+            "provider": "snaptrade",
+            "institution_name": "Example Brokerage",
+            "ok": True,
+            "accounts": 1,
+            "error": None,
+        }
+    ]
+    assert fake.paths().count("/authorizations") == 1
+
+
+async def test_a_snaptrade_login_no_longer_listed_needs_a_reconnect(db, fake, monkeypatch):
+    configure_snaptrade(monkeypatch)
+    known = await login(db, "auth-1", provider="snaptrade", institution="Example Brokerage")
+    await db.commit()
+    record = await run_sync(db, trigger="scheduled")
+    connection = await fresh(db, Connection, known.id)
+    assert (connection.status, connection.status_detail) == (
+        "needs_reconnect",
+        "SnapTrade no longer lists this connection",
+    )
+    assert record["connections"][0]["ok"] is False
+    assert record["connections"][0]["error"] == "SnapTrade no longer lists this connection"
+
+
+async def test_a_disabled_snaptrade_login_needs_a_reconnect(db, fake, monkeypatch):
+    configure_snaptrade(monkeypatch)
+    fake.authorizations = [snaptrade_login("auth-1", disabled=True)]
+    await run_sync(db, trigger="scheduled")
+    created = (await db.execute(select(Connection))).scalar_one()
+    assert created.status == "needs_reconnect" and created.status_detail
+
+
+async def test_a_removed_snaptrade_login_still_listed_stays_removed(db, fake, monkeypatch):
+    configure_snaptrade(monkeypatch)
+    gone = await login(db, "auth-1", provider="snaptrade", status="removed")
+    await db.commit()
+    fake.authorizations = [snaptrade_login("auth-1")]
+    fake.snaptrade_accounts = [snaptrade_account("st-1", "auth-1", 10)]
+    record = await run_sync(db, trigger="scheduled")
+    assert (await fresh(db, Connection, gone.id)).status == "removed"
+    assert await accounts_of(db, gone.id) == {}
+    assert await db.scalar(select(func.count()).select_from(Connection)) == 1
+    assert record["connections"] == []
+
+
+async def test_a_snaptrade_listing_that_fails_misses_its_logins_without_touching_them(
+    db, fake, monkeypatch
+):
+    configure_snaptrade(monkeypatch)
+    known = await login(db, "auth-1", provider="snaptrade", institution="Example Brokerage")
+    await db.commit()
+    fake.authorizations = httpx.Response(503)
+    record = await run_sync(db, trigger="scheduled")
+    assert record["ok"] is False
+    entry = record["connections"][0]
+    assert entry["connection_id"] == known.id and entry["ok"] is False
+    assert entry["error"] == "SnapTrade could not be reached; the next read will try again."
+    connection = await fresh(db, Connection, known.id)
+    assert connection.status == "active" and connection.last_attempt_at is not None
+
+
+# --- the pieces the API calls --------------------------------------------------------------
+
+
+async def test_sync_one_reads_one_login_and_commits_it(db, fake, monkeypatch):
+    configure_plaid(monkeypatch)
+    bank = await login(db, "item-1", token="access-one")
+    other = await login(db, "item-2", token="access-two")
+    await db.commit()
+    fake.plaid["access-one"] = plaid_answer("item-1", [plaid_account("a-1", 10)])
+    now = clock.product_now()
+    entry = await sync_one(db, bank, today=TODAY, now=now)
+    assert set(entry) == ENTRY_KEYS
+    assert (entry["ok"], entry["accounts"]) == (True, 1)
+    await db.rollback()  # proves it was committed
+    assert "a-1" in await accounts_of(db, bank.id)
+    assert (await fresh(db, Connection, other.id)).last_attempt_at is None
+    assert await read_last_run(db) is None  # one login's read is not a run
+
+
+async def test_sync_one_reads_a_snaptrade_login_from_the_listing(db, fake, monkeypatch):
+    configure_snaptrade(monkeypatch)
+    known = await login(db, "auth-1", provider="snaptrade")
+    await db.commit()
+    fake.authorizations = [snaptrade_login("auth-1"), snaptrade_login("auth-2")]
+    fake.snaptrade_accounts = [
+        snaptrade_account("st-1", "auth-1", 10),
+        snaptrade_account("st-2", "auth-2", 20),
+    ]
+    entry = await sync_one(db, known, today=TODAY, now=clock.product_now())
+    assert entry["ok"] is True and entry["accounts"] == 1
+    assert await db.scalar(select(func.count()).select_from(Connection)) == 1
+
+
+async def test_sync_one_without_the_provider_set_up_says_so(db, fake):
+    bank = await login(db, "item-1")
+    await db.commit()
+    entry = await sync_one(db, bank, today=TODAY, now=clock.product_now())
+    assert entry["ok"] is False and entry["error"] == "Plaid is not set up on this server."
+
+
+async def test_apply_login_counts_the_accounts_given_a_reading(db, monkeypatch):
+    from app.services.connections.providers.base import ProviderAccount, ProviderLogin
+
+    bank = await login(db, "item-1")
+    await db.commit()
+    provided = ProviderLogin(
+        external_id="item-1",
+        institution_id="ins_9",
+        institution_name="Example Bank",
+        needs_reconnect=False,
+        detail=None,
+        consent_expires_at=None,
+        accounts=(
+            ProviderAccount(
+                "a-1", "Checking", None, "1234", "depository", None, "USD", D("5.00"), None
+            ),
+            ProviderAccount("a-2", "Loan", None, None, "loan", None, "USD", None, None),
+        ),
+    )
+    count = await apply_login(db, bank, provided, today=TODAY, now=clock.product_now())
+    await db.commit()
+    assert count == 1
+    rows = await accounts_of(db, bank.id)
+    assert rows["a-2"].invert_sign is True and rows["a-2"].last_balance is None
+
+
+async def test_auto_record_off_runs_no_recorder(db, fake, monkeypatch):
+    configure_plaid(monkeypatch)
+    monkeypatch.setattr(clock, "product_today", lambda: date(2027, 1, 1))
+    checking = await account(db, "Everyday Checking")
+    bank = await login(db, "item-1", token="access-one")
+    await external(db, bank, "a-1", mode="direct", target=checking)
+    await write_auto_record(db, False)
+    await db.commit()
+    fake.plaid["access-one"] = plaid_answer("item-1", [plaid_account("a-1", 10)])
+    record = await run_sync(db, trigger="scheduled")
+    assert record["month"] is None

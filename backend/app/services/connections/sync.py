@@ -1,0 +1,507 @@
+"""The daily balance read (2026-12-17 account connections spec §7).
+
+run_sync reads every linked login once, one login at a time, and records what happened:
+
+1. One run at a time: a second caller gets SyncBusy (the route answers 409). The app runs one
+   process, which is what the in-process scheduler assumes too.
+2. prune_dangling, so no reading is applied through a mapping whose account is gone.
+3. Plaid, when configured: every login of the server's environment that is not removed is
+   decrypted, fetched and applied. A login of the other environment is skipped and reported.
+4. SnapTrade, when configured: one listing. A login not seen before is created; a known one
+   the listing no longer has needs a reconnect; a removed one stays removed.
+5. Each login commits on its own, so a failure loses nothing already read.
+6. Readings older than READING_RETENTION_DAYS are deleted.
+7. The automatic month record (recorder.py), when enabled.
+8. The run record is stored (runs.py). A run with no provider configured and no logins
+   stores nothing and writes nothing at all.
+
+A provider failure is one login's problem (spec §3.8): ReconnectRequired marks the login
+`needs_reconnect`, ProviderUnavailable leaves its status as it was, anything else marks it
+`error`. Secrets (spec §5.3): what is stored in `status_detail` or a run record is a sentence
+written for the reader, either the provider client's reader-safe ProviderError.message or a
+fixed sentence from here, never an exception's own text, which can quote a token or a request.
+An unexpected exception is logged by its class name and the login's id only.
+"""
+
+import asyncio
+import logging
+import time
+from collections.abc import Awaitable, Callable
+from datetime import UTC, date, datetime, timedelta
+
+from sqlalchemy import delete, select
+from sqlalchemy.dialects.postgresql import insert as pg_insert
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.models import BalanceReading, Connection, ConnectionAccount
+from app.services import clock
+from app.services.connections import factory
+from app.services.connections.books import prune_dangling
+from app.services.connections.crypto import SecretUnreadable, decrypt
+from app.services.connections.keys import READING_RETENTION_DAYS
+from app.services.connections.providers.base import (
+    ProviderError,
+    ProviderLogin,
+    ProviderUnavailable,
+    ReconnectRequired,
+)
+from app.services.connections.providers.plaid import PlaidClient
+from app.services.connections.providers.snaptrade import SnapTradeClient
+from app.services.connections.recorder import record_month
+from app.services.connections.runs import record_run
+
+logger = logging.getLogger(__name__)
+
+# Held for a whole run. Checked before it is taken, so a second caller is refused at once
+# instead of queueing behind a read that can take minutes.
+_LOCK = asyncio.Lock()
+
+UNEXPECTED = (
+    "The login could not be read because of an unexpected error; the next read will try again."
+)
+RUN_FAILED = "The read stopped on an unexpected error; the next read will try again."
+UNREADABLE = str(SecretUnreadable())
+NO_CREDENTIAL = "No credential is stored for this login; remove it and link it again."
+NOT_LISTED = "SnapTrade no longer lists this connection"
+RECONNECT = "The institution needs you to sign in again."
+REMOVED = "This login was removed; link it again to read it."
+NOT_SET_UP = {
+    "plaid": "Plaid is not set up on this server.",
+    "snaptrade": "SnapTrade is not set up on this server.",
+}
+PLAID_PLACES = {"production": "Plaid production", "sandbox": "the Plaid sandbox"}
+# What the clients answer when a provider names no institution: a name the reader already has
+# (from the exchange) is better than either.
+PLACEHOLDER_NAMES = frozenset({"Unknown institution", "Unknown brokerage"})
+
+
+class SyncBusy(Exception):
+    def __init__(self) -> None:
+        super().__init__("A read of the linked accounts is already running.")
+
+
+def _entry(
+    connection_id: int,
+    provider: str,
+    institution_name: str,
+    *,
+    accounts: int = 0,
+    error: str | None = None,
+) -> dict:
+    """One login's line in the run record (§7 step 9)."""
+    return {
+        "connection_id": connection_id,
+        "provider": provider,
+        "institution_name": institution_name,
+        "ok": error is None,
+        "accounts": accounts,
+        "error": error,
+    }
+
+
+def _other_environment(environment: str, resolved: str) -> str:
+    made, read = PLAID_PLACES.get(environment, environment), PLAID_PLACES[resolved]
+    return f"This login was made in {made}; this server reads {read}."
+
+
+async def apply_login(
+    db: AsyncSession, connection: Connection, login: ProviderLogin, *, today: date, now: datetime
+) -> int:
+    """Apply what the provider says about one login now (§7 step 5): the institution, the
+    consent expiry, the status and the read times; each account upserted (a new one arrives
+    unmapped, with its kind's default sign), the ones no longer listed marked gone and the ones
+    back unmarked; and `today`'s reading for every account with a balance. Returns how many
+    accounts were given a reading. Never commits: the caller owns the transaction."""
+    if login.institution_id is not None:
+        connection.institution_id = login.institution_id[:80]
+    if login.institution_name not in PLACEHOLDER_NAMES or not connection.institution_name:
+        connection.institution_name = login.institution_name[:120]
+    connection.consent_expires_at = login.consent_expires_at
+    if login.needs_reconnect:
+        connection.status = "needs_reconnect"
+        connection.status_detail = login.detail or RECONNECT
+    else:
+        connection.status = "active"
+        connection.status_detail = None
+    connection.last_synced_at = now
+    connection.last_attempt_at = now
+
+    rows = {
+        row.external_id: row
+        for row in (
+            await db.execute(
+                select(ConnectionAccount).where(ConnectionAccount.connection_id == connection.id)
+            )
+        ).scalars()
+    }
+    listed = set()
+    for provided in login.accounts:
+        listed.add(provided.external_id)
+        described = {
+            "name": provided.name[:160],
+            "official_name": None
+            if provided.official_name is None
+            else provided.official_name[:200],
+            "mask": None if provided.mask is None else provided.mask[:16],
+            "kind": provided.kind[:24],
+            "subtype": None if provided.subtype is None else provided.subtype[:40],
+            "currency": None if provided.currency is None else provided.currency[:8],
+        }
+        row = rows.get(provided.external_id)
+        if row is None:
+            # mapping_mode and invert_sign take the model's defaults: unmapped, and the sign
+            # flip for the kinds reported as an amount owed.
+            row = ConnectionAccount(
+                connection_id=connection.id, external_id=provided.external_id, **described
+            )
+            db.add(row)
+            rows[provided.external_id] = row
+        else:
+            for key, value in described.items():
+                setattr(row, key, value)
+            row.is_gone = False
+    for external_id, row in rows.items():
+        if external_id not in listed:
+            row.is_gone = True
+    await db.flush()
+
+    read = 0
+    for provided in login.accounts:
+        if provided.balance is None:
+            continue  # no reading, and the last value read stays what it was
+        row = rows[provided.external_id]
+        values = {
+            "balance": provided.balance,
+            "currency": row.currency,
+            "fetched_at": now,
+            "provider_as_of": provided.as_of,
+        }
+        # One reading per account per product day: a later read the same day replaces it.
+        await db.execute(
+            pg_insert(BalanceReading)
+            .values(connection_account_id=row.id, reading_date=today, **values)
+            .on_conflict_do_update(
+                index_elements=["connection_account_id", "reading_date"], set_=values
+            )
+        )
+        row.last_balance = provided.balance
+        row.last_balance_at = now
+        read += 1
+    await db.flush()
+    return read
+
+
+async def _failed(
+    db: AsyncSession,
+    connection_id: int,
+    provider: str,
+    institution_name: str,
+    *,
+    now: datetime,
+    sentence: str,
+    status: str | None,
+) -> dict:
+    """Undo the login's half-applied read, then record the attempt (and the status, unless
+    None: an unavailable provider says nothing about the login) in a transaction of its own."""
+    await db.rollback()
+    connection = await db.get(Connection, connection_id, populate_existing=True)
+    if connection is not None:
+        connection.last_attempt_at = now
+        if status is not None:
+            connection.status = status
+            connection.status_detail = sentence
+        await db.commit()
+    return _entry(connection_id, provider, institution_name, error=sentence)
+
+
+async def _attempt(
+    db: AsyncSession,
+    connection: Connection,
+    read: Callable[[], Awaitable[ProviderLogin]],
+    *,
+    today: date,
+    now: datetime,
+) -> dict:
+    """Read one login through `read`, apply it and commit it; or record why not."""
+    connection_id = connection.id
+    provider = connection.provider
+    name = connection.institution_name
+    failed = {"now": now}
+    try:
+        login = await read()
+        accounts = await apply_login(db, connection, login, today=today, now=now)
+        name = connection.institution_name
+        await db.commit()
+        return _entry(connection_id, provider, name, accounts=accounts)
+    except ReconnectRequired as exc:
+        logger.warning(
+            "connection %s: %s needs a reconnect (%s)", connection_id, provider, exc.code
+        )
+        return await _failed(
+            db,
+            connection_id,
+            provider,
+            name,
+            sentence=exc.message,
+            status="needs_reconnect",
+            **failed,
+        )
+    except ProviderUnavailable as exc:
+        logger.warning("connection %s: %s unavailable (%s)", connection_id, provider, exc.code)
+        return await _failed(
+            db, connection_id, provider, name, sentence=exc.message, status=None, **failed
+        )
+    except ProviderError as exc:
+        logger.warning("connection %s: %s refused (%s)", connection_id, provider, exc.code)
+        return await _failed(
+            db, connection_id, provider, name, sentence=exc.message, status="error", **failed
+        )
+    except SecretUnreadable:
+        logger.warning("connection %s: the stored credential does not decrypt", connection_id)
+        return await _failed(
+            db, connection_id, provider, name, sentence=UNREADABLE, status="error", **failed
+        )
+    except Exception as exc:
+        # The class name only: the text of an unexpected exception can quote a token, a request
+        # or a response body.
+        logger.error("connection %s: the read failed (%s)", connection_id, type(exc).__name__)
+        return await _failed(
+            db, connection_id, provider, name, sentence=UNEXPECTED, status="error", **failed
+        )
+
+
+def _plaid_reader(client: PlaidClient, connection: Connection):
+    async def read() -> ProviderLogin:
+        if connection.secret is None:
+            raise ProviderError("no_credential", NO_CREDENTIAL)
+        return await client.fetch(decrypt(connection.secret))
+
+    return read
+
+
+def _snaptrade_reader(client: SnapTradeClient, connection: Connection):
+    async def read() -> ProviderLogin:
+        for login in await client.logins():
+            if login.external_id == connection.external_id:
+                return login
+        raise ReconnectRequired("not_listed", NOT_LISTED)
+
+    return read
+
+
+def _given(login: ProviderLogin):
+    async def read() -> ProviderLogin:
+        return login
+
+    return read
+
+
+async def sync_one(db: AsyncSession, connection: Connection, *, today: date, now: datetime) -> dict:
+    """Read one login through its provider now, apply it and commit (the API's refresh after a
+    reconnect). Returns that login's entry of a run record; stores no run record."""
+    provider = connection.provider
+    if connection.status == "removed":
+        return _entry(connection.id, provider, connection.institution_name, error=REMOVED)
+    if provider == "plaid":
+        plaid = factory.plaid_client()
+        if plaid is None:
+            return _entry(
+                connection.id, provider, connection.institution_name, error=NOT_SET_UP[provider]
+            )
+        if connection.environment != plaid.environment:
+            sentence = _other_environment(connection.environment, plaid.environment)
+            return _entry(connection.id, provider, connection.institution_name, error=sentence)
+        read = _plaid_reader(plaid, connection)
+    else:
+        snaptrade = factory.snaptrade_client()
+        if snaptrade is None:
+            return _entry(
+                connection.id, provider, connection.institution_name, error=NOT_SET_UP[provider]
+            )
+        read = _snaptrade_reader(snaptrade, connection)
+    return await _attempt(db, connection, read, today=today, now=now)
+
+
+async def _sync_plaid(
+    db: AsyncSession, client: PlaidClient, *, today: date, now: datetime, skipped: set[int]
+) -> list[dict]:
+    logins = (
+        await db.execute(
+            select(Connection.id, Connection.environment, Connection.institution_name)
+            .where(Connection.provider == "plaid", Connection.status != "removed")
+            .order_by(Connection.id)
+        )
+    ).all()
+    entries = []
+    for connection_id, environment, name in logins:
+        if environment != client.environment:
+            # A sandbox login on a production server (or the reverse): its figures must never
+            # reach these books, and its token means nothing to this environment anyway.
+            skipped.add(connection_id)
+            sentence = _other_environment(environment, client.environment)
+            entries.append(_entry(connection_id, "plaid", name, error=sentence))
+            continue
+        connection = await db.get(Connection, connection_id, populate_existing=True)
+        assert connection is not None
+        read = _plaid_reader(client, connection)
+        entries.append(await _attempt(db, connection, read, today=today, now=now))
+    return entries
+
+
+async def _sync_snaptrade(
+    db: AsyncSession, client: SnapTradeClient, *, today: date, now: datetime
+) -> tuple[list[dict], str | None]:
+    """Every SnapTrade login from one listing. Returns the entries and, when the listing itself
+    failed, its sentence (then every known login is recorded as missed)."""
+    known = (
+        await db.execute(
+            select(
+                Connection.id,
+                Connection.external_id,
+                Connection.status,
+                Connection.institution_name,
+            )
+            .where(Connection.provider == "snaptrade")
+            .order_by(Connection.id)
+        )
+    ).all()
+    status: str | None
+    try:
+        listed = await client.logins()
+    except ProviderUnavailable as exc:
+        logger.warning("SnapTrade listing unavailable (%s)", exc.code)
+        sentence, status = exc.message, None
+    except ProviderError as exc:
+        logger.warning("SnapTrade listing refused (%s)", exc.code)
+        sentence, status = exc.message, "error"
+    except Exception as exc:
+        logger.error("SnapTrade listing failed (%s)", type(exc).__name__)
+        sentence, status = UNEXPECTED, "error"
+    else:
+        sentence = None
+    if sentence is not None:
+        entries = [
+            await _failed(
+                db, connection_id, "snaptrade", name, now=now, sentence=sentence, status=status
+            )
+            for connection_id, _, row_status, name in known
+            if row_status != "removed"
+        ]
+        return entries, sentence
+
+    by_external = {
+        external_id: (connection_id, row_status)
+        for connection_id, external_id, row_status, _ in known
+    }
+    entries = []
+    for login in listed:
+        seen = by_external.get(login.external_id)
+        if seen is not None and seen[1] == "removed":
+            continue  # the reader removed it here; the listing does not bring it back
+        if seen is None:
+            # A login linked through the portal: whose it is stays unsaid until the reader
+            # says so on the card.
+            created = Connection(
+                provider="snaptrade",
+                environment="production",
+                external_id=login.external_id,
+                institution_id=None if login.institution_id is None else login.institution_id[:80],
+                institution_name=login.institution_name[:120],
+                status="active",
+            )
+            db.add(created)
+            await db.commit()
+            connection_id = created.id
+        else:
+            connection_id = seen[0]
+        connection = await db.get(Connection, connection_id, populate_existing=True)
+        assert connection is not None
+        entries.append(await _attempt(db, connection, _given(login), today=today, now=now))
+    listed_ids = {login.external_id for login in listed}
+    for connection_id, external_id, row_status, name in known:
+        if row_status != "removed" and external_id not in listed_ids:
+            entries.append(
+                await _failed(
+                    db,
+                    connection_id,
+                    "snaptrade",
+                    name,
+                    now=now,
+                    sentence=NOT_LISTED,
+                    status="needs_reconnect",
+                )
+            )
+    return entries, None
+
+
+async def _drop_old_readings(db: AsyncSession, today: date) -> None:
+    oldest = today - timedelta(days=READING_RETENTION_DAYS)
+    await db.execute(delete(BalanceReading).where(BalanceReading.reading_date < oldest))
+
+
+async def run_sync(db: AsyncSession, *, trigger: str, actor: str | None = None) -> dict:
+    """Read every linked login now and return the run record (§7). Raises SyncBusy when a run
+    is already in progress."""
+    if _LOCK.locked():
+        raise SyncBusy()
+    async with _LOCK:
+        return await _run(db, trigger=trigger, actor=actor)
+
+
+async def _run(db: AsyncSession, *, trigger: str, actor: str | None) -> dict:
+    started = time.monotonic()
+    at = datetime.now(UTC)
+    today = clock.product_today()
+    plaid = factory.plaid_client()
+    snaptrade = factory.snaptrade_client()
+    entries: list[dict] = []
+    skipped: set[int] = set()
+    month: dict | None = None
+    error: str | None = None
+
+    if plaid is None and snaptrade is None:
+        if await db.scalar(select(Connection.id).limit(1)) is None:
+            await db.commit()  # end the read's transaction; nothing was written
+            return _record(at, trigger, started, entries, skipped, month, error)
+
+    try:
+        await prune_dangling(db)
+        await db.commit()
+        if plaid is not None:
+            entries += await _sync_plaid(db, plaid, today=today, now=at, skipped=skipped)
+        if snaptrade is not None:
+            listed, error = await _sync_snaptrade(db, snaptrade, today=today, now=at)
+            entries += listed
+        await _drop_old_readings(db, today)
+        await db.commit()
+        month = await record_month(db, today=today, actor=actor)
+    except Exception as exc:
+        await db.rollback()
+        logger.error("account sync stopped early (%s)", type(exc).__name__)
+        error = RUN_FAILED
+
+    record = _record(at, trigger, started, entries, skipped, month, error)
+    await record_run(db, record)
+    await db.commit()
+    return record
+
+
+def _record(
+    at: datetime,
+    trigger: str,
+    started: float,
+    entries: list[dict],
+    skipped: set[int],
+    month: dict | None,
+    error: str | None,
+) -> dict:
+    attempted = [entry for entry in entries if entry["connection_id"] not in skipped]
+    return {
+        "at": at.isoformat(),
+        "trigger": trigger,
+        "ok": error is None and all(entry["ok"] for entry in attempted),
+        "duration_ms": int((time.monotonic() - started) * 1000),
+        "connections": entries,
+        "month": month,
+        "error": error,
+    }
