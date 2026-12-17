@@ -20,7 +20,7 @@ import {
   type PendingSignIn,
 } from './pendingSignIn'
 import { markReturning, snaptradeReturnUrl } from './returning'
-import { failureWords } from './words'
+import { asSentence, failureWords, statusWords } from './words'
 
 /** What the Add a login dialog hands over: which of its three choices, and whose login it is. */
 export type LoginChoice = 'bank' | 'investment' | 'snaptrade'
@@ -167,15 +167,20 @@ export function useLinking(
       return
     }
     run(login.id, async () => {
-      // Update mode: the same login signs in again, so no slot is spent and nothing is exchanged.
-      const { link_token } = await createPlaidLinkToken({ mode: 'update', connection_id: login.id })
-      const outcome = await openPlaidLink(link_token)
-      if (outcome.kind === 'exit') return
-      const read = await refreshConnection(login.id)
-      toast.success(
-        read.status === 'active' ? `${read.institution_name} is reading again` : `Reconnected ${read.institution_name}`,
-      )
-      await reload()
+      try {
+        // Update mode: the same login signs in again, so no login is used and nothing is exchanged.
+        const { link_token } = await createPlaidLinkToken({ mode: 'update', connection_id: login.id })
+        const outcome = await openPlaidLink(link_token)
+        if (outcome.kind === 'exit') return
+        // Only the read after the sign-in says whether it worked: a login still not active says so,
+        // in its own words.
+        const read = await refreshConnection(login.id)
+        if (read.status === 'active') toast.success(`${read.institution_name} is reading again`)
+        else toast.error(`${read.institution_name} still needs attention: ${asSentence(statusWords(read).text)}`)
+      } finally {
+        // Whatever happened, the card shows the login as the server has it now.
+        await reload()
+      }
     }, again)
   }
 

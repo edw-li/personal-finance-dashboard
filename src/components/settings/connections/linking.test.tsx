@@ -504,6 +504,35 @@ describe('Reconnect (§11.3)', () => {
     expect(await screen.findByText('Example Bank is reading again')).toBeTruthy()
   })
 
+  it.each([
+    ['still needs a sign-in', login({ status: 'needs_reconnect' }), 'Example Bank still needs attention: Needs you to sign in again.'],
+    ['could not be read', login({ status: 'error', status_detail: 'The bank did not answer.' }), 'Example Bank still needs attention: Could not be read: The bank did not answer.'],
+  ])('says what the login says when it %s after a reconnect, never “Reconnected”', async (_what, after, said) => {
+    stubPlaid()
+    vi.mocked(fetchConnections).mockResolvedValue(overview({ connections: [login({ status: 'needs_reconnect' })] }))
+    vi.mocked(refreshConnection).mockResolvedValue(after)
+    mount()
+    fireEvent.click(await screen.findByRole('button', { name: 'Reconnect Example Bank' }))
+    await waitFor(() => expect(opened).toHaveLength(1))
+    opened[0].onSuccess('public-update', { institution: null })
+    expect(await screen.findByText(said)).toBeTruthy()
+    expect(screen.queryByText(/Reconnected/)).toBeNull()
+    expect(screen.queryByText('Example Bank is reading again')).toBeNull()
+    await waitFor(() => expect(fetchConnections).toHaveBeenCalledTimes(2))
+  })
+
+  it('reads the card again when the read after a reconnect fails', async () => {
+    stubPlaid()
+    vi.mocked(fetchConnections).mockResolvedValue(overview({ connections: [login({ status: 'needs_reconnect' })] }))
+    vi.mocked(refreshConnection).mockRejectedValue(new ApiError('Request timed out', 0))
+    mount()
+    fireEvent.click(await screen.findByRole('button', { name: 'Reconnect Example Bank' }))
+    await waitFor(() => expect(opened).toHaveLength(1))
+    opened[0].onSuccess('public-update', { institution: null })
+    expect(await screen.findByText('the request timed out')).toBeTruthy()
+    await waitFor(() => expect(fetchConnections).toHaveBeenCalledTimes(2))
+  })
+
   it('sends a SnapTrade login back through the portal with its id', async () => {
     const assign = vi.fn()
     vi.stubGlobal('location', { ...window.location, origin: 'http://localhost:3000', assign })
