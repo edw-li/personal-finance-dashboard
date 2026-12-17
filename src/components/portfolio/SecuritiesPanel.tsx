@@ -83,9 +83,17 @@ export default function SecuritiesPanel({
     // The dialog's onClose and its Cancel run while the page under it is inert (spec §10.1): the
     // Price box's blur happens now, as the focus used to make it (D16), and the caret lands on the
     // row's kebab once the dialog layer has closed: Set price sits in the row's menu, which a browser
-    // cannot focus while it is closed (2026-12-16 secondary tabs UX spec §3.2).
+    // cannot focus while it is closed (2026-12-16 secondary tabs UX spec §3.2). A browser without the
+    // Popover API draws the menu's items in the row; should the kebab not take the caret there, the row's
+    // own Set price does, so it never falls to <body>.
     blurActiveInside(priceForm)
-    afterDialog(() => feedback.row(pricingId)?.querySelector<HTMLButtonElement>('[data-row-more]')?.focus())
+    afterDialog(() => {
+      const row = feedback.row(pricingId)
+      const kebab = row?.querySelector<HTMLButtonElement>('[data-row-more]')
+      kebab?.focus()
+      if (kebab && document.activeElement === kebab) return
+      row?.querySelector<HTMLButtonElement>('[data-price]')?.focus()
+    })
     setPricingId(null)
     setPriceError(null)
   }

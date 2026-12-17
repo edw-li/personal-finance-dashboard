@@ -358,6 +358,24 @@ describe('Set price in its dialog (dialog surfaces spec #15)', () => {
     expect(putManualPrice).not.toHaveBeenCalled()
   })
 
+  // A browser without the Popover API draws the menu's items in the row, and the kebab may not take the
+  // caret there: closing then lands it on the row's own Set price, never on <body>.
+  it('falls back to the row’s Set price when the kebab does not take the caret', async () => {
+    renderWithDialogs(<SecuritiesPanel securities={[manualPriced]} onChanged={vi.fn()} />)
+    const refuse = vi.spyOn(more(), 'focus').mockImplementation(() => {})
+    try {
+      fireEvent.click(setPrice())
+      const dialog = dialogOf('Set price — HOUSE')
+      await waitFor(() => expect(document.activeElement).toBe(within(dialog).getByLabelText('Price')))
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }))
+      noDialog()
+      expect(refuse).toHaveBeenCalled()
+      expect(document.activeElement).toBe(setPrice())
+    } finally {
+      refuse.mockRestore()
+    }
+  })
+
   // 2026-12-09 dialog polish D33, replacing D6: a click on the backdrop closes it as Escape does — at once
   // with the box empty, after the question with a price typed (D34, D35).
   it('closes on a click on the backdrop, asking first when a typed price would be lost (D33, D35)', async () => {
