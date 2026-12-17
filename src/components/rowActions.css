@@ -17,10 +17,13 @@ td.row-actions:has(.row-actions-group) {
   vertical-align: middle;
 }
 
+/* The group's height is the primary's — 27.6px beside most pages' Edit, 31.2px beside Transactions' and
+   Dividends', a page's touch floor under (pointer: coarse) — and the kebab stretches to it, so a row is
+   never taller than its Edit made it (a 28px kebab grew such rows by 0.4px, measured at 1600). */
 .row-actions-group {
   --row-action-shown: 0;
   display: inline-flex;
-  align-items: center;
+  align-items: stretch;
   justify-content: flex-end;
   gap: 0.3rem;
 }
@@ -59,14 +62,16 @@ tbody > tr:is(:hover, :focus-within, :has(.row-action-menu:popover-open)) .row-a
   }
 }
 
-/* The kebab: a chart tool's quiet icon square (panels.css .chart-tool, 2026-12-15 calmer chart
-   cards) at 28px — a muted glyph, no border, no fill until hover, keyboard focus or open. */
+/* The kebab: a chart tool's quiet icon (panels.css .chart-tool, 2026-12-15 calmer chart cards), 28px
+   wide and as tall as the primary beside it, its glyph centred — a muted glyph, no border, no fill
+   until hover, keyboard focus or open. */
 .row-actions-group > .button.busy-button.row-action-more {
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  align-self: stretch;
   inline-size: 28px;
-  block-size: 28px;
+  block-size: auto;
   min-height: 0;
   margin: 0;
   padding: 0;
@@ -75,6 +80,11 @@ tbody > tr:is(:hover, :focus-within, :has(.row-action-menu:popover-open)) .row-a
   background: transparent;
   box-shadow: none;
   color: var(--muted);
+}
+
+/* With no primary before it nothing gives the group a height: the kebab keeps its 28px square. */
+.row-actions-group > .button.busy-button.row-action-more:first-child {
+  min-height: 28px;
 }
 
 /* The row's hover lights the glyph only; the kebab's own hover and keyboard focus wash its square. */

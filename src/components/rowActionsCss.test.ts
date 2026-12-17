@@ -61,14 +61,30 @@ describe('rowActions.css — the primary appears, the kebab stays quiet (spec §
     )
   })
 
-  it('draws the kebab as a quiet 28px icon square, lit on hover, keyboard focus and while open', () => {
+  it('draws the kebab as a quiet 28px-wide icon, lit on hover, keyboard focus and while open', () => {
     const rest = ruleOf(KEBAB)
-    for (const line of ['inline-size: 28px;', 'block-size: 28px;', 'padding: 0;', 'margin: 0;', 'border: 1px solid transparent;',
+    for (const line of ['inline-size: 28px;', 'padding: 0;', 'margin: 0;', 'border: 1px solid transparent;',
       'background: transparent;', 'box-shadow: none;', 'color: var(--muted);']) expect(rest).toContain(line)
     expect(ruleOf(`${KEBAB}:is(:hover, :focus-visible)`)).toContain('background: var(--accent-wash);')
     expect(ruleOf(`${KEBAB}:has(+ .row-action-menu:popover-open)`))
       .toContain('background: color-mix(in srgb, var(--accent) 24%, var(--surface));')
     expect(ruleOf(`${KEBAB}[aria-busy='true'] .busy-button-label`)).toContain('display: none;')
+  })
+
+  // A 28px kebab beside a 27.6px Edit grew every row whose height comes from its actions cell by 0.4px
+  // (measured at 1600). The group's height is the primary's; the kebab stretches to it — 31.2px beside
+  // Transactions' Edit, a touch floor's height under (pointer: coarse) — and never sets it.
+  it('never makes the row taller than its primary: the kebab takes the primary’s height', () => {
+    expect(ruleOf('.row-actions-group')).toContain('align-items: stretch;')
+    const rest = ruleOf(KEBAB)
+    expect(rest).toContain('block-size: auto;')
+    expect(rest).toContain('min-height: 0;')
+    expect(rest).toContain('align-self: stretch;')
+    expect(rest).toContain('align-items: center;')
+    expect(rest).toContain('justify-content: center;')
+    expect(rest).not.toContain('block-size: 28px;')
+    // With no primary before it, nothing gives the group a height: the kebab keeps its 28px square.
+    expect(ruleOf(`${KEBAB}:first-child`)).toContain('min-height: 28px;')
   })
 })
 

@@ -45,6 +45,11 @@ describe('an entry’s row actions (dividends.css, spec §3)', () => {
   it('lays the group at the cell’s end, and stacks it when the ledger is narrow', () => {
     expect(CSS).toContain('.dividend-table .row-actions .dividend-cell { display: flex; align-items: center; justify-content: end; }')
     expect(CSS).toMatch(/@container ledger \(width < 340px\) \{[^}]*\}[^@]*\.dividend-table \.row-actions-group \{ flex-direction: column; align-items: end; \}/)
+    // Stacked, the kebab is not beside the Edit it stretches to elsewhere (rowActions.css): it keeps its
+    // 28px square, at the column's end. (0,5,0) beats rowActions.css's (0,4,0).
+    expect(CSS).toMatch(
+      /@container ledger \(width < 340px\) \{[^@]*\.dividend-table \.row-actions-group > \.button\.busy-button\.row-action-more \{ align-self: auto; block-size: 28px; \}/,
+    )
   })
 
   it('leaves the Delete’s ink to the shared menu: no icon-button rules', () => {
