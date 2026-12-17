@@ -68,6 +68,10 @@ export default function AmountInput({
   const [focused, setFocused] = useState(false)
   // What the field held when focus arrived — Escape's restore point.
   const atFocus = useRef(value)
+  // The user has edited the box (typed, pasted, dropped) since focus arrived. Until then a value
+  // that lands from outside — a late prefill in the autofocused first box — is the box's new
+  // starting value (see the layout effect below); after, an outside change is left exactly as is.
+  const edited = useRef(false)
   // Armed at focus, disarmed by an already-focused mousedown, spent by the focusing click's
   // mouseup — see onMouseDown/onMouseUp.
   const selectPending = useRef(false)
@@ -81,6 +85,17 @@ export default function AmountInput({
   useLayoutEffect(() => {
     if (focused) inputRef.current?.select()
   }, [focused])
+
+  // A value from outside while focused and untouched (2026-12-17 account connections review,
+  // finding 8): Escape's restore point moves to it — else Escape would put back a figure the page
+  // has since replaced — and the whole text is selected again, as on focus, because the value swap
+  // collapsed the selection and the first keystroke would append. Escape's own write lands on
+  // `atFocus` and so is a no-op here. Layout, for the same one-frame reason as the select above.
+  useLayoutEffect(() => {
+    if (!focused || edited.current || value === atFocus.current) return
+    atFocus.current = value
+    inputRef.current?.select()
+  }, [focused, value])
 
   const text = parseable(kind, value)
   const commit = () => {
@@ -165,9 +180,18 @@ export default function AmountInput({
       aria-describedby={ariaDescribedBy}
       aria-invalid={invalid || ariaInvalid ? true : undefined}
       value={shown}
-      onChange={(e) => onValueChange(e.target.value)}
+      onChange={(e) => {
+        edited.current = true
+        onValueChange(e.target.value)
+      }}
+      // A paste the page handles itself (the wizard's grid fill) never reaches onChange, yet it is
+      // the user's edit of this box: it must not become a new starting value.
+      onPaste={() => {
+        edited.current = true
+      }}
       onFocus={() => {
         atFocus.current = value
+        edited.current = false
         selectPending.current = true // re-armed on EVERY focus, so every click-in selects
         setFocused(true)
       }}

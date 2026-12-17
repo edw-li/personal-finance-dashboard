@@ -1,5 +1,5 @@
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { afterEach, expect, it } from 'vitest'
 import AmountInput from './AmountInput'
 import type { AmountKind } from './AmountInput'
@@ -432,4 +432,66 @@ it('outside a scope, Enter is left to native implicit submission', () => {
   const event = fireEvent.keyDown(box(), { key: 'Enter' })
   expect(event).toBe(true) // fireEvent returns false when preventDefault was called
   expect(submitted).toBe(0)
+})
+
+// A value that arrives from OUTSIDE while the box is focused (a late prefill landing in the
+// autofocused first box): untouched, the box takes it as its starting value; typed in, the
+// box behaves exactly as before (2026-12-17 account connections review, finding 8).
+function OutsideHarness({ initial, onWrite }: { initial: string; onWrite?: () => void }) {
+  const [value, setValue] = useState(initial)
+  useEffect(() => {
+    handle.outside = setValue
+  }, [])
+  return (
+    <AmountInput
+      autoFocus
+      aria-label="Amount"
+      value={value}
+      onValueChange={(next) => {
+        onWrite?.()
+        setValue(next)
+      }}
+    />
+  )
+}
+const handle: { outside: (next: string) => void } = { outside: () => {} }
+const outside = (next: string) => handle.outside(next)
+
+it('an outside value landing in an untouched focused box becomes its starting value, fully selected', () => {
+  let writes = 0
+  render(<OutsideHarness initial="1000.00" onWrite={() => (writes += 1)} />)
+  expect(document.activeElement).toBe(box())
+  act(() => outside('1234.56'))
+  expect(box().value).toBe('1234.56')
+  // Selected whole, so the first keystroke replaces the figure instead of appending to it.
+  expect(box().selectionStart).toBe(0)
+  expect(box().selectionEnd).toBe('1234.56'.length)
+  // Escape no longer reaches back past it: the box is untouched, so it writes nothing.
+  expect(fireEvent.keyDown(box(), { key: 'Escape' })).toBe(true)
+  expect(box().value).toBe('1234.56')
+  expect(writes).toBe(0)
+  // A later edit's Escape comes back to the new starting value.
+  fireEvent.change(box(), { target: { value: '9' } })
+  fireEvent.keyDown(box(), { key: 'Escape' })
+  expect(box().value).toBe('1234.56')
+})
+
+it('an outside value after the user typed changes nothing about the edit: Escape still restores the value at focus', () => {
+  render(<OutsideHarness initial="1000.00" />)
+  fireEvent.change(box(), { target: { value: '5' } })
+  box().setSelectionRange(1, 1)
+  act(() => outside('1234.56'))
+  expect(box().value).toBe('1234.56')
+  // No reselect: the caret is where the value change left it, as before.
+  expect(box().selectionStart).toBe('1234.56'.length)
+  fireEvent.keyDown(box(), { key: 'Escape' })
+  expect(box().value).toBe('1000.00')
+})
+
+it('an outside value after a paste into the box is the paste’s edit, not a new starting value', () => {
+  render(<OutsideHarness initial="1000.00" />)
+  fireEvent.paste(box())
+  act(() => outside('77.00'))
+  fireEvent.keyDown(box(), { key: 'Escape' })
+  expect(box().value).toBe('1000.00')
 })
