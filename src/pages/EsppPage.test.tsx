@@ -2311,6 +2311,14 @@ describe('EsppPage — the Lots tab’s badge (2026-12-16 secondary tabs §5)', 
     expect(tab.querySelector('.local-section-badge')?.getAttribute('data-tone')).toBe('warn')
   })
 
+  it('waits for both lists: flagged lots alone, with the offerings still loading, show nothing', async () => {
+    vi.mocked(fetchLots).mockResolvedValue(lotsResponse({ lots: [lot({ warnings: ['A test warning'] })] }))
+    vi.mocked(fetchOfferings).mockReturnValue(new Promise(() => {}))
+    renderPage('/espp?section=lots')
+    expect(await screen.findByRole('list', { name: 'Lot checks' })).toBeTruthy()
+    expect(screen.getByRole('tab', { name: 'Lots' }).querySelector('.local-section-badge')).toBeNull()
+  })
+
   it('shows no badge when nothing is flagged, or while the lists load', async () => {
     renderPage('/espp?section=summary')
     await waitFor(() => expect(vi.mocked(fetchOfferings)).toHaveBeenCalled())

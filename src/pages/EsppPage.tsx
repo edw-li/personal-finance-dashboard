@@ -2120,9 +2120,11 @@ export default function EsppPage() {
   }
 
   // The Lots tab's "N to review" (2026-12-16 secondary tabs §5): the stored lots and offerings the
-  // checks flag — the rows the two "checks" lists show. A list still loading counts nothing.
-  const checks = (lots?.lots.filter((lot) => (lot.warnings ?? []).length > 0).length ?? 0)
-    + (offerings?.filter((offering) => (offering.warnings ?? []).length > 0).length ?? 0)
+  // checks flag — the rows the two "checks" lists show. Only once both lists are in: a partial
+  // count would grow under the reader.
+  const checks = lots === null || offerings === null ? 0
+    : lots.lots.filter((lot) => (lot.warnings ?? []).length > 0).length
+      + offerings.filter((offering) => (offering.warnings ?? []).length > 0).length
   const tabBadges = checks > 0 ? {
     lots: { text: `${checks} to review`, tone: 'warn' as const, description: `${checks} ${checks === 1 ? 'check' : 'checks'} to review` },
   } : undefined
