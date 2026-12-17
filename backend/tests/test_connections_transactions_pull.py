@@ -811,3 +811,161 @@ async def test_nothing_about_a_transaction_reaches_a_log_line(db, fake, plaid, c
         for private in (DESCRIPTION, MERCHANT, AMOUNT, "EXAMPLE MARKET"):
             assert private not in text
         assert log.exc_info is None
+
+
+# --- an entry that cannot be stored --------------------------------------------------------
+
+
+async def test_a_page_with_a_nul_and_an_overlong_id_stores_the_rest_and_moves_on(
+    db, fake, plaid, caplog
+):
+    connection, _ = await bank(db)
+    caplog.set_level(logging.INFO, logger=transactions.__name__)
+    fake.transaction_pages["access-one"] = [
+        plaid_sync_page(
+            added=[
+                txn("t-1", name="EXAMPLE\x00 MARKET", merchant_name="Example\x00 Market"),
+                txn("t-" + "9" * 130),
+                txn("t-2"),
+            ],
+            next_cursor="cursor-3",
+        )
+    ]
+    answer = await pull_transactions(db, plaid, connection, now=NOW)
+    assert answer == result(connection.id, added=2)
+    rows = await stored(db)
+    assert set(rows) == {"t-1", "t-2"}
+    assert (rows["t-1"].description, rows["t-1"].merchant) == ("EXAMPLE MARKET", "Example Market")
+    assert (await feed_of(db, connection.id)).cursor == "cursor-3"
+    assert any("1 skipped" in log.getMessage() for log in caplog.records)
+
+
+# --- a login object the session has expired ------------------------------------------------
+
+
+async def test_a_login_expired_by_an_earlier_rollback_is_read_not_raised(db, fake, plaid):
+    connection, _ = await bank(db)
+    connection_id = connection.id
+    db.expire_all()  # as a failed login's read leaves every object the session holds
+    fake.transaction_pages["access-one"] = [plaid_sync_page(added=[txn("t-1")])]
+    answer = await pull_transactions(db, plaid, connection, now=NOW)
+    assert answer == result(connection_id, added=1)
+
+
+async def test_an_expired_login_that_then_fails_is_reported(db, fake, plaid):
+    connection, _ = await bank(db)
+    connection_id = connection.id
+    db.expire_all()
+    fake.transaction_pages["access-one"] = [httpx.Response(503)]
+    answer = await pull_transactions(db, plaid, connection, now=NOW)
+    assert answer == result(connection_id, error="Plaid answered with an error (HTTP 503).")
+
+
+# --- a login that stops sharing after it shared ---------------------------------------------
+
+
+NO_FEED_CODES_SORTED = sorted(
+    (
+        "PRODUCTS_NOT_SUPPORTED",
+        "PRODUCT_NOT_ENABLED",
+        "NO_ACCOUNTS",
+        "ADDITIONAL_CONSENT_REQUIRED",
+        "INVALID_PRODUCT",
+    )
+)
+
+
+@pytest.mark.parametrize("code", NO_FEED_CODES_SORTED)
+async def test_a_feed_that_was_read_keeps_its_status_and_gains_the_sentence(db, fake, plaid, code):
+    connection, _ = await bank(db)
+    connection_id = connection.id
+    await pulled_once(db, fake, plaid, connection)
+    fake.transaction_pages["access-one"] = [plaid_error(code)]
+
+    outcome = await pull_transactions(db, plaid, connection, now=LATER)
+
+    assert outcome == result(connection_id, error=transactions.STOPPED_SHARING)
+    stream = await feed_of(db, connection_id)
+    assert (stream.status, stream.cursor, stream.read_at) == ("complete", "cursor-1", NOW)
+    assert (stream.attempt_at, stream.detail) == (LATER, transactions.STOPPED_SHARING)
+    assert code not in stream.detail  # a sentence for the reader, not Plaid's payload
+
+    # Still asked the next morning, and a good read clears the sentence.
+    fake.transaction_pages["access-one"] = [
+        plaid_sync_page(added=[txn("t-2")], next_cursor="cursor-2")
+    ]
+    later = LATER + timedelta(days=1)
+    outcome = await pull_transactions(db, plaid, connection, now=later)
+    assert outcome == result(connection_id, added=1)
+    stream = await feed_of(db, connection_id)
+    assert (stream.status, stream.cursor, stream.read_at, stream.detail) == (
+        "complete",
+        "cursor-2",
+        later,
+        None,
+    )
+
+
+@pytest.mark.parametrize("code", NO_FEED_CODES_SORTED)
+async def test_a_feed_never_stored_still_goes_none(db, fake, plaid, code):
+    connection, _ = await bank(db)
+    connection_id = connection.id
+    # History was not ready once: a feed row, but no cursor and nothing stored.
+    fake.transaction_pages["access-one"] = [
+        plaid_sync_page(next_cursor="", status="NOT_READY"),
+        plaid_error(code),
+    ]
+    await pull_transactions(db, plaid, connection, now=NOW)
+    outcome = await pull_transactions(db, plaid, connection, now=LATER)
+    assert outcome == result(connection_id, error="This login does not share transactions.")
+    stream = await feed_of(db, connection_id)
+    assert (stream.status, stream.detail) == ("none", "This login does not share transactions.")
+
+
+async def test_rearm_leaves_a_feed_that_stopped_sharing_as_it_is(db, fake, plaid):
+    connection, _ = await bank(db)
+    connection_id = connection.id
+    await pulled_once(db, fake, plaid, connection)
+    fake.transaction_pages["access-one"] = [plaid_error("ADDITIONAL_CONSENT_REQUIRED")]
+    await pull_transactions(db, plaid, connection, now=LATER)
+    await rearm_feed(db, connection_id)
+    stream = await feed_of(db, connection_id)
+    assert (stream.status, stream.detail) == ("complete", transactions.STOPPED_SHARING)
+
+
+async def test_a_feed_that_stopped_sharing_is_named_by_the_month_and_by_attention(
+    db, fake, plaid, monkeypatch
+):
+    """End to end: the card read in November, stopped sharing on Nov 20, and on Dec 5 the
+    month says it is behind instead of being recorded short, and attention names it."""
+    from app.config import settings
+    from app.services.connections.attention import attention_sentences
+    from app.services.connections.spending_store import feed_facts, load_spending_proposal
+
+    monkeypatch.setattr(settings, "plaid_env", "production")
+    connection = await login(db, "item-1", token="access-one")
+    await external(db, connection, "a-1", kind="credit")  # a card counts by default
+    await db.commit()
+    connection_id = connection.id
+    read_on = datetime(2026, 11, 19, 14, 0, tzinfo=UTC)
+    fake.transaction_pages["access-one"] = [
+        plaid_sync_page(added=[txn("t-1", date="2026-11-12")], next_cursor="cursor-1")
+    ]
+    await pull_transactions(db, plaid, connection, now=read_on)
+    fake.transaction_pages["access-one"] = [plaid_error("ADDITIONAL_CONSENT_REQUIRED")]
+    stopped = datetime(2026, 11, 20, 14, 0, tzinfo=UTC)
+    await pull_transactions(db, plaid, connection, now=stopped)
+
+    (fact,) = await feed_facts(db)
+    assert (fact.connection_id, fact.feed_status, fact.read_at) == (
+        connection_id,
+        "complete",
+        read_on,
+    )
+    dec_5 = datetime(2026, 12, 5, 14, 0, tzinfo=UTC)
+    month = await load_spending_proposal(db, date(2026, 11, 1), today=date(2026, 12, 5), now=dec_5)
+    assert month.proposal.active is True
+    assert month.proposal.waiting == ["Example Bank's transactions were last read 16 days ago."]
+    assert await attention_sentences(db, now=dec_5) == [
+        "Example Bank's transactions were last read 16 days ago"
+    ]

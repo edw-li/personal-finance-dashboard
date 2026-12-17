@@ -7,8 +7,13 @@ old cursor stays so the next read asks for the same changes again.
 
 A pull never raises and never touches the login itself: a login whose transactions cannot be
 read still has its balances (spec §3.8), and the reason is kept on the feed row, where the
-Connections page shows it. A login that does not share transactions (`NoTransactions`) is set
-to `none` and left alone until a reconnect re-arms it, so it is not asked every morning.
+Connections page shows it. A login that does not share transactions (`NoTransactions`) and
+never has is set to `none` and left alone until a reconnect re-arms it, so it is not asked
+every morning. One that HAS shared keeps its status and last read and carries the sentence
+like any other failure: its months are then named as behind and attention names it after
+three days, instead of the login quietly leaving every count (a lapsed consent, or a code
+about this server's Plaid client rather than the login, would otherwise stop the recording
+without a word).
 
 Privacy (spec §3.5): no log line or stored sentence carries a transaction's description,
 merchant or amount, nor an exception's own text (it can quote a token or a request). Counts and
@@ -20,7 +25,7 @@ from collections.abc import Iterator, Sequence
 from datetime import datetime
 from typing import Any
 
-from sqlalchemy import delete, insert, select, update
+from sqlalchemy import delete, insert, inspect, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -52,6 +57,11 @@ UNEXPECTED = (
 )
 UNREADABLE = str(SecretUnreadable())
 NO_CREDENTIAL = "No credential is stored for this login; remove it and link it again."
+# A no-feed answer for a login whose transactions were read before.
+STOPPED_SHARING = (
+    "Plaid stopped giving this login's transactions; signing in to the bank again may bring "
+    "them back."
+)
 # The primary a category-list row is grouped under when Plaid names none (suggest.category_words
 # says a missing primary as "Other" too).
 NO_PRIMARY = "OTHER"
@@ -116,8 +126,13 @@ async def pull_transactions(
     """Read one login's transactions since its cursor and store them (spec §5.2). Commits what
     it stores; on a failure rolls back and notes it on the feed row in a transaction of its
     own. Answers {connection_id, ok, added, changed, removed, error}; never raises."""
-    connection_id = connection.id
+    # From the identity key, not the attribute: an object an earlier rollback expired would
+    # otherwise load here, outside the try, and raise instead of being reported.
+    connection_id = inspect(connection).identity[0]
     try:
+        connection = await db.get(Connection, connection_id, populate_existing=True)
+        if connection is None:
+            raise LookupError("the login is gone")
         stream = await db.get(BankTransactionFeed, connection_id, populate_existing=True)
         if stream is not None and stream.status == "none":
             # Not asked again until a reconnect re-arms it (rearm_feed): nothing was tried.
@@ -131,7 +146,7 @@ async def pull_transactions(
         return _result(connection_id, added=added, changed=changed, removed=removed)
     except NoTransactions as exc:
         logger.info("connection %s: does not share transactions (%s)", connection_id, exc.code)
-        return await _failed(db, connection_id, now=now, sentence=exc.message, none=True)
+        return await _failed(db, connection_id, now=now, sentence=exc.message, no_feed=True)
     except ReconnectRequired as exc:
         logger.warning("connection %s: transactions need a reconnect (%s)", connection_id, exc.code)
         return await _failed(db, connection_id, now=now, sentence=exc.message)
@@ -154,19 +169,23 @@ async def pull_transactions(
 
 
 async def _failed(
-    db: AsyncSession, connection_id: int, *, now: datetime, sentence: str, none: bool = False
+    db: AsyncSession, connection_id: int, *, now: datetime, sentence: str, no_feed: bool = False
 ) -> dict:
     """Undo whatever the update had stored, then note the attempt and its sentence on the feed
-    row (created `waiting` on a first failure), and `none` when the login does not share
-    transactions. The cursor and the last stored read stay as they were."""
+    row (created `waiting` on a first failure). A no-feed answer sets `none` only for a feed
+    that never stored an update (no cursor); one that did keeps its status and says it stopped.
+    The cursor and the last stored read stay as they were."""
     try:
         await db.rollback()
         stream = await db.get(BankTransactionFeed, connection_id, populate_existing=True)
         if stream is None:
             stream = BankTransactionFeed(connection_id=connection_id, status="waiting")
             db.add(stream)
-        if none:
-            stream.status = "none"
+        if no_feed:
+            if stream.cursor is None:
+                stream.status = "none"
+            else:
+                sentence = STOPPED_SHARING
         stream.attempt_at = now
         stream.detail = sentence
         await db.commit()

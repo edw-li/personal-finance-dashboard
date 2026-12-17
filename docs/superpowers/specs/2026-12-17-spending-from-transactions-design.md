@@ -142,7 +142,7 @@ after it ends (§8).
 |---|---|---|
 | `connection_id` | int PK, FK `connections.id` ON DELETE CASCADE | |
 | `cursor` | Text, null | Plaid's `next_cursor` from the last stored update |
-| `status` | String(12) | `waiting` (history not ready), `recent` (about 30 days), `complete`, `none` (this login does not share transactions) |
+| `status` | String(12) | `waiting` (history not ready), `recent` (about 30 days), `complete`, `none` (this login does not share transactions, and never has) |
 | `read_at` | DateTime(tz), null | The last update stored |
 | `attempt_at` | DateTime(tz), null | The last try |
 | `detail` | Text, null | One sentence when the last try failed; never a secret |
@@ -294,14 +294,18 @@ Failures (the feed row's `attempt_at` is always set, in a transaction of its own
 
 | What happened | Feed | Login |
 |---|---|---|
-| `NoTransactions` | `status = "none"`, `detail` = "This login does not share transactions." | untouched |
+| `NoTransactions`, feed never stored an update (no cursor) | `status = "none"`, `detail` = "This login does not share transactions." | untouched |
+| `NoTransactions`, feed stored an update before | status and `read_at` kept, `detail` = "Plaid stopped giving this login's transactions; signing in to the bank again may bring them back." | untouched |
 | `ReconnectRequired` | `detail` = the sentence | untouched here (the balances read already said so) |
 | `ProviderUnavailable` | `detail` = the sentence | untouched |
 | any other `ProviderError`, `SecretUnreadable`, anything else | `detail` = the sentence (the class name only is logged) | untouched |
 
 A feed in status `none` is tried again only when the login is reconnected (`POST /connections/{id}/refresh`
 clears the feed's status to `waiting` and its `detail`), so a login that cannot share transactions is not asked
-every morning.
+every morning. A login that shared and then stops is asked every morning like any other failure: its
+months read as behind (§7.2's "last read" sentence) and attention names it after three days (§9.7), so a lapsed
+consent, or a code about this server's Plaid client rather than the login, never stops the recording without a
+word.
 
 Nothing is pruned by age: a transaction carries the reader's decision, and a year of them is a few thousand
 rows. A removed login keeps its rows (phase 1 keeps the login and its accounts), so months already worked out
