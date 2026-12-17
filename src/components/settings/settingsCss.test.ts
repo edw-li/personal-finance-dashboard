@@ -219,6 +219,16 @@ describe('settings.css — Account connections', () => {
     expect(declarationsFor(settings, '.connections-run-failure')).toContain('color: var(--negative);')
   })
 
+  it('gives its two tables most of the window, not the roster’s ten-row box, and still scrolls them', () => {
+    for (const selector of ['.settings-scroll.connections-logins', '.connections-coverage > .settings-scroll']) {
+      expect(declarationsFor(settings, selector)).toContain('max-height: min(70vh, 45rem);')
+    }
+    // The shared box keeps the scroll and its own cap for every other card.
+    const shared = declarationsFor(settings, '.settings-scroll')
+    expect(shared).toContain('max-height: 420px;')
+    expect(shared).toContain('overflow-y: auto;')
+  })
+
   it('puts the login and group heading rows back in the flow', () => {
     for (const selector of [
       '.connections-table .connections-login-row > th',
