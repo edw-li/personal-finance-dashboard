@@ -9,6 +9,7 @@ import type { ReactNode } from 'react'
 import { deleteEvent } from '../../api/comp'
 import { undoBatch } from '../../api/lifecycle'
 import InfoHint from '../InfoHint'
+import RowActions from '../RowActions'
 import { useToast } from '../ToastProvider'
 import Segmented from '../shell/Segmented'
 import { useScrollEdges } from '../useScrollEdges'
@@ -561,32 +562,39 @@ export default function CompReviewsPanel({
                           {column.render(review, context)}
                         </td>
                       ))}
+                      {/* Edit on hover / focus, Delete in the row's menu (2026-12-16 secondary tabs
+                          UX spec §3.4). The cell stays a table cell as tall as its row: RowActions'
+                          group lays the buttons out. */}
                       <td className="row-actions">
-                        {/* The buttons' own flex row, so the cell stays a table cell as tall as
-                            its row (CompPage.css). */}
-                        <div className="comp-row-actions">
-                          <BusyButton
-                            type="button"
-                            className="button"
-                            aria-label={`Edit the ${review.label} review`}
-                            aria-haspopup="dialog"
-                            data-edit
-                            inert={locked}
-                            onClick={() => startEdit(review)}
-                          >
-                            Edit
-                          </BusyButton>
-                          <BusyButton
-                            type="button"
-                            className="button"
-                            aria-label={`Delete the ${review.label} review`}
-                            disabled={locked}
-                            data-delete
-                            onClick={() => remove(review)}
-                          >
-                            Delete
-                          </BusyButton>
-                        </div>
+                        <RowActions
+                          name={review.label}
+                          locked={locked}
+                          primary={
+                            <BusyButton
+                              type="button"
+                              className="button"
+                              aria-label={`Edit the ${review.label} review`}
+                              aria-haspopup="dialog"
+                              data-edit
+                              inert={locked}
+                              onClick={() => startEdit(review)}
+                            >
+                              Edit
+                            </BusyButton>
+                          }
+                          danger={
+                            <BusyButton
+                              type="button"
+                              className="button"
+                              aria-label={`Delete the ${review.label} review`}
+                              disabled={locked}
+                              data-delete
+                              onClick={() => remove(review)}
+                            >
+                              Delete
+                            </BusyButton>
+                          }
+                        />
                       </td>
                     </tr>
                     {expanded && (

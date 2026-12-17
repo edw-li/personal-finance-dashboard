@@ -89,10 +89,11 @@
 }
 
 /* The pinned actions column (panels.css pins td.row-actions, and the header's last cell with it, to
-   the right edge). The cell stays a table cell, its buttons in their own flex row (.comp-row-actions
-   below), so it is as tall as its row: a td set to flex is boxed into an anonymous cell only as tall
-   as its buttons, and a taller row — a grant's warning line — left its border and edge short, the
-   scrolled columns showing under it (Cards' .roster-actions precedent). The edge is drawn INSIDE
+   the right edge). The cell stays a table cell, its buttons in their own flex row — RowActions' group
+   in the reviews and grants (2026-12-16 secondary tabs UX spec §3), .comp-row-actions (below) in the
+   vest exceptions — so it is as tall as its row: a td set to flex is boxed into an anonymous cell only
+   as tall as its buttons, and a taller row — a grant's warning line — left its border and edge short,
+   the scrolled columns showing under it. The edge is drawn INSIDE
    the cells, header to last row: Edge paints no outer box-shadow on a sticky cell in a collapsed
    table, so panels.css's -1px hairline would go missing. (0,3,1) and (0,4,2) outrank panels.css's
    (0,2,1) and (0,3,2). */
@@ -131,7 +132,8 @@
   gap: 0.5rem;
 }
 
-/* A row's buttons, in their own flex row inside the actions cell — never the cell itself (above). */
+/* A vest exception's lone Delete, in its own flex row inside the actions cell — never the cell itself
+   (above). The reviews' and grants' rows have RowActions' group instead. */
 .comp-page .comp-row-actions {
   display: flex;
   gap: 0.4rem;

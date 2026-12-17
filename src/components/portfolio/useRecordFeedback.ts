@@ -145,11 +145,14 @@ export function useRecordFeedback<T>(form: T, rows: readonly unknown[], attribut
     }
     focusRowIn(attribute, formRef.current, id, show)
   }
+  /** The neighbour row's kebab — its Delete sits in the row's menu, which a browser cannot focus while it
+   *  is closed (2026-12-16 secondary tabs UX spec §3.2) — or, in a table whose rows keep a lone Delete in
+   *  the open, that Delete: the kebab comes first in a row's DOM. Else the form's submit. */
   const focusAfterDelete = (id: number) => {
     const ids = current.current.rows as readonly { id: number }[]
     const index = ids.findIndex((item) => item.id === id)
     const neighbour = ids[index + 1] ?? ids[index - 1]
-    return () => (neighbour ? row(neighbour.id)?.querySelector<HTMLButtonElement>('[data-delete]') : null)
+    return () => (neighbour ? row(neighbour.id)?.querySelector<HTMLButtonElement>('[data-row-more], [data-delete]') : null)
       ?? formRef.current?.querySelector<HTMLButtonElement>('[type="submit"]') ?? null
   }
   return { state, dirty, formRef, row, begin, saved, reveal, refuse, focusRow, focusAfterDelete }
