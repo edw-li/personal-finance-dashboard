@@ -34,6 +34,7 @@ export function feedAccount(id: number, overrides: Partial<SpendingFeedAccount> 
     subtype: 'checking',
     counts: true,
     by_default: true,
+    default_counts: true,
     same_as: null,
     transactions: 412,
     oldest_on: '2025-01-03',
@@ -90,7 +91,7 @@ export function spending(overrides: Partial<SpendingFeedOverview> = {}): Spendin
       feedAccount(7),
       feedAccount(8, { name: 'Example Card', mask: '9876', kind: 'credit', subtype: 'credit_card', transactions: 230, oldest_on: '2025-02-11' }),
       feedAccount(9, {
-        name: 'Rainy Day Savings', mask: '5555', subtype: 'savings', counts: false, transactions: 12, oldest_on: '2024-12-30',
+        name: 'Rainy Day Savings', mask: '5555', subtype: 'savings', counts: false, default_counts: false, transactions: 12, oldest_on: '2024-12-30',
       }),
     ],
     feeds: [feed()],

@@ -1,8 +1,7 @@
-import { useEffect, useId, useState } from 'react'
+import { useId, useRef, useState } from 'react'
 import { errorDetail } from '../../../../api/client'
 import { putSpendingAccount, type SpendingFeed, type SpendingFeedAccount } from '../../../../api/spendingFeed'
 import { useLatest } from '../../../reorder/useLatest'
-import { learnSpendingDefaults, spendingDefaultOf } from './spendingDefaults'
 import { accountName, readWords, sameAccountWords, typeWords } from './spendingWords'
 import { useLatestSave } from './useLatestSave'
 
@@ -44,9 +43,9 @@ export default function CountsTable({
   const [refusals, setRefusals] = useState<Readonly<Record<number, string>>>({})
   const latestAccounts = useLatest(accounts)
   const refusalId = useId()
-
-  // Every account the card shows on its default says what that default is.
-  useEffect(() => learnSpendingDefaults(accounts), [accounts])
+  // The server's answer to the last save of each account, for a choice that waited behind that save
+  // and goes out before the card's accounts carry the answer. Cleared when a new choice starts.
+  const answered = useRef(new Map<number, SpendingFeedAccount>())
 
   const refuse = (id: number, sentence: string | null) =>
     setRefusals((current) => {
@@ -56,14 +55,17 @@ export default function CountsTable({
       return next
     })
 
-  // Back to the value the account has by default is sent as null: the account goes back ON its
-  // default (`by_default` true), which for an account standing behind another login is not the same
-  // as an explicit off. Away from the default, or with no default known, it is the plain boolean.
+  // Back to the value the account counts as when the reader has said nothing (`default_counts`) is
+  // sent as null: the account goes back ON its default (`by_default` true), which for an account
+  // standing behind another login is not the same as an explicit off. Any other choice is the plain
+  // boolean.
   const send = (id: number) => (counts: boolean) => {
     refuse(id, null)
-    return putSpendingAccount(id, spendingDefaultOf(id) === counts ? null : counts)
+    const account =
+      answered.current.get(id) ?? latestAccounts.current.find((candidate) => candidate.connection_account_id === id)
+    return putSpendingAccount(id, account?.default_counts === counts ? null : counts)
       .then((saved) => {
-        learnSpendingDefaults([saved])
+        answered.current.set(id, saved)
         onSaved(saved)
         return saved.counts
       })
@@ -119,7 +121,12 @@ export default function CountsTable({
                         aria-busy={shown !== undefined || undefined}
                         aria-invalid={refusal !== null || undefined}
                         aria-describedby={refusal !== null ? `${refusalId}-${id}` : undefined}
-                        onChange={(event) => saves.choose(key, event.target.checked, send(id), event.target.checked === account.counts)}
+                        onChange={(event) => {
+                          // A new choice reads the account from the card again, unless a save is
+                          // still out, whose answer then sets it anew before the choice goes.
+                          answered.current.delete(id)
+                          saves.choose(key, event.target.checked, send(id), event.target.checked === account.counts)
+                        }}
                       />
                       {refusal !== null && (
                         <span id={`${refusalId}-${id}`} role="alert" className="save-status save-status-error">

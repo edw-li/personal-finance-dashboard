@@ -24,6 +24,8 @@ export interface SpendingFeedAccount {
   counts: boolean
   /** True when nothing overrides the account type's default. */
   by_default: boolean
+  /** What the account counts as when the reader has said nothing: what `counts: null` goes back to. */
+  default_counts: boolean
   /** The account this one stands behind: the same real account under another login, counted there
    *  (spec §6.1). Null for an account that is nobody's double. */
   same_as: number | null

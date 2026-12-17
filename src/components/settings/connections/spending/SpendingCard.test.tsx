@@ -28,7 +28,6 @@ import { ConfirmProvider } from '../../../feedback/confirm'
 import ToastProvider from '../../../ToastProvider'
 import { PEOPLE } from '../fixtures.testing'
 import SpendingCard from './SpendingCard'
-import { forgetSpendingDefaultsForTests } from './spendingDefaults'
 import { CATEGORIES, compareMonth, feed, feedAccount, mapRow, spending } from './spendingFixtures.testing'
 
 // The Connections page's Spending card (spending-from-transactions spec §10) in each state, from a
@@ -56,7 +55,6 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup()
-  forgetSpendingDefaultsForTests()
   vi.resetAllMocks()
 })
 
@@ -139,7 +137,7 @@ describe('SpendingCard — the head (§10.1)', () => {
   it('says when no linked account counts, and still lists the accounts to switch one on', async () => {
     vi.mocked(fetchSpendingFeed).mockResolvedValue(spending({
       active: false,
-      accounts: [feedAccount(9, { name: 'Rainy Day Savings', mask: '5555', subtype: 'savings', counts: false })],
+      accounts: [feedAccount(9, { default_counts: false, name: 'Rainy Day Savings', mask: '5555', subtype: 'savings', counts: false })],
       counts: { transactions: 12, unplaced: 0, unplaced_months: [] },
     }))
     render(tree(1))
@@ -227,7 +225,7 @@ describe('SpendingCard — its parts and its writes', () => {
   })
 
   it('reads itself again after the account switch is saved, showing the answer at once', async () => {
-    vi.mocked(putSpendingAccount).mockResolvedValue(feedAccount(9, { name: 'Rainy Day Savings', mask: '5555', subtype: 'savings', counts: true, by_default: false }))
+    vi.mocked(putSpendingAccount).mockResolvedValue(feedAccount(9, { default_counts: false, name: 'Rainy Day Savings', mask: '5555', subtype: 'savings', counts: true, by_default: false }))
     render(tree(1))
     const checkbox = await screen.findByRole('checkbox', { name: 'Example Bank · Rainy Day Savings ··5555 counts as spending' }) as HTMLInputElement
     vi.mocked(fetchSpendingFeed).mockReturnValue(new Promise(() => {}))
@@ -303,7 +301,7 @@ describe('SpendingCard — the comparison after the card’s own writes', () => 
     await openWithFirstFigures()
     let answer: (value: { months: ReturnType<typeof compareMonth>[] }) => void = () => {}
     vi.mocked(fetchSpendingCompare).mockImplementationOnce(() => new Promise((resolve) => { answer = resolve }))
-    vi.mocked(putSpendingAccount).mockResolvedValue(feedAccount(9, { name: 'Rainy Day Savings', mask: '5555', subtype: 'savings', counts: true, by_default: false }))
+    vi.mocked(putSpendingAccount).mockResolvedValue(feedAccount(9, { default_counts: false, name: 'Rainy Day Savings', mask: '5555', subtype: 'savings', counts: true, by_default: false }))
     fireEvent.click(screen.getByRole('checkbox', { name: 'Example Bank · Rainy Day Savings ··5555 counts as spending' }))
     await waitFor(() => expect(fetchSpendingCompare).toHaveBeenCalledTimes(2))
     // The re-read is out: the figures it had are still there, not a ghost.
@@ -336,7 +334,7 @@ describe('SpendingCard — the comparison after the card’s own writes', () => 
   it('reads a closed comparison again on its next opening, not before', async () => {
     await openWithFirstFigures()
     closeCompare()
-    vi.mocked(putSpendingAccount).mockResolvedValue(feedAccount(9, { name: 'Rainy Day Savings', mask: '5555', subtype: 'savings', counts: true, by_default: false }))
+    vi.mocked(putSpendingAccount).mockResolvedValue(feedAccount(9, { default_counts: false, name: 'Rainy Day Savings', mask: '5555', subtype: 'savings', counts: true, by_default: false }))
     fireEvent.click(screen.getByRole('checkbox', { name: 'Example Bank · Rainy Day Savings ··5555 counts as spending' }))
     await waitFor(() => expect(putSpendingAccount).toHaveBeenCalledTimes(1))
     await waitFor(() => expect(fetchSpendingFeed).toHaveBeenCalledTimes(2))
@@ -375,7 +373,7 @@ describe('SpendingCard — telling the page', () => {
     )
     await screen.findByRole('table', { name: 'Which accounts count as spending' })
     expect(onChanged).not.toHaveBeenCalled()
-    vi.mocked(putSpendingAccount).mockResolvedValue(feedAccount(9, { name: 'Rainy Day Savings', mask: '5555', subtype: 'savings', counts: true, by_default: false }))
+    vi.mocked(putSpendingAccount).mockResolvedValue(feedAccount(9, { default_counts: false, name: 'Rainy Day Savings', mask: '5555', subtype: 'savings', counts: true, by_default: false }))
     fireEvent.click(screen.getByRole('checkbox', { name: 'Example Bank · Rainy Day Savings ··5555 counts as spending' }))
     await waitFor(() => expect(onChanged).toHaveBeenCalledTimes(1))
     vi.mocked(putCategoryMap).mockResolvedValue(mapRow({ category_id: 6, chosen_by: 'you' }))

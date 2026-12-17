@@ -60,7 +60,6 @@ import { CONNECTIONS_ATTENTION_SNAPSHOT } from '../components/shell/navTasks'
 import ToastProvider from '../components/ToastProvider'
 import { setServerToday } from '../utils/productToday'
 import ConnectionsPage from './ConnectionsPage'
-import { forgetSpendingDefaultsForTests } from '../components/settings/connections/spending/spendingDefaults'
 
 // The Connections page (2026-12-17 spec §11) in each state, from a stubbed GET /connections.
 // Invented institutions and figures only.
@@ -95,7 +94,6 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup()
-  forgetSpendingDefaultsForTests()
   vi.clearAllMocks()
   clearSnapshots()
 })

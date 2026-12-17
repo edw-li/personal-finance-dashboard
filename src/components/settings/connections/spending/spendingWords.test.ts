@@ -41,7 +41,7 @@ describe('headSentence (§10.1)', () => {
   it('reaches back only as far as a counting account goes', () => {
     // The savings account (not counting) reaches Dec 30, 2024; the card says the counting ones' day.
     const card = spending({
-      accounts: [feedAccount(7, { oldest_on: '2025-03-01' }), feedAccount(9, { counts: false, oldest_on: '2024-12-30' })],
+      accounts: [feedAccount(7, { oldest_on: '2025-03-01' }), feedAccount(9, { counts: false, default_counts: false, oldest_on: '2024-12-30' })],
     })
     expect(headSentence(card)).toBe('Transactions from 1 account count as spending; 654 read so far, back to Mar 1, 2025.')
   })
@@ -90,7 +90,7 @@ describe('headSentence (§10.1)', () => {
   })
 
   it('says so when no linked account counts', () => {
-    expect(headSentence(spending({ accounts: [feedAccount(9, { counts: false })] }))).toBe(
+    expect(headSentence(spending({ accounts: [feedAccount(9, { counts: false, default_counts: false })] }))).toBe(
       'No linked account counts as spending yet.',
     )
     expect(headSentence(spending({ accounts: [] }))).toBe('No linked account counts as spending yet.')
@@ -138,14 +138,14 @@ describe('the accounts table’s words (§10.2)', () => {
     expect(sameAccountWords(feedAccount(7))).toBeNull()
     // On its default it is counted under the other login, and fills the days before that one's
     // history starts (spec §6.1).
-    expect(sameAccountWords(feedAccount(11, { counts: false, same_as: 7 }))).toBe(
+    expect(sameAccountWords(feedAccount(11, { default_counts: false, counts: false, same_as: 7 }))).toBe(
       'Also linked through another login and counted there. This one is used only for the days before that login’s history starts.',
     )
     // Switched off by the reader's own word, it fills nothing either.
-    expect(sameAccountWords(feedAccount(11, { counts: false, by_default: false, same_as: 7 }))).toBe(
+    expect(sameAccountWords(feedAccount(11, { default_counts: false, counts: false, by_default: false, same_as: 7 }))).toBe(
       'Also linked through another login and counted there only. Switched off here, it fills no earlier days.',
     )
-    expect(sameAccountWords(feedAccount(11, { counts: true, by_default: false, same_as: 7 }))).toBe(
+    expect(sameAccountWords(feedAccount(11, { default_counts: false, counts: true, by_default: false, same_as: 7 }))).toBe(
       'Also linked through another login and counted from both. Turn one off if they are the same account.',
     )
   })
