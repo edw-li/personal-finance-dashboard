@@ -63,7 +63,11 @@ export function placeLink(card: SpendingFeedOverview): { to: string; text: strin
 
 /** "Example Bank · Everyday Checking ··1234". */
 export function accountName(account: SpendingFeedAccount): string {
-  return `${account.institution_name} · ${account.name}${account.mask ? ` ··${account.mask}` : ''}`
+  return `${account.institution_name} · ${accountLabel(account)}`
+}
+
+export function accountLabel(account: SpendingFeedAccount): string {
+  return `${account.name}${account.mask ? ` ··${account.mask}` : ''}`
 }
 
 /** Under an account that is also linked through another login (§10.2, §6.1): on its default it is
@@ -153,10 +157,10 @@ export function compareNote(coveredFrom: string | null): string {
   return `${reach} A month you entered by hand includes cards and cash the feed cannot see.`
 }
 
-/** "$640.00 / $612.40": entered, then from transactions; a dash for a missing side. */
-export function compareCell(entered: string | null, fromTransactions: string | null): string {
+/** The two display lines in order, with a dash for a missing side. */
+export function compareCell(entered: string | null, fromTransactions: string | null): [string, string] {
   const side = (value: string | null) => (value === null ? '—' : formatCurrency(value))
-  return `${side(entered)} / ${side(fromTransactions)}`
+  return [side(entered), side(fromTransactions)]
 }
 
 /** A two-decimal money string in whole cents, exactly (no float): "-12.5" → -1250. */

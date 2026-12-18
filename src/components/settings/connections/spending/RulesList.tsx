@@ -1,3 +1,4 @@
+import { ListFilter } from 'lucide-react'
 import { useState } from 'react'
 import { deleteSpendingRule, type SpendingRule } from '../../../../api/spendingFeed'
 import type { CategoryOut, PersonOut } from '../../../../types/api'
@@ -65,7 +66,7 @@ export default function RulesList({
   }
 
   return (
-    <Disclosure summary={title} className="connections-spending-part">
+    <Disclosure summary={<><ListFilter size={17} aria-hidden="true" />{title}</>} className="connections-spending-part">
       {rules.length === 0 ? (
         <p className="settings-note">
           No rules yet. When you place a transaction, the dashboard offers to do the same with the others like it.

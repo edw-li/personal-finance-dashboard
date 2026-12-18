@@ -1,3 +1,5 @@
+import { CircleAlert, CircleCheck, History } from 'lucide-react'
+import Disclosure from '../../Disclosure'
 import type { SyncRunOut } from '../../../api/connections'
 import { formatDateTime } from '../../../utils/format'
 
@@ -18,8 +20,7 @@ const TRIGGERS: Record<string, string> = {
  */
 export default function RecentReads({ runs }: { runs: SyncRunOut[] }) {
   return (
-    <details className="connections-runs">
-      <summary>Recent reads</summary>
+    <Disclosure className="connections-runs" summary={<><History size={17} aria-hidden="true" /> Recent reads</>}>
       {runs.length === 0 ? (
         <p className="empty-note">No reads yet.</p>
       ) : (
@@ -28,11 +29,15 @@ export default function RecentReads({ runs }: { runs: SyncRunOut[] }) {
             const read = run.connections.filter((entry) => entry.ok).length
             const total = run.connections.length
             const failures = run.connections.filter((entry) => !entry.ok)
+            const problem = failures.length > 0 || run.error || !run.ok
+            const Outcome = problem ? CircleAlert : CircleCheck
             return (
               <li key={`${run.at}:${index}`} className="connections-run">
-                <span>
-                  {formatDateTime(run.at)} · {TRIGGERS[run.trigger] ?? run.trigger} ·{' '}
-                  {total === 0 ? 'no logins to read' : `${read} of ${total} login${total === 1 ? '' : 's'} read`}
+                <span className="connections-run-summary">
+                  <Outcome size={16} aria-hidden="true" className={problem ? 'is-warning' : undefined} />
+                  <time dateTime={run.at}>{formatDateTime(run.at)}</time>
+                  <span>{TRIGGERS[run.trigger] ?? run.trigger}</span>
+                  <strong>{total === 0 ? 'no logins to read' : `${read} of ${total} login${total === 1 ? '' : 's'} read`}</strong>
                 </span>
                 {failures.map((entry) => (
                   <span key={entry.connection_id} className="connections-run-failure">
@@ -49,6 +54,6 @@ export default function RecentReads({ runs }: { runs: SyncRunOut[] }) {
           })}
         </ul>
       )}
-    </details>
+    </Disclosure>
   )
 }

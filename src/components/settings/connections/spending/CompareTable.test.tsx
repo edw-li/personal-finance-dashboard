@@ -112,7 +112,9 @@ describe('CompareTable — the table', () => {
     const groceries = grid.querySelector('tbody tr') as HTMLElement
     const cell = groceries.children[1] as HTMLElement
     expect(cell.querySelector('.connections-compare-differs')?.textContent).toBe('$640.00 / $612.40')
-    expect(cell.querySelector('.visually-hidden')?.textContent).toBe(', differs by $27.60')
+    expect(cell.querySelector('.connections-gap')?.textContent).toBe(', differs by $27.60')
+    expect(cell.querySelector('.connections-from-feed')?.textContent).toBe('$612.40')
+    expect(cell.querySelector('.connections-gap')?.classList.contains('visually-hidden')).toBe(false)
     // Fifty cents apart: no mark.
     const dining = grid.querySelectorAll('tbody tr')[1] as HTMLElement
     expect(dining.querySelector('.connections-compare-differs')).toBeNull()

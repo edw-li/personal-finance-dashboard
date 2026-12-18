@@ -31,9 +31,9 @@ describe('CountsTable — what each account is and has read', () => {
     const table = screen.getByRole('table', { name: 'Which accounts count as spending' })
     const cells = (row: Element) => [...row.querySelectorAll('td')].map((cell) => cell.textContent)
     expect([...table.querySelectorAll('[data-spending-account]')].map(cells)).toEqual([
-      ['Example Bank · Everyday Checking ··1234', 'checking', '', '412 since Jan 3, 2025'],
-      ['Example Bank · Example Card ··9876', 'credit card', '', '230 since Feb 11, 2025'],
-      ['Example Bank · Rainy Day Savings ··5555', 'savings', '', '12 since Dec 30, 2024'],
+      ['Example Bank · Everyday Checking ··1234', 'checking', 'Counts as spending', '412 since Jan 3, 2025'],
+      ['Example Bank · Example Card ··9876', 'credit card', 'Counts as spending', '230 since Feb 11, 2025'],
+      ['Example Bank · Rainy Day Savings ··5555', 'savings', 'Counts as spending', '12 since Dec 30, 2024'],
     ])
     expect(box('Example Bank · Everyday Checking ··1234').checked).toBe(true)
     expect(box('Example Bank · Rainy Day Savings ··5555').checked).toBe(false)

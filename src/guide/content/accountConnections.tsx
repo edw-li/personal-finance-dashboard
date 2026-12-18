@@ -24,8 +24,9 @@ export const CONNECTIONS_PAGE_CARD: GuideCard = {
       where: WHERE,
       steps: [
         'A count beside **Connections** in the sidebar says how many things need you on this page.',
-        '**Needs attention**, first on the page, lists each: a login to sign in to again, one that could not be read, a consent about to end.',
-        'Deal with each on its login’s row; the count goes when the list is empty.',
+        'The summary links to account coverage, spending and the recording dates. Transactions waiting for a category have their own count.',
+        '**Needs attention** lists issues below the summary, including failed reads and expiring consents.',
+        'If a login needs a new sign-in, follow the link in the notice to its row. The sidebar count clears when the list is empty.',
       ],
       to: TO,
       keywords: ['needs attention', 'sidebar count', 'stale login'],
@@ -101,8 +102,8 @@ export const CONNECTIONS_PAGE_CARD: GuideCard = {
         'Open **How Plaid’s categories become yours** and send each of Plaid’s categories to one of yours, **Take-home pay**, **Not counted** or **Ask me each time**.',
         '**Suggested** marks a line the dashboard matched for you; it goes once you choose, even the same category.',
         '**Your rules** lists the rules you made with **Always** and how many each places; **Remove** one from its row’s menu.',
-        'Open **How it compares with what you entered** to see the last six months you entered beside what their transactions come to.',
-        'When some wait for you, the card says how many need a category; **Place them →** opens them on the Spending page.',
+        'Open **How it compares with what you entered** for up to six months. Your entry sits above the transaction amount. Gaps over $1 appear below.',
+        'The summary and the Spending card both show how many transactions need a category. **Place them →** opens the newest month with transactions waiting for you.',
       ],
       to: TO,
       watch: [
@@ -118,8 +119,8 @@ export const CONNECTIONS_PAGE_CARD: GuideCard = {
       title: 'Let the 1st and the 5th record themselves',
       where: `${WHERE} → Recording`,
       steps: [
-        'Leave **Record each month’s balances on the 1st** on to have the month filled from what was read.',
-        'Leave **Record each month’s spending on the 5th** on to have last month’s spending and take-home filled from your transactions.',
+        'Turn on **Record each month’s balances** to fill the month on the 1st from the latest readings.',
+        'Turn on **Record each month’s spending** to fill last month’s spending and take-home from your transactions on the 5th.',
         'Each switch works alone; you still review and confirm the month in the Monthly update.',
         'Press **Read balances now** to read every login outside the daily read.',
       ],

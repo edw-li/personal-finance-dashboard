@@ -221,7 +221,7 @@ describe('settings.css — Account connections', () => {
 
   it('gives its two tables most of the window, not the roster’s ten-row box, and still scrolls them', () => {
     for (const selector of ['.settings-scroll.connections-logins', '.connections-coverage > .settings-scroll']) {
-      expect(declarationsFor(settings, selector)).toContain('max-height: min(70vh, 45rem);')
+      expect(declarationsFor(settings, selector)).toContain('max-height: min(78vh, 52rem);')
     }
     // The shared box keeps the scroll and its own cap for every other card.
     const shared = declarationsFor(settings, '.settings-scroll')
@@ -249,8 +249,10 @@ describe('settings.css — Account connections', () => {
     expect(declarationsFor(settings, '.connections-runs > summary:focus-visible')).toContain('outline: 2px solid var(--accent);')
   })
 
-  it('puts a breath between the balances switch and the spending switch under it', () => {
-    expect(declarationsFor(settings, '.connections-recording + .connections-recording')).toContain('margin-top: 0.9rem;')
+  it('gives the recording schedules equal space with a gap in either layout', () => {
+    const schedules = declarationsFor(settings, '.connections-schedules')
+    expect(schedules).toContain('grid-template-columns: repeat(2, minmax(0, 1fr));')
+    expect(schedules).toContain('gap: 14px;')
   })
 
   it('leaves the account cell a table cell, stacking its lines in an inner element', () => {

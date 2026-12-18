@@ -14,12 +14,14 @@ export type RecordingSetting = keyof ConnectionSettingsOut
  */
 export default function RecordingSwitch({
   setting,
+  day,
   value,
   label,
   note,
   onSaved,
 }: {
   setting: RecordingSetting
+  day: string
   value: boolean
   /** The switch's name. */
   label: string
@@ -42,6 +44,8 @@ export default function RecordingSwitch({
   return (
     <div className="connections-recording">
       <label className="connections-switch">
+        <span className="connections-day" aria-hidden="true">{day}</span>
+        <span>{label}<span className="visually-hidden"> on the {day}</span></span>
         <input
           type="checkbox"
           role="switch"
@@ -50,7 +54,6 @@ export default function RecordingSwitch({
           aria-describedby={noteId}
           onChange={(event) => change(event.target.checked)}
         />
-        {label}
       </label>
       <p className="settings-note" id={noteId}>{note}</p>
     </div>

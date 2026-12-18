@@ -45,20 +45,9 @@ export function whenWords(iso: string): string {
   return `on ${date} at ${time}`
 }
 
-/** The page's one sentence under its title (§11.1): accounts that update on their own, of every account that is
- *  not a derived parent; then the last read and the next. */
-export function headSentence(overview: ConnectionsOverviewOut): string {
-  const { counts } = overview
-  const own = counts.synced + counts.estimated + counts.rule
-  const total = counts.accounts
-  const first =
-    total === 1 ? `${own} of 1 account updates on its own.` : `${own} of ${total} accounts update on their own.`
-  const last = overview.last_run === null ? 'Not read yet' : `Last read ${whenWords(overview.last_run.at)}`
-  const next =
-    overview.scheduler_running && overview.next_run_at !== null
-      ? `next read ${whenWords(overview.next_run_at)}`
-      : 'no daily read is scheduled'
-  return `${first} ${last}; ${next}.`
+/** The same three mechanisms count in the summary and the roster. The server excludes derived parents. */
+export function automaticCount(counts: ConnectionsOverviewOut['counts']): number {
+  return counts.synced + counts.estimated + counts.rule
 }
 
 /** A login's status in words (§11.2). Text always carries it; colour only repeats it. */

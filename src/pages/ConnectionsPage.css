@@ -1,30 +1,681 @@
-/* Page-scoped rules ONLY (SettingsPage.css's structure). What the page's parts render lives in
-   components/settings/settings.css, under "Account connections": they were Settings cards', and the
-   sheet travels with them. The first four rules are twins of SettingsPage.css's, which is scoped to
-   that page's root and so does not reach this one. */
-
-/* Free text and choices, not figures: the shared class is right-aligned for numbers. */
-.connections-page .field-input {
-  text-align: left;
+/* The page is a named container. A docked assistant and a small viewport can leave the
+   same space for a table, so the layouts below respond to the space the page actually has. */
+.connections-page {
+  scroll-margin-top: 72px;
+  --connections-tint: color-mix(in srgb, var(--accent) 6%, var(--surface));
+  --connections-alert: color-mix(in srgb, var(--warn) 7%, var(--surface));
+  --connections-violet: color-mix(in srgb, var(--chart-7) 78%, var(--text));
 }
-.refined-page.connections-page .card > h2.eyebrow { margin-bottom: 0.8rem; }
+.connections-page .field-input { text-align: left; min-width: 0; }
 .refined-page.connections-page .settings-note { line-height: 1.5; max-width: 80ch; }
-.refined-page.connections-page .settings-scroll { scrollbar-width: thin; }
-
-/* The one sentence under the title: where everything stands. */
-.connections-page .page-frame-subheader .connections-sentence { color: var(--ink-secondary); }
-
-/* What needs the reader: the sidebar's count, in words. Amber on the edge and in the title; the
-   sentences carry it, the colour only repeats it. */
-.connections-attention { border-left: 3px solid var(--warn); }
-.connections-attention > h2.eyebrow { color: var(--warn); }
-.connections-attention > ul { margin: 0; padding-left: 1.1rem; display: grid; gap: 0.25rem; }
-
-/* The way on, under the cards: the month these balances fill, and the guide's walk-through. */
-.connections-links {
+.connections-page .settings-scroll { scrollbar-width: thin; }
+.connections-page .card { scroll-margin-top: 24px; }
+.connections-page :is(a, summary):focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+.connections-page a { text-decoration: none; }
+.connections-page a:hover { text-decoration: underline; }
+.connections-page svg { flex: none; }
+.connections-page .page-frame-actions .busy-button-label { display: inline-flex; align-items: center; gap: 8px; }
+.connections-page .page-frame-subheader { max-width: none; margin-bottom: 12px; font-size: .86rem; }
+.connections-page .connections-sentence {
   display: flex;
   flex-wrap: wrap;
-  gap: 0.4rem 1.25rem;
+  align-items: center;
+  gap: 3px 10px;
+  color: var(--muted);
+  line-height: 21px;
+}
+.connections-sentence strong { color: var(--ink-secondary); font-weight: 500; }
+
+/* Shortcuts share the current values of their destinations. Keep placement and the link
+   to Spending separate so there is no nested link or simulated button. */
+.connections-summary {
+  display: grid;
+  grid-template-columns: 1fr 1fr 1.12fr;
+  margin-top: 17px;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: linear-gradient(105deg, var(--connections-tint), var(--surface) 48%);
+}
+.connections-shortcut {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 19px 20px;
+  font-size: .835rem;
+  line-height: 1.4;
+  transition: background-color var(--t-fast) var(--ease-out);
+}
+.connections-shortcut + .connections-shortcut::before {
+  content: "";
+  position: absolute;
+  inset: 20% auto 20% 0;
+  width: 1px;
+  background: var(--border);
+}
+.connections-summary :is(a.connections-shortcut, .connections-spending-shortcut > a:first-child) { color: var(--ink-secondary); }
+.connections-summary a.connections-shortcut:hover { text-decoration: none; background: var(--connections-tint); }
+.connections-summary a.connections-shortcut:focus-visible { outline-offset: -3px; }
+.connections-shortcut > svg { margin-left: auto; color: var(--muted); }
+.connections-shortcut:hover > svg { color: var(--accent); }
+.connections-shortcut strong {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 5px;
+  font-size: .96rem;
+  letter-spacing: -.02em;
+  font-weight: 600;
+  color: var(--text);
+}
+.connections-shortcut strong svg { color: var(--accent); }
+.connections-automatic strong {
+  gap: .25em;
+  align-items: baseline;
+  line-height: 1.14;
+  font-size: 1.44rem;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -.045em;
+}
+.connections-automatic strong span { color: var(--muted); font-weight: 500; font-size: 1.05rem; letter-spacing: 0; }
+.connections-ring {
+  width: 54px;
+  flex: none;
+  display: grid;
+  place-items: center;
+  color: var(--accent);
+}
+.connections-ring svg { grid-area: 1 / 1; }
+.connections-ring svg:first-child {
+  width: 100%;
+  fill: none;
+  stroke-width: 6;
+  transform: rotate(-90deg);
+  mask: repeating-conic-gradient(from 1.5deg, var(--text) 0deg 33deg, transparent 33deg 36deg);
+}
+.connections-ring circle:last-child { transition: stroke-dasharray var(--t-roll) var(--ease-out); }
+@starting-style {
+  .connections-ring circle:last-child { stroke-dasharray: 0 100; }
+}
+.connections-spending-shortcut { align-items: flex-end; justify-content: space-between; gap: 8px; }
+.connections-spending-shortcut > a:first-child { align-self: center; }
+.connections-spending-shortcut > a + a { white-space: nowrap; font-weight: 600; margin-bottom: 4px; }
+.connections-dates { display: flex; flex-wrap: wrap; gap: 6px 18px; }
+.connections-dates b { color: var(--text); font-weight: 600; margin-right: 2px; }
+.connections-dates :is(.is-on, .is-off) {
+  display: inline-block;
+  padding: 0 5px;
+  font-size: .735rem;
+  font-weight: 600;
+  line-height: 1.55;
+  border-radius: 5px;
+  color: var(--ink-secondary);
+  background: var(--surface-2);
+}
+.connections-dates .is-on { color: var(--positive); background: color-mix(in srgb, var(--positive) 10%, transparent); }
+
+.connections-page .card.connections-attention {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 13px 18px;
+  background: var(--connections-alert);
+  border: 1px solid color-mix(in srgb, var(--warn) 30%, var(--surface));
+  font-size: .865rem;
+  box-shadow: none;
+  overflow-wrap: anywhere;
+}
+.connections-page .connections-attention h2.eyebrow {
+  display: flex;
+  align-items: center;
+  gap: 10px;
   margin: 0;
-  font-size: 0.85rem;
+  color: var(--warn);
+  font-size: inherit;
+  font-weight: 650;
+  letter-spacing: 0;
+  white-space: nowrap;
+}
+.connections-attention ul { list-style: none; padding: 0; margin: 0; display: grid; gap: .35rem; }
+.connections-heading {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 14px;
+}
+.connections-page .connections-heading h2.eyebrow { margin: 0; }
+.connections-heading a, .connections-attention a, .connections-linked {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin-left: auto;
+  font-size: .81rem;
+  font-weight: 500;
+  white-space: nowrap;
+  color: var(--ink-secondary);
+}
+.connections-linked { color: var(--muted); font-weight: 400; }
+.connections-count {
+  padding: 1px 6px;
+  font-size: .74rem;
+  color: var(--ink-secondary);
+  font-variant-numeric: tabular-nums;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+}
+.connections-links { display: flex; flex-wrap: wrap; gap: .75rem 1.25rem; margin: 0; font-size: .85rem; }
+
+/* Logins. The institution owns the full row. Only the accounts use the four columns. */
+.connections-page .data-table thead th {
+  font-size: .79rem;
+  line-height: 1.3;
+  font-weight: 500;
+  color: var(--muted);
+  padding-block: 9px;
+}
+/* Auto layout lets the balance take its full width before names and dates wrap. */
+.connections-table thead th:first-child { width: 24%; }
+.connections-table thead th:nth-child(2) { width: 42%; }
+.connections-table thead th:nth-child(3) { width: 15%; }
+.connections-table .connections-account-row td.num { white-space: nowrap; }
+.connections-table tr > :is(th, td) {
+  padding: 10px 13px;
+  vertical-align: middle;
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+.connections-table tr > :nth-child(2) { padding-left: 27px; }
+.connections-table tr > :last-child:not(:first-child) { padding-left: 21px; }
+.connections-page .connections-table .connections-login-row > th {
+  padding: 10px 12px;
+  font-weight: 400;
+  background: var(--connections-tint);
+}
+.connections-page .connections-table .connections-login-row:has([data-reconnect]) > th { background: var(--connections-alert); }
+.connections-institution {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  font-size: .85rem;
+  line-height: 1.25;
+  min-height: 36px;
+  scroll-margin-top: 52px;
+}
+.connections-bank, .connections-bank-icon, .connections-owner, .connections-health .connections-status {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.connections-bank { min-width: 0; }
+.connections-bank strong { font-size: .96rem; letter-spacing: -.018em; font-weight: 640; color: var(--text); }
+.connections-provider {
+  color: var(--ink-secondary);
+  font-size: .74rem;
+  padding-right: 14px;
+  border-right: 1px solid color-mix(in srgb, var(--muted) 30%, transparent);
+}
+.connections-bank-icon {
+  flex: none;
+  width: 32px;
+  height: 32px;
+  justify-content: center;
+  border-radius: 9px;
+  background: var(--accent-wash);
+  color: var(--accent);
+}
+[data-provider="snaptrade"] .connections-bank-icon {
+  color: var(--connections-violet);
+  background: color-mix(in srgb, var(--chart-7) 14%, var(--surface));
+}
+.connections-owner { font-size: .795rem; color: var(--muted); min-width: 0; }
+.connections-owner select.field-input {
+  min-height: 32px;
+  padding: .32rem .5rem;
+  background-color: var(--surface);
+  font-size: .845rem;
+  max-width: min(100%, 12rem);
+}
+.connections-health { margin-left: auto; font-size: .825rem; color: var(--positive); font-weight: 500; }
+.connections-health .connections-status { gap: 6px; }
+.connections-last-read { color: var(--ink-secondary); font-size: .81rem; font-variant-numeric: tabular-nums; }
+.connections-institution .row-actions-group { --row-action-shown: 1; align-items: center; flex: none; }
+.connections-page .connections-institution .row-action-primary.button {
+  font-size: .825rem;
+  color: var(--text);
+  background: var(--surface);
+  border-color: color-mix(in srgb, var(--warn) 55%, var(--surface));
+  padding: .36rem .7rem;
+  min-height: 32px;
+}
+.connections-page .connections-institution .row-action-primary.button:hover { background: var(--connections-alert); }
+.connections-page .connections-account-row > td.connections-account {
+  color: var(--text);
+  font-weight: 500;
+  font-size: .875rem;
+}
+.connections-mask { font-weight: 400; font-size: .79rem; white-space: nowrap; }
+.connections-page .connections-account-row .settings-note {
+  font-size: .79rem;
+  color: var(--muted);
+  font-weight: 400;
+  line-height: 1.3;
+}
+.connections-account-row .num { font-size: .92rem; font-weight: 550; }
+.connections-phone-label { display: none; }
+.connections-destination { position: relative; }
+.connections-destination > svg {
+  position: absolute;
+  left: 0;
+  top: 50%;
+  transform: translateY(-50%);
+  color: var(--muted);
+  transition: translate var(--t-glide) var(--ease-out), color var(--t-fast);
+}
+.connections-page tr:focus-within .connections-destination > svg { color: var(--accent); translate: 3px; }
+.connections-page :is(.connections-account-row, [data-pfc]):hover { background: color-mix(in srgb, var(--accent) 4%, transparent); }
+.connections-page .connections-destination .field-input {
+  width: min(100%, 185px);
+  background-color: var(--bg);
+  min-height: 34px;
+  font-size: .86rem;
+}
+.connections-page .connections-invert { color: var(--ink-secondary); gap: 7px; cursor: pointer; }
+.connections-invert input { margin: 0; width: 14px; height: 14px; }
+.connections-fills { min-width: 0; overflow-wrap: anywhere; }
+.connections-table .connections-fills button { padding: .32rem .55rem; font-size: .81rem; }
+
+/* Method colours repeat across the bar, its text key and the table icons. Totals have
+   their own icon but never add a second count to their constituent accounts. */
+.connections-coverage [data-method="synced"] { --method-color: var(--accent); }
+.connections-coverage [data-method="estimated"] { --method-color: var(--connections-violet); }
+.connections-coverage [data-method="rule"] { --method-color: var(--positive); }
+.connections-coverage [data-method="manual"] { --method-color: var(--muted); }
+.connections-breakdown {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  padding: 17px 20px;
+  gap: 14px 36px;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  background: var(--surface-2);
+  font-size: .87rem;
+  color: var(--ink-secondary);
+  margin-bottom: 14px;
+}
+.connections-coverage-count strong { color: var(--text); font-size: 1.3rem; font-weight: 650; letter-spacing: -.045em; margin-right: 5px; }
+.connections-breakdown-plot { flex: 1 1 24rem; }
+.connections-bar { display: flex; gap: 4px; margin-bottom: 9px; }
+.connections-bar:empty { display: none; }
+.connections-bar span {
+  background: var(--method-color);
+  height: 7px;
+  border-radius: 4px;
+  transition: flex-grow var(--t-roll) var(--ease-out);
+}
+.connections-breakdown ul { display: flex; flex-wrap: wrap; list-style: none; padding: 0; margin: 0; gap: 6px 24px; font-size: .805rem; }
+.connections-breakdown li::before {
+  content: "";
+  display: inline-block;
+  background: var(--method-color);
+  width: 8px;
+  height: 8px;
+  margin-right: 7px;
+  border-radius: 2px;
+}
+.connections-method span { display: flex; align-items: center; gap: 8px; color: var(--ink-secondary); font-size: .83rem; }
+.connections-method svg { color: var(--method-color, var(--ink-secondary)); }
+.connections-coverage-table thead th:first-child { width: 33%; }
+.connections-coverage-table thead th:nth-child(2) { width: 20%; }
+.connections-coverage-table tbody td { padding-block: 10px; overflow-wrap: anywhere; }
+.connections-coverage-table .connections-mechanism { color: var(--ink-secondary); }
+.connections-coverage-table .is-manual { color: var(--text); font-weight: 500; }
+.connections-page :is(.connections-coverage-table, .connections-map-table) tbody tr.accounts-group-row th {
+  padding: 7px 10px;
+  background: var(--connections-tint);
+  font-size: .795rem;
+  box-shadow: none;
+}
+
+/* Spending and its drill-downs */
+.connections-page .connections-spending-head.settings-note {
+  max-width: none;
+  background: var(--connections-tint);
+  border-radius: 8px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  color: var(--ink-secondary);
+  font-size: .855rem;
+  padding: 13px 15px;
+}
+.connections-unplaced { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; font-size: .835rem; }
+.connections-unplaced strong { color: var(--text); font-weight: 600; }
+.connections-unplaced a { font-weight: 600; }
+.connections-unplaced svg { color: var(--accent); }
+.connections-counts-table tbody td { padding: 11px 10px; overflow-wrap: anywhere; }
+.connections-counts-table td:nth-child(even) { color: var(--ink-secondary); }
+.connections-spending-account > span { color: var(--muted); display: inline-block; width: 145px; font-size: .805rem; }
+.connections-counts-table th:nth-child(3) { text-align: center; }
+.connections-counts-table .connections-fills { justify-content: center; }
+.connections-count-label { display: inline-flex; align-items: center; gap: 10px; cursor: pointer; }
+.connections-count-label input { margin: 0; }
+.connections-rules-table td.col-identity { overflow-wrap: anywhere; }
+.connections-rules-table td:nth-child(2) { white-space: nowrap; }
+.connections-rules-table .row-actions { width: 1%; }
+.connections-page .disclosure { border: 1px solid var(--border); border-radius: 9px; overflow: hidden; }
+.connections-page .disclosure > summary {
+  margin: 0;
+  padding: 10px 14px;
+  min-height: 47px;
+  border-radius: 0;
+  color: var(--text);
+  background: var(--surface-2);
+  font-weight: 550;
+  font-size: .91rem;
+  letter-spacing: -.012em;
+  line-height: 1.4;
+  text-transform: none;
+}
+.connections-page .disclosure > summary:hover { background: var(--fill); }
+.connections-page .disclosure[open] > summary { background: var(--connections-tint); box-shadow: inset 0 -1px var(--border); }
+.connections-page .disclosure > summary:focus-visible { outline-offset: -3px; }
+.connections-page .disclosure-summary { display: flex; align-items: center; gap: 10px; }
+.connections-page .disclosure-summary svg { color: var(--accent); }
+.connections-page .disclosure-chevron { order: 1; color: var(--muted); margin-left: auto; width: 16px; height: 16px; }
+.connections-page .disclosure::details-content, .connections-page .disclosure-chevron { transition-duration: var(--t-glide); }
+.connections-page .disclosure-body { padding: 6px 14px 12px; }
+.connections-spending-part .settings-scroll { max-height: min(65vh, 39rem); }
+.connections-map-table .num { padding-right: clamp(36px, 5cqi, 64px); width: 20%; }
+.connections-map-table thead th:last-child { padding-left: 27px; }
+.connections-map-table .connections-destination { width: 45%; padding: 7px 10px 7px 27px; }
+.connections-map-table td:first-child { padding-left: 20px; font-weight: 500; overflow-wrap: anywhere; }
+.connections-map-table .connections-fills .settings-note { font-size: .78rem; color: var(--muted); }
+.connections-map-table select[data-ask] { border-color: color-mix(in srgb, var(--accent) 52%, var(--border)); }
+
+/* Keep each month's entered amount above the feed amount, including when one is absent.
+   A difference gets both an explicit amount and a highlight. */
+.connections-page .connections-compare .disclosure-body .settings-note {
+  max-width: none;
+  margin: 9px 0;
+  color: var(--ink-secondary);
+  font-size: .84rem;
+}
+.connections-page .connections-compare-table caption { padding: 2px 0 15px; color: var(--text); }
+.connections-legend { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 14px; font-size: .82rem; }
+.connections-legend b {
+  display: inline-block;
+  font-size: .765rem;
+  font-weight: 500;
+  color: var(--ink-secondary);
+  margin-right: 4px;
+  padding: 2px 5px;
+  border-radius: 5px;
+  background: var(--surface-2);
+}
+.connections-legend > span:last-child { padding: 3px 8px; background: var(--connections-alert); color: var(--warn); border-radius: 5px; }
+.connections-compare-table :is(td, th) { padding: 10px 12px; vertical-align: top; }
+.connections-compare-table th.col-identity { max-width: 13rem; overflow-wrap: anywhere; }
+.connections-compare-table thead th.col-identity { z-index: 2; }
+.connections-compare-table td:has(.connections-gap) { background: var(--connections-alert); }
+.connections-from-feed { display: block; color: var(--ink-secondary); font-weight: 400; margin-top: 3px; }
+.connections-gap { display: block; margin-top: 3px; color: var(--warn); font: 550 .76rem/1.35 var(--font-ui); }
+
+/* Recording and read history */
+.connections-schedules .connections-recording {
+  display: block;
+  padding: 18px;
+  margin: 0;
+  background: var(--connections-tint);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+}
+.connections-schedules .connections-switch {
+  cursor: pointer;
+  width: 100%;
+  font-size: .98rem;
+  letter-spacing: -.015em;
+}
+.connections-recording .settings-note { margin: 12px 0 0; color: var(--ink-secondary); font-size: .87rem; }
+.connections-recording input[type="checkbox"] { width: 18px; height: 18px; flex: none; margin: 0 0 0 auto; }
+.connections-day {
+  flex: none;
+  width: 43px;
+  overflow: hidden;
+  text-align: center;
+  color: var(--accent);
+  background: var(--surface);
+  border: 1px solid color-mix(in srgb, var(--accent) 41%, var(--surface));
+  border-radius: 7px;
+  font-size: .95rem;
+  line-height: 1.82;
+  font-variant-numeric: tabular-nums;
+}
+.connections-day::before { content: ""; display: block; height: 7px; background: var(--accent); }
+.connections-runs .system-fact-list { margin: 0; padding: 0; }
+.connections-runs .connections-run { gap: 5px; line-height: 1.35; padding: 15px 4px; overflow-wrap: anywhere; }
+.connections-run-summary { display: grid; align-items: center; grid-template-columns: 16px 2fr 1fr 2fr; gap: 12px; }
+.connections-run-summary svg { color: var(--positive); }
+.connections-run-summary .is-warning { color: var(--warn); }
+.connections-run-summary > span { color: var(--muted); }
+.connections-run-summary strong { text-align: right; font-weight: 550; }
+.connections-run > span + span { padding-left: 28px; }
+
+/* At intermediate widths the calendar moves below the other shortcuts and each login's
+   health and last read share a column. The order of the controls stays the same. */
+@container page (width < 1080px) {
+  .connections-shortcut { padding: 16px 14px; gap: 8px; font-size: .805rem; }
+  .connections-summary { grid-template-columns: 1fr 1.1fr 1.12fr; }
+  .connections-ring { width: 46px; }
+  .connections-dates { column-gap: 10px; }
+  .connections-institution { gap: 10px; }
+  .connections-table tr > :nth-child(2) { padding-inline: 23px 2px; }
+  .connections-table tr > :last-child:not(:first-child) { padding-left: 12px; }
+  .connections-table .connections-fills { gap: 6px 8px; }
+  .connections-table .connections-fills select { width: min(100%, 176px); }
+  .connections-breakdown { column-gap: 22px; }
+  .connections-breakdown ul { column-gap: 17px; }
+}
+
+@container page (width < 930px) {
+  .connections-summary { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .connections-shortcut { padding: 13px 17px; }
+  .connections-schedule { grid-column: 1 / -1; border-top: 1px solid var(--border); }
+  .connections-schedule > span { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 18px; }
+  .connections-schedule strong { margin: 0; }
+  .connections-summary .connections-schedule::before { display: none; }
+  .connections-institution {
+    display: grid;
+    grid-template-columns: minmax(0, auto) minmax(7rem, 1fr) minmax(0, auto) auto;
+    gap: 6px 14px;
+  }
+  .connections-bank { grid-area: 1 / 1 / 3; flex-wrap: wrap; }
+  .connections-provider { border: 0; padding: 0; }
+  .connections-owner { grid-area: 1 / 2 / 3; }
+  .connections-health { grid-area: 1 / 3; }
+  .connections-institution .connections-last-read { grid-area: 2 / 3; text-align: right; }
+  .connections-institution .row-actions-group { grid-area: 1 / 4 / 3; }
+}
+
+@container page (width < 800px) {
+  .connections-institution { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto; gap: 8px 12px; }
+  .connections-bank { grid-area: 1 / 1; }
+  .connections-owner { grid-area: 2 / 1; margin-left: 40px; }
+  .connections-health { grid-area: 1 / 2; align-self: end; }
+  .connections-institution .connections-last-read { grid-area: 2 / 2; align-self: start; }
+  .connections-institution .row-actions-group { grid-area: 1 / 3 / 3; }
+  .connections-breakdown ul { column-gap: 12px; }
+  .connections-schedules { grid-template-columns: 1fr; }
+  .connections-table tr > .num { padding-inline: 6px; }
+}
+
+/* On narrow screens the account, coverage and mapping tables become labelled rows.
+   Keep their column headings in the accessibility tree. Only comparison scrolls sideways. */
+@container page (width < 680px) {
+  .connections-page .card { scroll-margin-top: 72px; }
+  .connections-page .page-frame-actions > .button { padding-inline: 11px; }
+  .connections-page .page-frame-header { gap: 8px; }
+  .connections-page .connections-sentence { font-size: .8rem; }
+  .connections-summary { margin-top: 12px; grid-template-columns: minmax(0, 1fr); }
+  .connections-shortcut { padding: 11px 13px; gap: 10px; font-size: .815rem; }
+  .connections-shortcut + .connections-shortcut { border-top: 1px solid var(--border); }
+  .connections-shortcut + .connections-shortcut::before { display: none; }
+  .connections-shortcut strong { font-size: .9rem; margin-bottom: 3px; }
+  .connections-automatic strong { font-size: 1.2rem; }
+  .connections-automatic strong span { font-size: .92rem; }
+  .connections-spending-shortcut > a + a { margin: 0; }
+  .connections-schedule > span { display: grid; gap: 3px; }
+  .connections-dates { column-gap: 15px; }
+  .connections-page .card.connections-attention {
+    display: grid;
+    grid-template-columns: 1fr auto;
+    padding: 13px 14px;
+    gap: 5px 8px;
+  }
+  .connections-attention ul { grid-column: 1 / -1; margin-left: 27px; line-height: 1.4; }
+  .connections-attention a { grid-area: 1 / 2; }
+  .connections-heading a { font-size: .74rem; }
+  .connections-page .connections-heading h2.eyebrow { font-size: 1rem; }
+
+  .connections-page :is(.connections-logins, .connections-coverage > .settings-scroll, .connections-spending .settings-scroll:has(.connections-counts-table, .connections-map-table)) {
+    max-height: none;
+    overflow: visible;
+  }
+  .connections-page :is(.connections-table, .connections-coverage-table, .connections-counts-table, .connections-map-table) {
+    display: block;
+    & thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+    & :is(tbody, tr, td, th) {
+      display: block;
+      min-width: 0;
+      width: auto;
+      border: 0;
+      box-shadow: none;
+      position: static;
+      white-space: normal;
+    }
+    & tbody > tr:is([data-external], [data-coverage], [data-spending-account], [data-pfc]) {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) auto;
+      align-items: center;
+      gap: 7px;
+      padding: 12px 6px;
+      border-bottom: 1px solid var(--border);
+    }
+    & tbody > tr:not(.connections-note-row) > td {
+      padding: 0;
+      background: none;
+      line-height: 1.35;
+      overflow-wrap: anywhere;
+    }
+  }
+
+  .connections-page .connections-table .connections-login-row > th { padding: 12px; border-radius: 8px; }
+  .connections-institution { grid-template-columns: minmax(0, 1fr) auto; gap: 8px 10px; scroll-margin-top: 86px; }
+  .connections-bank { gap: 7px; }
+  .connections-bank strong { font-size: .89rem; }
+  .connections-bank-icon { height: 27px; width: 27px; border-radius: 7px; }
+  .connections-provider { font-size: .715rem; }
+  .connections-institution .row-actions-group { grid-area: 1 / 2; justify-self: end; }
+  .connections-page .connections-institution .row-action-primary.button { min-height: 38px; }
+  .connections-owner { margin: 0; font-size: .77rem; }
+  .connections-owner select.field-input { min-height: 36px; font-size: .875rem; padding: 4px 7px; }
+  .connections-health { grid-area: 2 / 2; align-self: center; max-width: 46cqi; }
+  .connections-institution .connections-last-read { grid-area: 3 / 1 / 4 / -1; text-align: left; font-size: .785rem; }
+  .connections-institution:is([data-reconnect], :has(.connections-consent, .needs-attention)) {
+    & .connections-bank { grid-column: 1 / -1; }
+    & .row-actions-group { grid-row: 2; }
+    & .connections-health { grid-area: 3 / 1 / 4 / -1; margin: 1px 0 -3px; max-width: none; }
+    & .connections-last-read { grid-row: 4; }
+  }
+  .connections-page .connections-table tbody > tr.connections-account-row {
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-rows: auto 1fr auto;
+    align-items: start;
+    padding: 15px 5px 13px;
+    gap: 7px 6px;
+  }
+  .connections-page .connections-table tbody > tr.connections-account-row:last-child { border: 0; }
+  .connections-account { grid-area: 1 / 1 / 3; }
+  .connections-account-row .num { grid-area: 1 / 2; font-size: .96rem; font-weight: 600; }
+  .connections-account-row .connections-last-read {
+    grid-area: 2 / 2;
+    text-align: right;
+    color: var(--muted);
+    font-size: .75rem;
+    margin-top: -4px;
+  }
+  .connections-account-row .connections-last-read { max-width: 48cqi; justify-self: end; }
+  .connections-page .connections-account-row td.connections-destination {
+    grid-area: 3 / 1 / 4 / -1;
+    display: grid;
+    grid-template-columns: 36px minmax(0, 1fr);
+    gap: 10px;
+  }
+  .connections-account-row .connections-destination > svg { display: none; }
+  .connections-phone-label { display: inline; font: 400 .815rem var(--font-ui); color: var(--ink-secondary); }
+  .connections-account-row .connections-phone-label { display: flex; align-items: center; height: 40px; color: var(--muted); }
+  .connections-page .connections-destination .field-input {
+    min-height: 40px;
+    max-width: 100%;
+    width: 100%;
+    font-size: .91rem;
+    flex: 1 1 155px;
+    padding: 5px 10px;
+  }
+  .connections-table .connections-fills { gap: 3px 10px; }
+  .connections-table .connections-fills button { min-height: 40px; }
+  .connections-account-row .connections-invert { min-height: 34px; flex-basis: 100%; font-size: .81rem; gap: 9px; }
+  .connections-invert input { width: 16px; height: 16px; }
+
+  .connections-breakdown { padding: 14px; }
+  .connections-breakdown ul { display: grid; grid-template-columns: repeat(2, 1fr); }
+  .connections-coverage-table tbody tr.component-row { margin-left: 18px; }
+  .connections-page .connections-coverage-table tbody > tr[data-coverage] { grid-template-columns: minmax(0, 1fr) auto 28px; }
+  .connections-method span { font-size: .77rem; gap: 5px; }
+  .connections-mechanism { grid-column: 1 / 3; font-size: .81rem; }
+  .connections-coverage-table .row-actions { grid-area: 1 / 3 / 3; }
+  .connections-spending-account > span { display: block; width: auto; margin-bottom: 3px; }
+  .connections-counts-table td:first-child { grid-column: 1 / -1; }
+  .connections-counts-table td:nth-child(even) { font-size: .795rem; }
+  .connections-counts-table td:nth-child(3) { grid-area: 3 / 1 / 4 / -1; }
+  .connections-counts-table .connections-fills { justify-content: start; }
+  .connections-count-label { min-height: 34px; }
+  .connections-page .disclosure > summary { font-size: .86rem; padding: 11px 9px; }
+  .connections-page .disclosure-body { padding: 5px 8px 12px; }
+  .connections-page .connections-map-table td.connections-destination { grid-column: 1 / -1; display: flex; align-items: center; gap: 12px; }
+  .connections-map-table td.num { font-size: .75rem; }
+  .connections-map-table .connections-fills { flex: 1; }
+  .connections-map-table .connections-destination > svg { position: static; transform: none; }
+  .connections-compare-table th.col-identity { max-width: 32cqi; min-width: 5.75rem; }
+  .connections-compare-table caption { position: sticky; left: 0; width: min(270px, 76cqi); }
+  .connections-legend { gap: 6px 10px; }
+
+  .connections-schedules .connections-recording { padding: 14px; }
+  .connections-schedules .connections-switch { font-size: .895rem; gap: 10px; }
+  .connections-run-summary { grid-template-columns: 16px auto 1fr; gap: 4px 8px; font-size: .82rem; }
+  .connections-run-summary time { grid-column: 2 / -1; }
+  .connections-run-summary > span { grid-column: 2; }
+  .connections-run-summary strong { text-align: left; }
+  .connections-run > span + span { padding-left: 24px; }
+}
+
+@container page (width < 480px) {
+  .connections-page .page-frame-actions .busy-button-label svg { display: none; }
+  .connections-page .connections-sentence { display: grid; grid-template-columns: 16px 1fr; gap: 0 7px; }
+  .connections-sentence svg { grid-row: 1 / 3; align-self: start; margin-top: 3px; }
+  .connections-sentence span[aria-hidden] { display: none; }
+}
+@container page (width < 345px) {
+  .connections-page .card.connections-attention { padding-inline: 10px; gap: 5px; font-size: .8rem; }
+  .connections-attention a { font-size: .75rem; }
+  .connections-dates { gap: 6px; font-size: .76rem; }
+  .connections-page .connections-heading h2.eyebrow { font-size: .93rem; }
+  .connections-page .connections-table .connections-login-row > th { padding-inline: 8px; }
+  .connections-owner { flex-wrap: wrap; gap: 3px; }
+  .connections-account-row .connections-last-read { font-size: .71rem; }
 }

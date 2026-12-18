@@ -851,10 +851,10 @@
 
 /* --- Account connections (2026-12-17 account connections spec §11) --- */
 
-/* The parts of the Connections page (pages/ConnectionsPage.tsx), which were one Settings card's for
-   a release: the page's own few rules are in pages/ConnectionsPage.css. */
+/* Base styles shared by the Connections page and its dialogs. Page layout and responsive
+   table rules live in pages/ConnectionsPage.css. */
 
-/* The one sentence that says where everything stands, under the page's title. */
+/* The current and next read times. */
 .connections-sentence { margin: 0; color: var(--text); }
 .connections-unset > p { margin: 0; }
 /* A Plaid sign-in not saved yet: a standing region above the logins, never a popover. */
@@ -876,17 +876,13 @@
 .connections-table .connections-login-row > th {
   position: static;
   box-shadow: none;
-  padding-top: 0.9rem;
-  font-weight: 600;
 }
-.connections-table .connections-account-row > td.connections-account { padding-left: 1.6rem; }
-/* A row per external account, and under it a row per roster account: the roster's ten-row box
-   would show five or six at a time. Both tables take most of the window instead and still
-   scroll inside themselves, never the page. */
-.settings-scroll.connections-logins { max-height: min(70vh, 45rem); }
-.connections-coverage > .settings-scroll { max-height: min(70vh, 45rem); }
+.connections-table .connections-account-row > td.connections-account { padding-left: 22px; }
+/* Cap tall tables on desktop. The narrow layout returns them to the page's own scroll. */
+.settings-scroll.connections-logins { max-height: min(78vh, 52rem); }
+.connections-coverage > .settings-scroll { max-height: min(78vh, 52rem); }
 /* The account cell stays a table cell (a flex td steps its row's hairlines): its lines stack inside. */
-.connections-account-stack { display: flex; flex-direction: column; gap: 0.1rem; }
+.connections-account-stack { display: flex; flex-direction: column; gap: 3px; }
 .connections-mask { color: var(--muted); font-variant-numeric: tabular-nums; }
 .connections-status.needs-attention { color: var(--warn); }
 .connections-consent { display: block; color: var(--warn); font-size: 0.8rem; }
@@ -899,24 +895,20 @@
 .connections-members { flex-basis: 100%; }
 
 /* How each account updates: grouped like the roster, a heading row per group, its count under the title. */
-.connections-coverage-count { margin: 0 0 0.75rem; }
+.connections-coverage-count { margin: 0; }
 .data-table.connections-coverage-table tbody > tr.accounts-group-row > th {
   position: static;
   box-shadow: none;
   padding-top: 0.9rem;
 }
-.connections-mechanism.is-manual { color: var(--muted); }
 
-/* Recording: the switch reads left to right, the box then its words. */
-.connections-recording { display: grid; gap: 0.35rem; }
-.connections-switch { display: inline-flex; flex-direction: row; align-items: center; gap: 0.5rem; font-weight: 600; }
-.connections-switch input { accent-color: var(--accent); width: 1rem; height: 1rem; }
-/* The spending switch under the balances one: two settings, a breath between them. */
-.connections-recording + .connections-recording { margin-top: 0.9rem; }
+/* Recording dates and independent switches, in reading order. */
+.connections-schedules { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
+.connections-switch { display: flex; flex-direction: row; align-items: center; gap: 14px; font-weight: 600; }
+.connections-switch input { accent-color: var(--accent); }
 
 /* Recent reads: folded; each run a few lines, what failed in the negative ink and in words. */
-.connections-runs { margin-top: 1.25rem; }
-.connections-runs > summary { cursor: pointer; color: var(--accent); font-size: 0.85rem; }
+.connections-runs { margin-top: 14px; }
 .connections-runs > summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .connections-run { display: flex; flex-direction: column; gap: 0.1rem; padding-block: 0.3rem; font-size: 0.85rem; }
 .connections-run + .connections-run { border-top: 1px solid var(--border); }
@@ -970,7 +962,7 @@
 /* One column that may shrink below its widest part: a grid item's own minimum is its content's, so
    without the 0 the category list's table (wider than a phone) widens the card and the page with it
    instead of scrolling sideways inside its box. */
-.connections-spending-body { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0.9rem; min-width: 0; }
+.connections-spending-body { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; min-width: 0; }
 .connections-spending-head { margin: 0; overflow-wrap: anywhere; }
 /* Each table scrolls inside its own box, sideways too on a narrow screen: never the page. The box is
    also the containing block of what scrolls in it: a visually hidden phrase in a cell (the comparison's
@@ -982,8 +974,7 @@
 .connections-counts-table input[type='checkbox'] { accent-color: var(--accent); width: 1rem; height: 1rem; }
 /* The category list's primaries head their rows as the coverage table's groups do. */
 .data-table.connections-map-table tbody > tr.accounts-group-row > th { padding-top: 0.9rem; }
-/* The comparison: each pair of figures on one line; a difference of more than a dollar in heavier
-   type, and said in words beside it for a screen reader, so weight is never the only carrier. */
+/* The stacked amounts stay intact. Differences over a dollar also get a visible label. */
 .connections-compare-table .num { white-space: nowrap; }
 .connections-compare-table > caption { caption-side: top; text-align: left; padding-bottom: 0.4rem; }
 .connections-compare-differs { font-weight: 600; }

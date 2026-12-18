@@ -107,12 +107,64 @@ describe('ConnectionsPage — the title row and the sentence under it (§11.1)',
       next_run_at: at(2027, 1, 2),
     }))
     mount()
-    const sentence = await screen.findByText(
-      '4 of 6 accounts update on their own. Last read today at 6:00 AM; next read tomorrow at 6:00 AM.',
-    )
-    // Under the page's title, not inside a card.
-    expect(sentence.closest('.page-frame-subheader')).not.toBeNull()
+    const summary = await screen.findByRole('navigation', { name: 'Connections summary' })
+    const header = summary.closest('.page-frame-subheader') as HTMLElement
+    expect(header.textContent).toContain('Last read today at 6:00 AM')
+    expect(header.textContent).toContain('Next read tomorrow at 6:00 AM')
+    expect(within(summary).getByRole('link', { name: '4 of 6 accounts update on their own' }).getAttribute('href')).toBe('#coverage')
     expect(screen.getByRole('heading', { level: 1, name: 'Connections' })).toBeTruthy()
+  })
+
+  it('handles no reads, an idle scheduler and an empty roster without a non-finite ring', async () => {
+    vi.mocked(fetchConnections).mockResolvedValue(overview({
+      counts: { accounts: 0, synced: 0, estimated: 0, rule: 0, manual: 0 },
+      coverage: [], connections: [], scheduler_running: false, next_run_at: at(2027, 1, 1),
+    }))
+    mount()
+    const summary = await screen.findByRole('navigation', { name: 'Connections summary' })
+    expect(screen.getByText('Not read yet')).toBeTruthy()
+    expect(screen.getByText('No daily read is scheduled')).toBeTruthy()
+    expect(summary.querySelector('circle[stroke-dasharray]')?.getAttribute('stroke-dasharray')).toBe('0 100')
+    expect(within(summary).getByText('No active balances to update')).toBeTruthy()
+    expect(screen.getByText('No active accounts yet.')).toBeTruthy()
+    expect(screen.queryByRole('table', { name: 'How each account updates' })).toBeNull()
+  })
+
+  it('distinguishes a single account, an inactive feed and a paused schedule', async () => {
+    vi.mocked(fetchConnections).mockResolvedValue(overview({
+      counts: { accounts: 1, synced: 1, estimated: 0, rule: 0, manual: 0 },
+      auto_record: false, auto_record_spending: false,
+    }))
+    vi.mocked(fetchSpendingFeed).mockResolvedValue(spending({
+      active: false, accounts: [], counts: { transactions: 0, unplaced: 0, unplaced_months: [] },
+    }))
+    mount()
+    const summary = await screen.findByRole('navigation', { name: 'Connections summary' })
+    expect(within(summary).getByRole('link', { name: '1 of 1 account updates on its own' })).toBeTruthy()
+    expect(await within(summary).findByText('No transaction accounts linked')).toBeTruthy()
+    expect(within(summary).queryByRole('link', { name: /Place/ })).toBeNull()
+    expect(within(summary).getAllByText('Off')).toHaveLength(2)
+  })
+
+  it('shares the spending card’s placement target and reads the feed only once', async () => {
+    mount()
+    const summary = await screen.findByRole('navigation', { name: 'Connections summary' })
+    const place = await within(summary).findByRole('link', { name: 'Place them →' })
+    expect(place.getAttribute('href')).toBe('/spending?section=transactions&month=2026-11-01&state=unplaced')
+    expect(screen.getAllByRole('link', { name: 'Place them →' })).toHaveLength(2)
+    expect(fetchSpendingFeed).toHaveBeenCalledTimes(1)
+    expect(getSnapshot(CONNECTIONS_ATTENTION_SNAPSHOT)).toEqual({ count: 0 })
+  })
+
+  it('targets the login that needs sign-in when institutions have the same name', async () => {
+    vi.mocked(fetchConnections).mockResolvedValue(overview({
+      connections: [login(), login({ id: 2, status: 'needs_reconnect', accounts: [] })],
+      attention: ['Example Bank needs you to sign in again'],
+    }))
+    mount()
+    const link = await screen.findByRole('link', { name: 'Find login' })
+    expect(link.getAttribute('href')).toBe('#connection-login-2')
+    expect(document.getElementById('connection-login-2')?.closest('tbody')?.dataset.login).toBe('2')
   })
 
   it('keeps the page’s actions in the title row: read now, add a login, and the check for new logins', async () => {
@@ -464,6 +516,7 @@ describe('ConnectionsPage — the logins (§11.2)', () => {
     expect(checking.textContent).toContain('$1,500.25')
     expect(checking.textContent).toContain('today at 6:00 AM')
     const gone = table.querySelector('[data-external="8"]') as HTMLElement
+    expect(screen.getByText('1 linked account')).toBeTruthy()
     expect(within(gone).getByText('No longer listed')).toBeTruthy()
     // It keeps its control.
     expect(within(gone).getByRole('combobox', { name: 'What Old Card ··9876 fills' })).toBeTruthy()
@@ -572,7 +625,13 @@ describe('ConnectionsPage — how each account updates (§11.4)', () => {
     expect(within(coverage).getAllByRole('rowheader').map((cell) => cell.textContent)).toEqual([
       'Cash', 'Pre-tax', 'Taxable', 'Liabilities',
     ])
-    const cells = (row: Element) => [...row.querySelectorAll('td')].slice(0, 2).map((cell) => cell.textContent)
+    expect([...coverage.querySelectorAll('.connections-method')].map((cell) => cell.textContent)).toEqual([
+      'Linked', 'Manual', 'Total', 'Estimated', 'Estimated', 'Manual', 'Rule',
+    ])
+    expect([...page().querySelectorAll('.connections-breakdown li')].map((item) => item.textContent)).toEqual([
+      '1 linked', '2 estimated', '1 rule', '2 manual',
+    ])
+    const cells = (row: Element) => [...row.querySelectorAll('.col-identity, .connections-mechanism')].map((cell) => cell.textContent)
     expect([...coverage.querySelectorAll('[data-coverage]')].map(cells)).toEqual([
       ['Everyday Checking', 'Example Bank'],
       ['Rainy Day Savings', 'Typed each month'],
@@ -582,7 +641,12 @@ describe('ConnectionsPage — how each account updates (§11.4)', () => {
       ['Example Brokerage', 'Typed each month'],
       ['Example Loan', 'Changes by −$50.00 each month'],
     ])
-    expect(screen.getByText('4 of 6 update on their own')).toBeTruthy()
+    expect(page().querySelector('.connections-coverage-count')?.textContent).toBe('4 of 6 update on their own')
+    const breakdown = page().querySelector('.connections-breakdown') as HTMLElement
+    expect(within(breakdown).getAllByRole('listitem').map((item) => item.textContent)).toEqual([
+      '1 linked', '2 estimated', '1 rule', '2 manual',
+    ])
+    expect(within(rowOf(30)).getByText('Total')).toBeTruthy()
     // Only manual and rule rows have a kebab.
     expect(within(rowOf(12)).queryByRole('button')).toBeNull()
     expect(within(rowOf(30)).queryByRole('button')).toBeNull()
@@ -596,8 +660,9 @@ describe('ConnectionsPage — how each account updates (§11.4)', () => {
     vi.mocked(fetchConnections).mockResolvedValue(overview({ counts: { accounts: 6, synced: 1, estimated: 2, rule: 2, manual: 1 } }))
     fireEvent.click(within(rowOf(13)).getByRole('button', { name: 'Keep Rainy Day Savings the same each month' }))
     await waitFor(() => expect(putAccountRule).toHaveBeenCalledWith(13, { kind: 'carry_forward' }))
-    expect(await screen.findByText('5 of 6 update on their own')).toBeTruthy()
-    expect(screen.getByText(/^5 of 6 accounts update on their own\./)).toBeTruthy()
+    await waitFor(() => expect(page().querySelector('.connections-coverage-count')?.textContent).toBe('5 of 6 update on their own'))
+    expect(screen.getByRole('link', { name: '5 of 6 accounts update on their own' })).toBeTruthy()
+    expect(screen.getByText('2 rules')).toBeTruthy()
   })
 
   it('changes an account by a signed amount each month through a small dialog', async () => {
@@ -742,6 +807,8 @@ describe('ConnectionsPage — recording and recent reads (§11.5, §11.6)', () =
     fireEvent.click(toggle)
     await waitFor(() => expect(putConnectionSettings).toHaveBeenCalledWith({ auto_record_spending: false }))
     await waitFor(() => expect(toggle.checked).toBe(false))
+    const summary = screen.getByRole('navigation', { name: 'Connections summary' })
+    expect(within(summary).getByRole('link', { name: 'Monthly recording 1st Balances On 5th Spending Off' })).toBeTruthy()
     expect((screen.getByRole('switch', { name: 'Record each month’s balances on the 1st' }) as HTMLInputElement).checked).toBe(true)
   })
 
@@ -795,6 +862,7 @@ describe('ConnectionsPage — recording and recent reads (§11.5, §11.6)', () =
     fireEvent.click(toggle)
     expect(await screen.findByText('Could not save the setting.')).toBeTruthy()
     expect(toggle.checked).toBe(true)
+    expect(within(screen.getByRole('navigation', { name: 'Connections summary' })).getAllByText('On')).toHaveLength(2)
   })
 
   it('lists recent reads: when, what started it, logins read, what failed and why, and the month', async () => {
@@ -812,7 +880,8 @@ describe('ConnectionsPage — recording and recent reads (§11.5, §11.6)', () =
     mount()
     const reads = await screen.findByText('Recent reads')
     const list = reads.closest('details') as HTMLElement
-    expect(list.textContent).toContain('Daily read · 1 of 2 logins read')
+    expect(within(list).getByText('Daily read')).toBeTruthy()
+    expect(within(list).getByText('1 of 2 logins read')).toBeTruthy()
     expect(within(list).getByText('Example Card: The bank asked for a new sign-in.')).toBeTruthy()
     expect(within(list).getByText('Recorded Jan 2027 from linked accounts')).toBeTruthy()
   })
@@ -838,9 +907,16 @@ describe('ConnectionsPage — the Spending card', () => {
     mount()
     await screen.findByRole('table', { name: 'Which accounts count as spending' })
     expect(fetchSpendingFeed).toHaveBeenCalledTimes(1)
+    const summary = screen.getByRole('navigation', { name: 'Connections summary' })
+    expect(within(summary).getByText('12 transactions need a category.')).toBeTruthy()
+    vi.mocked(fetchSpendingFeed).mockResolvedValue(spending({
+      counts: { transactions: 654, unplaced: 0, unplaced_months: [] },
+    }))
     fireEvent.click(screen.getByRole('button', { name: 'Read balances now' }))
     await waitFor(() => expect(fetchConnections).toHaveBeenCalledTimes(2))
     await waitFor(() => expect(fetchSpendingFeed).toHaveBeenCalledTimes(2))
+    expect(await within(summary).findByText('No transactions need a category')).toBeTruthy()
+    expect(screen.queryByRole('link', { name: /Place them/ })).toBeNull()
   })
 
   it('leaves the logins, coverage and recording cards working when the card cannot be read', async () => {
@@ -855,6 +931,8 @@ describe('ConnectionsPage — the Spending card', () => {
     const banner = await within(card).findByRole('alert')
     expect(banner.textContent).toMatch(/^Couldn't load the spending settings/)
     // The page's own frame says nothing failed: its overview is in.
+    expect(screen.getByText('Could not refresh spending')).toBeTruthy()
+    expect(screen.queryByRole('link', { name: 'Place them →' })).toBeNull()
     expect(page().querySelector('.page-frame > .error-banner, .page-frame-body > .error-banner')).toBeNull()
     expect(screen.getByRole('table', { name: 'Logins and their accounts' })).toBeTruthy()
     expect(screen.getByRole('table', { name: 'How each account updates' })).toBeTruthy()

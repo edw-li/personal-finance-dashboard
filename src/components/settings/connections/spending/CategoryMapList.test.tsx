@@ -48,9 +48,9 @@ describe('CategoryMapList — the list', () => {
     ])
     const cells = (row: Element) => [...row.querySelectorAll('td')].slice(0, 2).map((cell) => cell.textContent)
     expect([...table.querySelectorAll('[data-pfc]')].map(cells)).toEqual([
-      ['Groceries', '96'],
-      ['Restaurant', '40'],
-      ['Water', '3'],
+      ['Groceries', '96 transactions'],
+      ['Restaurant', '40 transactions'],
+      ['Water', '3 transactions'],
     ])
   })
 
@@ -108,6 +108,7 @@ describe('CategoryMapList — saved on change', () => {
     fireEvent.change(select('Food and drink · Groceries'), { target: { value: 'category:5' } })
     await waitFor(() => expect(putCategoryMap).toHaveBeenCalledWith('FOOD_AND_DRINK_GROCERIES', { target: 'category', category_id: 5 }))
     await waitFor(() => expect(onSaved).toHaveBeenCalledWith(answer))
+    expect(select('Food and drink · Groceries').closest('tr')?.hasAttribute('data-flash')).toBe(true)
   })
 
   it('sends take-home, not counted and ask me each time without a category', async () => {
@@ -149,7 +150,7 @@ describe('CategoryMapList — saved on change', () => {
     let answer: (row: CategoryMapRow) => void = () => {}
     vi.mocked(putCategoryMap)
       .mockImplementationOnce(() => new Promise((resolve) => { answer = resolve }))
-      .mockResolvedValueOnce(mapRow({ category_id: 6, chosen_by: 'you' }))
+      .mockImplementationOnce(() => new Promise((resolve) => { answer = resolve }))
     mount()
     open()
     const choice = select('Food and drink · Groceries')
@@ -164,6 +165,11 @@ describe('CategoryMapList — saved on change', () => {
     answer(mapRow({ category_id: 5, chosen_by: 'you' }))
     await waitFor(() => expect(putCategoryMap).toHaveBeenCalledTimes(2))
     expect(vi.mocked(putCategoryMap).mock.calls[1]).toEqual(['FOOD_AND_DRINK_GROCERIES', { target: 'category', category_id: 6 }])
+    const row = rowOf('FOOD_AND_DRINK_GROCERIES')
+    expect(row.hasAttribute('data-flash')).toBe(false)
+    answer(mapRow({ category_id: 6, chosen_by: 'you' }))
+    await waitFor(() => expect(row.hasAttribute('data-flash')).toBe(true))
+    expect(document.activeElement).toBe(choice)
   })
 
   it('puts the select back on a refusal and says why beside it', async () => {
@@ -176,6 +182,7 @@ describe('CategoryMapList — saved on change', () => {
     expect(refusal.textContent).toBe('That category no longer exists.')
     expect(choice.value).toBe('category:4')
     expect(choice.getAttribute('aria-describedby')).toBe(refusal.id)
+    expect(rowOf('FOOD_AND_DRINK_GROCERIES').hasAttribute('data-flash')).toBe(false)
     // Refused, the row is still as suggested.
     expect(within(rowOf('FOOD_AND_DRINK_GROCERIES')).getByText('Suggested')).toBeTruthy()
     expect(onSaved).not.toHaveBeenCalled()

@@ -1,8 +1,10 @@
+import { ArrowRight, Route } from 'lucide-react'
 import { useId, useState } from 'react'
 import { errorDetail } from '../../../../api/client'
 import { putCategoryMap, type CategoryMapIn, type CategoryMapRow } from '../../../../api/spendingFeed'
 import type { CategoryOut } from '../../../../types/api'
 import Disclosure from '../../../Disclosure'
+import { flashElement } from '../../../feedback/reveal'
 import { useLatest } from '../../../reorder/useLatest'
 import { detailLabel, mapTitle } from './spendingWords'
 import { useLatestSave } from './useLatestSave'
@@ -67,10 +69,12 @@ export default function CategoryMapList({
       return next
     })
 
-  const send = (pfc: string) => (value: string) => {
+  const send = (pfc: string, element: HTMLSelectElement) => (value: string) => {
     refuse(pfc, null)
     return putCategoryMap(pfc, bodyOf(value))
       .then((saved) => {
+        // A later selection can already be waiting behind this save.
+        if (element.isConnected && element.value === valueOf(saved)) flashElement(element.closest('tr'))
         onSaved(saved)
         return valueOf(saved)
       })
@@ -82,7 +86,7 @@ export default function CategoryMapList({
   }
 
   return (
-    <Disclosure summary={title} className="connections-spending-part">
+    <Disclosure summary={<><Route size={17} aria-hidden="true" />{title}</>} className="connections-spending-part">
       <div className="settings-scroll" role="region" aria-label={title} tabIndex={0}>
         <table className="data-table connections-map-table" aria-label="How Plaid’s categories become yours">
           <thead>
@@ -110,11 +114,18 @@ export default function CategoryMapList({
                 return (
                   <tr key={row.pfc} data-pfc={row.pfc}>
                     <td className="col-identity">{detailLabel(row)}</td>
-                    <td className="num">{row.transactions.toLocaleString('en-US')}</td>
-                    <td>
+                    <td className="num">
+                      {row.transactions.toLocaleString('en-US')}
+                      <span className="connections-phone-label" aria-hidden="true">
+                        {row.transactions === 1 ? ' transaction' : ' transactions'}
+                      </span>
+                    </td>
+                    <td className="connections-destination">
+                      <ArrowRight size={16} aria-hidden="true" />
                       <span className="connections-fills">
                         <select
                           className="field-input"
+                          data-ask={(shown ?? stored) === ASK || undefined}
                           aria-label={`Where Plaid’s ${row.label} goes`}
                           value={shown ?? stored}
                           // Never disabled: a save in flight keeps the select under the caret, and a
@@ -126,7 +137,7 @@ export default function CategoryMapList({
                             saves.choose(
                               row.pfc,
                               event.target.value,
-                              send(row.pfc),
+                              send(row.pfc, event.currentTarget),
                               // A suggested row is saved even unchanged: choosing makes it the reader's.
                               row.chosen_by === 'you' && event.target.value === stored,
                             )

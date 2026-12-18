@@ -1,11 +1,11 @@
 import { afterEach, describe, expect, it } from 'vitest'
-import type { ConnectionOut, ConnectionsOverviewOut, CoverageRowOut, SyncRunOut } from '../../../api/connections'
+import type { ConnectionOut, CoverageRowOut, SyncRunOut } from '../../../api/connections'
 import { ApiError } from '../../../api/client'
 import { resetServerTodayForTests, setServerToday } from '../../../utils/productToday'
 import {
   consentWords,
   failureWords,
-  headSentence,
+  automaticCount,
   mechanismWords,
   ruleWords,
   signedCurrency,
@@ -52,37 +52,9 @@ describe('whenWords', () => {
   })
 })
 
-describe('headSentence', () => {
-  const overview = (overrides: Partial<ConnectionsOverviewOut>): ConnectionsOverviewOut => ({
-    providers: {
-      plaid: { configured: true, environment: 'production', items_used: 3, items_limit: 10, missing: [] },
-      snaptrade: { configured: true, missing: [] } },
-    auto_record: true,
-    auto_record_spending: true,
-    connections: [],
-    coverage: [],
-    counts: { accounts: 38, synced: 27, estimated: 7, rule: 2, manual: 2 },
-    last_run: run([]),
-    runs: [],
-    next_run_at: at(2027, 1, 2),
-    scheduler_running: true,
-    attention: [],
-    employer_ticker: null,
-    ...overrides,
-  })
-
-  it('counts synced, estimated and rule accounts and names the last and next reads', () => {
-    setServerToday('2027-01-01')
-    expect(headSentence(overview({}))).toBe(
-      '36 of 38 accounts update on their own. Last read today at 6:00 AM; next read tomorrow at 6:00 AM.',
-    )
-  })
-
-  it('says when nothing has been read and no read is scheduled', () => {
-    setServerToday('2027-01-01')
-    expect(headSentence(overview({ last_run: null, scheduler_running: false }))).toBe(
-      '36 of 38 accounts update on their own. Not read yet; no daily read is scheduled.',
-    )
+describe('automaticCount', () => {
+  it('counts synced, estimated and rule accounts', () => {
+    expect(automaticCount({ accounts: 38, synced: 27, estimated: 7, rule: 2, manual: 2 })).toBe(36)
   })
 })
 

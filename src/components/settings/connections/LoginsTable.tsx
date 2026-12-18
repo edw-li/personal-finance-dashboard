@@ -1,4 +1,5 @@
 import { useRef, useState } from 'react'
+import { ArrowRight, ChartNoAxesCombined, CircleAlert, CircleCheck, Landmark } from 'lucide-react'
 import { errorDetail } from '../../../api/client'
 import {
   patchConnection,
@@ -134,15 +135,16 @@ export default function LoginsTable({
       <table className="data-table connections-table" aria-label="Logins and their accounts">
         <thead>
           <tr>
-            <th className="col-identity">Login or account</th>
-            <th>Whose login, or what it fills</th>
-            <th>Status, or the last value read</th>
-            <th>Last read</th>
-            <th><span className="visually-hidden">Actions</span></th>
+            <th scope="col">Linked account</th>
+            <th scope="col">Fills</th>
+            <th scope="col" className="num">Balance read</th>
+            <th scope="col">Last read</th>
           </tr>
         </thead>
         {logins.map((login) => {
           const status = statusWords(login)
+          const Institution = login.provider === 'snaptrade' ? ChartNoAxesCombined : Landmark
+          const StatusIcon = status.attention ? CircleAlert : CircleCheck
           const consent = consentWords(login)
           const locked = busyLogin !== null || removing !== null
           const needsReconnect = login.status === 'needs_reconnect'
@@ -162,73 +164,85 @@ export default function LoginsTable({
           return (
             <tbody key={login.id} data-login={login.id}>
               <tr className="connections-login-row">
-                <th scope="rowgroup" className="col-identity">
-                  {login.institution_name}
-                  <span className="badge">{PROVIDER_LABELS[login.provider]}</span>
-                  {login.environment === 'sandbox' && <span className="badge">Sandbox</span>}
-                </th>
-                <td>
-                  <select
-                    className="field-input"
-                    aria-label={`Whose login is ${login.institution_name}`}
-                    value={pendingPerson[login.id] ?? (login.person_id === null ? '' : String(login.person_id))}
-                    // Never disabled: it keeps the caret while it saves, and a change made meanwhile waits.
-                    aria-busy={pendingPerson[login.id] !== undefined || undefined}
-                    onChange={(event) => changePerson(login, event.target.value)}
+                <th scope="rowgroup" colSpan={4} aria-label={login.institution_name}>
+                  <div
+                    id={`connection-login-${login.id}`}
+                    className="connections-institution"
+                    tabIndex={-1}
+                    data-provider={login.provider}
+                    data-reconnect={needsReconnect || undefined}
                   >
-                    <option value="">Joint</option>
-                    {people.map((person) => (
-                      <option key={person.id} value={String(person.id)}>{person.name}</option>
-                    ))}
-                  </select>
-                </td>
-                <td>
-                  <span className={status.attention ? 'connections-status needs-attention' : 'connections-status'}>
-                    {status.text}
-                  </span>
-                  {consent !== null && <span className="connections-consent">{consent}</span>}
-                </td>
-                <td>{login.last_synced_at === null ? 'Not read yet' : `Last read ${whenWords(login.last_synced_at)}`}</td>
-                <td className="row-actions">
-                  <RowActions
-                    name={login.institution_name}
-                    locked={locked}
-                    busy={removing === login.id}
-                    primary={needsReconnect ? reconnectButton('Reconnect') : undefined}
-                    danger={
+                    <div className="connections-bank">
+                      <span className="connections-bank-icon"><Institution size={18} aria-hidden="true" /></span>
+                      <strong>{login.institution_name}</strong>
+                      <span className="connections-provider">{PROVIDER_LABELS[login.provider]}</span>
+                      {login.environment === 'sandbox' && <span className="badge">Sandbox</span>}
+                    </div>
+                    <div className="connections-owner">
+                      <span>Owner</span>
+                      <select
+                        className="field-input"
+                        aria-label={`Whose login is ${login.institution_name}`}
+                        value={pendingPerson[login.id] ?? (login.person_id === null ? '' : String(login.person_id))}
+                        // Never disabled: it keeps the caret while it saves, and a change made meanwhile waits.
+                        aria-busy={pendingPerson[login.id] !== undefined || undefined}
+                        onChange={(event) => changePerson(login, event.target.value)}
+                      >
+                        <option value="">Joint</option>
+                        {people.map((person) => (
+                          <option key={person.id} value={String(person.id)}>{person.name}</option>
+                        ))}
+                      </select>
+                    </div>
+                    <div className="connections-health">
+                      <span className={status.attention ? 'connections-status needs-attention' : 'connections-status'}>
+                        <StatusIcon size={15} aria-hidden="true" /> {status.text}
+                      </span>
+                      {consent !== null && <span className="connections-consent">{consent}</span>}
+                    </div>
+                    <span className="connections-last-read">
+                      {login.last_synced_at === null ? 'Not read yet' : `Last read ${whenWords(login.last_synced_at)}`}
+                    </span>
+                    <RowActions
+                      name={login.institution_name}
+                      locked={locked}
+                      busy={removing === login.id}
+                      primary={needsReconnect ? reconnectButton('Reconnect') : undefined}
+                      danger={
+                        <BusyButton
+                          type="button"
+                          className="button"
+                          aria-label={`Remove ${login.institution_name}`}
+                          inert={locked}
+                          // The menu hides its items before this runs, so the question is asked beside the
+                          // row's kebab, which stays on screen and takes the caret back (as CoverageTable's).
+                          onClick={(event) => void remove(login, kebabOf(event.currentTarget))}
+                        >
+                          Remove
+                        </BusyButton>
+                      }
+                    >
                       <BusyButton
                         type="button"
                         className="button"
-                        aria-label={`Remove ${login.institution_name}`}
+                        aria-label={`Sign in to ${login.institution_name} again`}
                         inert={locked}
-                        // The menu hides its items before this runs, so the question is asked beside the
-                        // row's kebab, which stays on screen and takes the caret back (as CoverageTable's).
-                        onClick={(event) => void remove(login, kebabOf(event.currentTarget))}
+                        onClick={() => onReconnect(login)}
                       >
-                        Remove
+                        Reconnect
                       </BusyButton>
-                    }
-                  >
-                    <BusyButton
-                      type="button"
-                      className="button"
-                      aria-label={`Sign in to ${login.institution_name} again`}
-                      inert={locked}
-                      onClick={() => onReconnect(login)}
-                    >
-                      Reconnect
-                    </BusyButton>
-                  </RowActions>
-                </td>
+                    </RowActions>
+                  </div>
+                </th>
               </tr>
               {unchosen && (
                 <tr className="connections-note-row">
-                  <td colSpan={5} className="drill-hint">Choose what each account fills.</td>
+                  <td colSpan={4} className="drill-hint">Choose what each account fills.</td>
                 </tr>
               )}
               {login.accounts.map((external) => (
                 <tr key={external.id} data-external={external.id} className="connections-account-row">
-                  <td className="col-identity connections-account">
+                  <td className="connections-account">
                     <div className="connections-account-stack">
                       <span>
                         {external.name}
@@ -238,7 +252,9 @@ export default function LoginsTable({
                       <span className="settings-note">{typeWords(external)}</span>
                     </div>
                   </td>
-                  <td>
+                  <td className="connections-destination">
+                    <ArrowRight aria-hidden="true" size={16} />
+                    <span className="connections-phone-label" aria-hidden="true">Fills</span>
                     <FillsControl
                       external={external}
                       provider={login.provider}
@@ -253,8 +269,7 @@ export default function LoginsTable({
                     {formatCurrency(external.last_balance)}
                     {external.currency !== null && external.currency !== 'USD' && ` ${external.currency}`}
                   </td>
-                  <td>{external.last_balance_at === null ? '—' : whenWords(external.last_balance_at)}</td>
-                  <td />
+                  <td className="connections-last-read">{external.last_balance_at === null ? '—' : whenWords(external.last_balance_at)}</td>
                 </tr>
               ))}
             </tbody>

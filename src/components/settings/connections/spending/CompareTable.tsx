@@ -1,3 +1,4 @@
+import { ChartColumn } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { describeError } from '../../../../api/client'
 import { fetchSpendingCompare, type CompareMonth } from '../../../../api/spendingFeed'
@@ -22,13 +23,18 @@ function rowsOf(months: readonly CompareMonth[], categories: readonly CategoryOu
 /** One cell: entered over from transactions, a difference of more than a dollar in heavier type AND
  *  said in words for a screen reader — never colour alone. */
 function Cell({ entered, fromTransactions }: { entered: string | null; fromTransactions: string | null }) {
-  const words = compareCell(entered, fromTransactions)
+  const [manual, feed] = compareCell(entered, fromTransactions)
   const difference = compareDifference(entered, fromTransactions)
-  if (difference === null) return <>{words}</>
   return (
     <>
-      <span className="connections-compare-differs">{words}</span>
-      <span className="visually-hidden">, differs by {difference}</span>
+      <span className={difference === null ? undefined : 'connections-compare-differs'}>
+        <span>{manual}</span>
+        <span className="visually-hidden"> / </span>
+        <span className="connections-from-feed">{feed}</span>
+      </span>
+      {difference !== null && (
+        <span className="connections-gap"><span className="visually-hidden">, </span>differs by {difference}</span>
+      )}
     </>
   )
 }
@@ -79,7 +85,7 @@ export default function CompareTable({ categories, version }: { categories: Cate
   }, [open, version])
 
   return (
-    <Disclosure summary={compareTitle} className="connections-spending-part connections-compare" onToggle={setOpen}>
+    <Disclosure summary={<><ChartColumn size={17} aria-hidden="true" />{compareTitle}</>} className="connections-spending-part connections-compare" onToggle={setOpen}>
       <Feed
         data={months}
         error={error}
@@ -102,7 +108,13 @@ export default function CompareTable({ categories, version }: { categories: Cate
               </p>
               <div className="settings-scroll" role="region" aria-label={compareTitle} tabIndex={0}>
                 <table className="data-table connections-compare-table" aria-label="Entered and from transactions, by month">
-                  <caption className="settings-note">Each cell: what you entered / what the transactions come to.</caption>
+                  <caption>
+                    <span className="connections-legend">
+                      <span><b>Top</b> Entered</span>
+                      <span><b>Below</b> From transactions</span>
+                      <span>Differences over $1</span>
+                    </span>
+                  </caption>
                   <thead>
                     <tr>
                       <th className="col-identity" scope="col">Category</th>

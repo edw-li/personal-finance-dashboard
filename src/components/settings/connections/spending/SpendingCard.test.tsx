@@ -131,7 +131,7 @@ describe('SpendingCard — the head (§10.1)', () => {
     render(tree(1))
     await screen.findByRole('table', { name: 'Which accounts count as spending' })
     expect(head().textContent).toBe('Transactions from 2 accounts count as spending; 654 read so far, back to Jan 3, 2025.')
-    expect(within(card()).queryByRole('link')).toBeNull()
+    expect(within(card()).queryByRole('link', { name: /Place/ })).toBeNull()
   })
 
   it('says when no linked account counts, and still lists the accounts to switch one on', async () => {

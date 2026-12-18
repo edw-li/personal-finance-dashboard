@@ -57,7 +57,7 @@ describe('settings.css — the Spending card', () => {
     expect(select).toContain('max-width: min(16rem, 100%);')
   })
 
-  it('marks a difference by weight, and keeps each figure pair on one line', () => {
+  it('marks a difference by weight and prevents each amount from wrapping', () => {
     expect(declarationsFor(section, '.connections-compare-differs')).toContain('font-weight: 600;')
     expect(declarationsFor(section, '.connections-compare-table .num')).toContain('white-space: nowrap;')
   })

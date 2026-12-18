@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { ArrowDown, CircleAlert, Plus, RefreshCw } from 'lucide-react'
 import { Link } from 'react-router-dom'
 import { describeError } from '../api/client'
 import {
@@ -9,12 +10,16 @@ import {
 } from '../api/connections'
 import { fetchHousehold } from '../api/household'
 import { fetchAccounts } from '../api/netWorth'
+import type { SpendingFeedOverview } from '../api/spendingFeed'
 import { setSnapshot } from '../api/snapshotCache'
 import InfoHint from '../components/InfoHint'
 import RowActions from '../components/RowActions'
 import BusyButton from '../components/feedback/BusyButton'
+import { flashElement } from '../components/feedback/reveal'
 import { useLatest } from '../components/reorder/useLatest'
 import AddLoginDialog from '../components/settings/connections/AddLoginDialog'
+import ConnectionsSummary from '../components/settings/connections/ConnectionsSummary'
+import SectionHeading from '../components/settings/connections/SectionHeading'
 import CoverageTable from '../components/settings/connections/CoverageTable'
 import LoginsTable from '../components/settings/connections/LoginsTable'
 import { usePendingSignIn } from '../components/settings/connections/pendingSignIn'
@@ -24,7 +29,7 @@ import RecordingSwitch, { type RecordingSetting } from '../components/settings/c
 import { takeReturning } from '../components/settings/connections/returning'
 import SpendingCard from '../components/settings/connections/spending/SpendingCard'
 import { useLinking } from '../components/settings/connections/useLinking'
-import { asSentence, failureWords, headSentence, syncResult } from '../components/settings/connections/words'
+import { asSentence, failureWords, syncResult } from '../components/settings/connections/words'
 import { FeedBanner } from '../components/shell/Feed'
 import { CONNECTIONS_ATTENTION_SNAPSHOT } from '../components/shell/navTasks'
 import PageFrame from '../components/shell/PageFrame'
@@ -49,15 +54,17 @@ function withAccount(overview: ConnectionsOverviewOut, saved: ConnectionAccountO
 }
 
 // The Recording card's two switches (spec §11.5; spending-from-transactions spec §10.6), in order.
-const RECORDING_SWITCHES: { setting: RecordingSetting; label: string; note: string }[] = [
+const RECORDING_SWITCHES: { setting: RecordingSetting; day: string; label: string; note: string }[] = [
   {
     setting: 'auto_record',
-    label: 'Record each month’s balances on the 1st',
+    day: '1st',
+    label: 'Record each month’s balances',
     note: 'The dashboard fills in what it read and carries the rest forward. You still review and confirm the month. It never changes a month you have typed in or closed.',
   },
   {
     setting: 'auto_record_spending',
-    label: 'Record each month’s spending on the 5th',
+    day: '5th',
+    label: 'Record each month’s spending',
     note: 'On the 5th the dashboard fills in last month’s spending and take-home from your transactions. You still confirm the month. It never changes a month you have typed in or closed.',
   },
 ]
@@ -89,6 +96,7 @@ function keepSavedSwitches(
  */
 export default function ConnectionsPage() {
   const [overview, setOverview] = useState<ConnectionsOverviewOut | null>(null)
+  const [spending, setSpending] = useState<SpendingFeedOverview | null>()
   const [accounts, setAccounts] = useState<AccountOut[]>([])
   const [people, setPeople] = useState<PersonOut[]>([])
   const [loadError, setLoadError] = useState<string | null>(null)
@@ -216,15 +224,25 @@ export default function ConnectionsPage() {
       onChanged={reload}
     />
   )
+  const logins = overview?.connections ?? []
+  // Accounts no longer returned by their institution retain their last reading and controls below.
+  const linked = logins.reduce((total, login) => total + login.accounts.filter((account) => !account.is_gone).length, 0)
+  // A read or recording failure can also produce a notice. Use login status for this shortcut,
+  // never infer an institution from the server's prose or a non-unique name.
+  const reconnects = logins.filter((login) => login.status === 'needs_reconnect')
   const loginsTitle = (
-    <h2 className="eyebrow" id="connections-logins-title">
-      Logins
-      <InfoHint text="Reads each linked account's balance once a day through Plaid (banks and cards) and SnapTrade (brokerages), and records the 1st's balances for you to review. Bank passwords go into the providers' own windows; the dashboard never sees them." />
-    </h2>
+    <div className="connections-heading">
+      <h2 className="eyebrow" id="connections-logins-title">
+        Logins
+        <InfoHint text="Reads each linked account's balance once a day through Plaid (banks and cards) and SnapTrade (brokerages), and records the 1st's balances for you to review. Bank passwords go into the providers' own windows; the dashboard never sees them." />
+      </h2>
+      <span className="connections-count">{logins.length}</span>
+      <span className="connections-linked">{linked} linked account{linked === 1 ? '' : 's'}</span>
+    </div>
   )
 
   return (
-    <div className="page connections-page refined-page">
+    <div className="page connections-page refined-page" id="connections-top" tabIndex={-1}>
       <PageFrame
         title="Connections"
         // The page's actions sit in the title row, as every page's do. They need the overview (what is
@@ -233,7 +251,7 @@ export default function ConnectionsPage() {
           overview !== null && !nothingConfigured ? (
             <>
               <BusyButton type="button" className="button button-primary" busy={syncing} onClick={readNow}>
-                Read balances now
+                <RefreshCw size={15} aria-hidden="true" /> Read balances now
               </BusyButton>
               <BusyButton
                 ref={addRef}
@@ -245,7 +263,7 @@ export default function ConnectionsPage() {
                 inert={(linkBusy && linking.linking !== 'add') || (pending !== null && linking.linking !== 'add')}
                 onClick={() => setAdding(true)}
               >
-                Add a login
+                <Plus size={15} aria-hidden="true" /> Add a login
               </BusyButton>
               {providers?.snaptrade.configured && (
                 <RowActions name="Connections" locked={linkBusy} busy={linking.linking === 'reconcile'}>
@@ -257,11 +275,9 @@ export default function ConnectionsPage() {
             </>
           ) : undefined
         }
-        // The one sentence that says where everything stands (§11.1), under the title on every scroll
-        // position's first screen.
         subheader={
           overview !== null && !nothingConfigured ? (
-            <p className="connections-sentence">{headSentence(overview)}</p>
+            <ConnectionsSummary overview={overview} spending={spending} />
           ) : undefined
         }
         resource={{
@@ -285,12 +301,25 @@ export default function ConnectionsPage() {
             {/* What the sidebar's count is counting, said first and in words: Data health's own list. */}
             {overview.attention.length > 0 && (
               <section className="card span-12 connections-attention" aria-labelledby="connections-attention-title">
-                <h2 className="eyebrow" id="connections-attention-title">Needs attention</h2>
+                <h2 className="eyebrow" id="connections-attention-title">
+                  <CircleAlert size={17} aria-hidden="true" /> Needs attention
+                </h2>
                 <ul>
-                  {overview.attention.map((sentence) => (
-                    <li key={sentence}>{asSentence(sentence)}</li>
+                  {overview.attention.map((sentence, index) => (
+                    <li key={index}>{asSentence(sentence)}</li>
                   ))}
                 </ul>
+                {reconnects.length > 0 && (
+                  <a
+                    href={`#connection-login-${reconnects[0].id}`}
+                    onClick={(event) => {
+                      if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return
+                      flashElement(document.getElementById(event.currentTarget.hash.slice(1)))
+                    }}
+                  >
+                    {reconnects.length === 1 ? 'Find login' : 'Find first sign-in'} <ArrowDown size={14} aria-hidden="true" />
+                  </a>
+                )}
               </section>
             )}
             {nothingConfigured && (
@@ -343,26 +372,30 @@ export default function ConnectionsPage() {
                 <CoverageTable overview={overview} accounts={accounts} onChanged={reload} />
                 <SpendingCard
                   people={people}
+                  onSummary={setSpending}
                   refreshKey={overviewReads}
                   // A card write can move what needs the reader (attention): the page's list and the
                   // sidebar's count follow. The card stays mounted, its disclosures as they were.
                   onChanged={() => void readOverview(false)}
                 />
-                <section className="card span-12" id="recording" aria-labelledby="connections-recording-title">
-                  <h2 className="eyebrow" id="connections-recording-title">Recording</h2>
-                  {RECORDING_SWITCHES.map((recording) => (
-                    <RecordingSwitch
-                      key={recording.setting}
-                      setting={recording.setting}
-                      value={overview[recording.setting]}
-                      label={recording.label}
-                      note={recording.note}
-                      onSaved={(value) => {
-                        recordSaved.current = { ...recordSaved.current, [recording.setting]: { through: seqRef.current, value } }
-                        setOverview((current) => (current === null ? current : { ...current, [recording.setting]: value }))
-                      }}
-                    />
-                  ))}
+                <section className="card span-12" id="recording" tabIndex={-1} aria-labelledby="connections-recording-title">
+                  <SectionHeading id="connections-recording-title" title="Recording" />
+                  <div className="connections-schedules">
+                    {RECORDING_SWITCHES.map((recording) => (
+                      <RecordingSwitch
+                        key={recording.setting}
+                        setting={recording.setting}
+                        day={recording.day}
+                        value={overview[recording.setting]}
+                        label={recording.label}
+                        note={recording.note}
+                        onSaved={(value) => {
+                          recordSaved.current = { ...recordSaved.current, [recording.setting]: { through: seqRef.current, value } }
+                          setOverview((current) => (current === null ? current : { ...current, [recording.setting]: value }))
+                        }}
+                      />
+                    ))}
+                  </div>
                   <RecentReads runs={overview.runs} />
                 </section>
                 <AddLoginDialog

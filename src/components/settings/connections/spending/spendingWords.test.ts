@@ -216,10 +216,10 @@ describe('the comparison (§10.5)', () => {
   })
 
   it('writes a cell as entered over from transactions, a dash for a missing side', () => {
-    expect(compareCell('640.00', '612.40')).toBe('$640.00 / $612.40')
-    expect(compareCell(null, '612.40')).toBe('— / $612.40')
-    expect(compareCell('640.00', null)).toBe('$640.00 / —')
-    expect(compareCell('-12.00', '0.00')).toBe('-$12.00 / $0.00')
+    expect(compareCell('640.00', '612.40')).toEqual(['$640.00', '$612.40'])
+    expect(compareCell(null, '612.40')).toEqual(['—', '$612.40'])
+    expect(compareCell('640.00', null)).toEqual(['$640.00', '—'])
+    expect(compareCell('-12.00', '0.00')).toEqual(['-$12.00', '$0.00'])
   })
 
   it('marks a difference of more than a dollar, in cents, never at a dollar exactly', () => {

@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { Tags } from 'lucide-react'
 import { Link } from 'react-router-dom'
 import { describeError } from '../../../../api/client'
 import { fetchCategories } from '../../../../api/spending'
@@ -10,6 +11,7 @@ import {
 } from '../../../../api/spendingFeed'
 import type { CategoryOut, PersonOut } from '../../../../types/api'
 import Feed from '../../../shell/Feed'
+import SectionHeading from '../SectionHeading'
 import CategoryMapList from './CategoryMapList'
 import CompareTable from './CompareTable'
 import CountsTable from './CountsTable'
@@ -37,11 +39,14 @@ export default function SpendingCard({
   people,
   refreshKey,
   onChanged,
+  onSummary,
 }: {
   people: PersonOut[]
   refreshKey: number
   /** After each of the card's own writes: the page reads what needs the reader again. */
   onChanged?: () => void
+  /** Share this card's accepted read with the page header. A failed read must not imply zero work. */
+  onSummary?: (card: SpendingFeedOverview | null) => void
 }) {
   const [data, setData] = useState<Loaded | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -60,10 +65,13 @@ export default function SpendingCard({
       .then(([card, categories]) => {
         if (seq !== seqRef.current) return
         setData({ card, categories })
+        onSummary?.(card)
         setError(null)
       })
       .catch((err: unknown) => {
-        if (seq === seqRef.current) setError(describeError(err, 'the spending settings'))
+        if (seq !== seqRef.current) return
+        onSummary?.(null)
+        setError(describeError(err, 'the spending settings'))
       })
       .finally(() => {
         if (seq === seqRef.current) setBusy(false)
@@ -121,8 +129,8 @@ export default function SpendingCard({
   }
 
   return (
-    <section className="card span-12 connections-spending" id="spending" aria-labelledby="connections-spending-title">
-      <h2 className="eyebrow" id="connections-spending-title">Spending</h2>
+    <section className="card span-12 connections-spending" id="spending" tabIndex={-1} aria-labelledby="connections-spending-title">
+      <SectionHeading id="connections-spending-title" title="Spending" />
       <Feed
         data={data}
         error={error}
@@ -140,12 +148,12 @@ export default function SpendingCard({
           return (
             <div className="connections-spending-body">
               <p className="settings-note connections-spending-head">
-                {headSentence(card)}
+                <span>{headSentence(card)}</span>{unplaced !== null && ' '}
                 {unplaced !== null && (
-                  <>
-                    {' '}
-                    {unplaced} <Link to={place.to}>{place.text}</Link>
-                  </>
+                  <span className="connections-unplaced">
+                    <Tags size={17} aria-hidden="true" />
+                    <strong>{unplaced}</strong> <Link to={place.to}>{place.text}</Link>
+                  </span>
                 )}
               </p>
               <CountsTable accounts={card.accounts} feeds={card.feeds} onSaved={withAccount} />

@@ -2,7 +2,7 @@ import { useId, useRef, useState } from 'react'
 import { errorDetail } from '../../../../api/client'
 import { putSpendingAccount, type SpendingFeed, type SpendingFeedAccount } from '../../../../api/spendingFeed'
 import { useLatest } from '../../../reorder/useLatest'
-import { accountName, readWords, sameAccountWords, typeWords } from './spendingWords'
+import { accountLabel, accountName, readWords, sameAccountWords, typeWords } from './spendingWords'
 import { useLatestSave } from './useLatestSave'
 
 /** The accounts in their logins' order, one group per login, each with its login's feed. */
@@ -95,16 +95,22 @@ export default function CountsTable({
               const shown = saves.shown(key)
               const refusal = refusals[id] ?? null
               const name = accountName(account)
+              const identity = (
+                <span className="connections-spending-account">
+                  <span>{account.institution_name}<span className="visually-hidden"> · </span></span>
+                  {accountLabel(account)}
+                </span>
+              )
               const double = sameAccountWords(account)
               return (
                 <tr key={id} data-spending-account={id}>
                   <td className="col-identity">
                     {double === null ? (
-                      name
+                      identity
                     ) : (
                       // The cell stays a table cell: its two lines stack inside (the logins table's grammar).
                       <div className="connections-account-stack">
-                        <span>{name}</span>
+                        {identity}
                         <span className="settings-note">{double}</span>
                       </div>
                     )}
@@ -112,22 +118,25 @@ export default function CountsTable({
                   <td>{typeWords(account)}</td>
                   <td>
                     <span className="connections-fills">
-                      <input
-                        type="checkbox"
-                        aria-label={`${name} counts as spending`}
-                        checked={shown ?? account.counts}
-                        // Never disabled: a save in flight keeps the box under the caret, and a press
-                        // made meanwhile waits its turn.
-                        aria-busy={shown !== undefined || undefined}
-                        aria-invalid={refusal !== null || undefined}
-                        aria-describedby={refusal !== null ? `${refusalId}-${id}` : undefined}
-                        onChange={(event) => {
-                          // A new choice reads the account from the card again, unless a save is
-                          // still out, whose answer then sets it anew before the choice goes.
-                          answered.current.delete(id)
-                          saves.choose(key, event.target.checked, send(id), event.target.checked === account.counts)
-                        }}
-                      />
+                      <label className="connections-count-label">
+                        <span className="connections-phone-label">Counts as spending</span>
+                        <input
+                          type="checkbox"
+                          aria-label={`${name} counts as spending`}
+                          checked={shown ?? account.counts}
+                          // Never disabled: a save in flight keeps the box under the caret, and a press
+                          // made meanwhile waits its turn.
+                          aria-busy={shown !== undefined || undefined}
+                          aria-invalid={refusal !== null || undefined}
+                          aria-describedby={refusal !== null ? `${refusalId}-${id}` : undefined}
+                          onChange={(event) => {
+                            // A new choice reads the account from the card again, unless a save is
+                            // still out, whose answer then sets it anew before the choice goes.
+                            answered.current.delete(id)
+                            saves.choose(key, event.target.checked, send(id), event.target.checked === account.counts)
+                          }}
+                        />
+                      </label>
                       {refusal !== null && (
                         <span id={`${refusalId}-${id}`} role="alert" className="save-status save-status-error">
                           {refusal}
