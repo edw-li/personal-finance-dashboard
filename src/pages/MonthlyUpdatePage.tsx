@@ -2393,7 +2393,8 @@ function MonthlyUpdateWizard() {
                                       )}
                                       {/* Outside the label, so the box's name stays exactly the
                                           account's. A mark reads short on screen and whole to a
-                                          screen reader; a note reads the same to both. */}
+                                          screen reader; a note reads the same to both, alone or
+                                          after the mark of a read figure it is about. */}
                                       {mark !== null && (
                                         <span
                                           id={markId}
@@ -2402,7 +2403,15 @@ function MonthlyUpdateWizard() {
                                           {mark.kind === 'mark' ? (
                                             <>
                                               <span aria-hidden="true">{mark.text}</span>
-                                              <span className="visually-hidden">{` ${mark.description}`}</span>
+                                              <span className="visually-hidden">
+                                                {` ${mark.description}${mark.note === undefined ? '' : '.'}`}
+                                              </span>
+                                              {mark.note !== undefined && (
+                                                <>
+                                                  <span aria-hidden="true">{' ·'}</span>{' '}
+                                                  <span className="entry-source-note">{mark.note}</span>
+                                                </>
+                                              )}
                                             </>
                                           ) : (
                                             mark.text

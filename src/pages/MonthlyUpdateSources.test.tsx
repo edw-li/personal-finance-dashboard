@@ -480,6 +480,26 @@ describe('the source marks (spec §12.2)', () => {
     expect(screen.getByRole('textbox', { name: 'Example Savings', description: 'No reading yet from Example Brokerage' })).toBeTruthy()
   })
 
+  it('says a read row’s note beside its mark: it is about the figure in the box', async () => {
+    const said = 'Example Bank holds fewer shares than your unsold ESPP lots; check the lots on the ESPP page and mark any you sold'
+    vi.mocked(getMonthProposal).mockResolvedValue(proposal({
+      rows: ROWS.map((entry) => (entry.account_id === 1 ? { ...entry, note: said } : entry)),
+    }))
+    renderPage()
+    await waitFor(() => expect(amount('Example Checking')).toBe('1234.56'))
+    const cell = box('Example Checking').closest('tr')!.querySelector('.entry-account-name') as HTMLElement
+    expect(within(cell).getByText('Read Aug 1')).toBeTruthy()
+    expect(within(cell).getByText(said).className).toBe('entry-source-note')
+    // The box is described by both, the mark in full and then the note.
+    expect(screen.getByRole('textbox', {
+      name: 'Example Checking', description: `Read from Example Bank on Aug 1. ${said}`,
+    })).toBeTruthy()
+    // Typed over, the figure is the reader's: the mark goes and the note stands alone.
+    fireEvent.change(box('Example Checking'), { target: { value: '1300' } })
+    expect(within(cell).queryByText('Read Aug 1')).toBeNull()
+    expect(screen.getByRole('textbox', { name: 'Example Checking', description: said })).toBeTruthy()
+  })
+
   it('takes a mark away the moment the amount changes, and gives it back for the same amount', async () => {
     renderPage()
     await waitFor(() => expect(amount('Example Checking')).toBe('1234.56'))

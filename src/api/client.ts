@@ -134,7 +134,9 @@ const MUTATION_FAMILIES: [prefix: string, families: string[]][] = [
   // the paycheck, the ESPP contribution, the tax estimate, the projection and the calendar.
   ['/paycheck', ['paycheck', 'comp', 'espp', 'taxes', 'projection', 'calendar', 'overview']],
   ['/comp', ['paycheck', 'comp', 'espp', 'taxes', 'projection', 'calendar', 'overview']],
-  ['/espp', ['paycheck', 'comp', 'espp', 'taxes', 'projection', 'calendar', 'overview']],
+  // A lot added or marked sold also moves a split by ESPP shares (account connections spec §8.5)
+  // and what the Connections page says needs the reader, which the sidebar counts.
+  ['/espp', ['paycheck', 'comp', 'espp', 'taxes', 'projection', 'calendar', 'overview', 'connections']],
   ['/limits', ['paycheck', 'comp', 'espp', 'taxes', 'projection', 'calendar', 'overview']],
   // Preferences (2026-09-03 data-lifecycle spec §10): the shell caches its prefs GET under
   // shell:prefs; a PATCH must not cost every page its instant paint.

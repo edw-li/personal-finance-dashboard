@@ -64,11 +64,13 @@ export function untouchedFills(
 }
 
 export type SourceMark =
-  | { kind: 'mark'; text: string; description: string }
+  | { kind: 'mark'; text: string; description: string; note?: string }
   | { kind: 'note'; text: string }
 
 /** The quiet mark beside an account's name (spec §12.2), shown only while the box holds the
- *  proposal's value; else the row's note, if it has one. */
+ *  proposal's value; else the row's note, if it has one. A read row's note is about the very
+ *  figure in the box (lots the account cannot cover, spec §8.5), so it is said beside the mark
+ *  instead of waiting for the figure to be changed. */
 export function sourceMark(row: ProposalRow | undefined, box: string): SourceMark | null {
   if (row === undefined) return null
   if (marked(row) && sameCents(box, row.value)) {
@@ -79,6 +81,7 @@ export function sourceMark(row: ProposalRow | undefined, box: string): SourceMar
         kind: 'mark',
         text: day === null ? 'Read' : `Read ${day}`,
         description: `Read${from}${day === null ? '' : ` on ${day}`}`,
+        ...(row.note === null || row.note === '' ? {} : { note: row.note }),
       }
     }
     if (row.source === 'estimated') {

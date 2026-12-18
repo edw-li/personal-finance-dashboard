@@ -8,7 +8,7 @@ import {
 } from '../../../api/connections'
 import Dialog from '../../dialog/Dialog'
 import BusyButton from '../../feedback/BusyButton'
-import { SPLIT_KINDS, splitRefusal, type SplitRow as Row } from './split'
+import { SPLIT_KINDS, isShareSplit, splitRefusal, type SplitRow as Row } from './split'
 import type { AccountOut } from '../../../types/api'
 import type { TargetGroup } from './targets'
 
@@ -36,7 +36,10 @@ export default function SplitDialog({
   onSaved: (saved: ConnectionAccountOut) => void
 }) {
   const seed = (): Row[] => {
-    const stored = external.mapping.mode === 'split' ? external.mapping.members : []
+    // A split by ESPP shares opens this dialog on two empty rows: its kinds are not in this list, and
+    // saving its members back from here would turn an exact reading into an estimate by accident.
+    const { mode, members } = external.mapping
+    const stored = mode === 'split' && !isShareSplit(members) ? members : []
     const offered = new Set(targets.flatMap((group) => group.accounts.map((account) => account.id)))
     // A stored member the list no longer offers is shown as what it is — a row to choose again — and
     // never kept as a hidden id the select cannot show.

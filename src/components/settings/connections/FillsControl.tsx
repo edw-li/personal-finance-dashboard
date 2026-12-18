@@ -4,36 +4,46 @@ import {
   putAccountMapping,
   type AccountMappingIn,
   type ConnectionAccountOut,
+  type ConnectionProvider,
 } from '../../../api/connections'
 import type { AccountOut } from '../../../types/api'
 import BusyButton from '../../feedback/BusyButton'
 import { useConfirm } from '../../feedback/confirm'
 import { useLatest } from '../../reorder/useLatest'
+import SharesDialog from './SharesDialog'
 import SplitDialog from './SplitDialog'
-import { splitKindLabel } from './split'
+import { isShareSplit, splitKindLabel } from './split'
 import type { TargetGroup } from './targets'
 
 /** The select's value for a stored mapping. */
 function valueOf(mapping: ConnectionAccountOut['mapping']): string {
   if (mapping.mode === 'direct' && mapping.account_id !== null) return String(mapping.account_id)
   if (mapping.mode === 'direct') return 'unmapped'
+  if (mapping.mode === 'split' && isShareSplit(mapping.members)) return 'shares'
   return mapping.mode
 }
 
 /**
  * "Fills" (2026-12-17 account connections spec §11.2): which dashboard account an external account
- * fills — nothing yet, ignored, one account, or a split. Saved on change, one save at a time with the
+ * fills — nothing yet, ignored, one account, a split across accounts by contribution source, or (for a
+ * brokerage account) a split by ESPP shares. Saved on change, one save at a time with the
  * latest choice winning. A refusal is the server's own sentence, said beside the control and tied to
  * it, and the control goes back to the last value the server accepted.
  */
 export default function FillsControl({
   external,
+  provider,
+  employerTicker,
   directTargets,
   splitTargets,
   accountsById,
   onSaved,
 }: {
   external: ConnectionAccountOut
+  /** The login's provider: only a brokerage login reports the share count a split by ESPP shares needs. */
+  provider: ConnectionProvider
+  /** The ESPP ticker from Settings, or null when it is not set. */
+  employerTicker: string | null
   directTargets: TargetGroup[]
   splitTargets: TargetGroup[]
   accountsById: ReadonlyMap<number, AccountOut>
@@ -44,6 +54,7 @@ export default function FillsControl({
   const [pendingInvert, setPendingInvert] = useState<boolean | null>(null)
   const [refusal, setRefusal] = useState<string | null>(null)
   const [splitOpen, setSplitOpen] = useState(false)
+  const [sharesOpen, setSharesOpen] = useState(false)
   const selectRef = useRef<HTMLSelectElement>(null)
   const refusalId = useId()
   const ask = useConfirm()
@@ -57,6 +68,7 @@ export default function FillsControl({
   const latestStored = useLatest(stored)
   const busy = shown !== null || pendingInvert !== null
   const name = `${external.name}${external.mask ? ` ··${external.mask}` : ''}`
+  const storedShares = stored === 'shares'
 
   const save = (body: AccountMappingIn): Promise<ConnectionAccountOut | null> => {
     setRefusal(null)
@@ -96,6 +108,10 @@ export default function FillsControl({
       setSplitOpen(true)
       return
     }
+    if (value === 'shares') {
+      setSharesOpen(true)
+      return
+    }
     // One account in place of a stored split drops every member: asked first, beside the select. A no
     // puts the select back on the split.
     if (mapping.mode === 'split' && !inFlight.current && selectRef.current !== null) {
@@ -104,7 +120,9 @@ export default function FillsControl({
       setShown(value)
       void ask({
         anchor,
-        title: `Replace the split across ${mapping.members.length} accounts?`,
+        title: storedShares
+          ? 'Replace the split by ESPP shares?'
+          : `Replace the split across ${mapping.members.length} accounts?`,
         body: 'Its accounts stop being filled from this one.',
         confirmLabel: 'Replace the split',
       }).then((replace) => {
@@ -173,8 +191,13 @@ export default function FillsControl({
           </optgroup>
         ))}
         <option value="split">
-          {mapping.mode === 'split' ? `Split across ${mapping.members.length} accounts` : 'Split across accounts…'}
+          {stored === 'split' ? `Split across ${mapping.members.length} accounts` : 'Split across accounts…'}
         </option>
+        {/* Only a brokerage login reports the share count; a stored share split is always shown, so the
+            select never claims a mapping the server does not hold. */}
+        {(provider === 'snaptrade' || storedShares) && (
+          <option value="shares">{storedShares ? 'Split by ESPP shares' : 'Split by ESPP shares…'}</option>
+        )}
       </select>
       {mapping.mode === 'split' && (
         <BusyButton
@@ -183,7 +206,7 @@ export default function FillsControl({
           aria-haspopup="dialog"
           aria-label={`Edit split for ${name}`}
           inert={busy}
-          onClick={() => setSplitOpen(true)}
+          onClick={() => (storedShares ? setSharesOpen(true) : setSplitOpen(true))}
         >
           Edit split…
         </BusyButton>
@@ -221,6 +244,16 @@ export default function FillsControl({
         accountsById={accountsById}
         returnTo={selectRef}
         onClose={() => setSplitOpen(false)}
+        onSaved={onSaved}
+      />
+      <SharesDialog
+        open={sharesOpen}
+        external={external}
+        targets={splitTargets}
+        accountsById={accountsById}
+        employerTicker={employerTicker}
+        returnTo={selectRef}
+        onClose={() => setSharesOpen(false)}
         onSaved={onSaved}
       />
     </div>

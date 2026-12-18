@@ -239,6 +239,19 @@ describe('api — snapshot invalidation', () => {
     expect(getSnapshot('taxes:years')).toBe(1)
   })
 
+  // Account connections spec §8.5: a lot added or marked sold moves a split by ESPP shares and
+  // what the Connections page says needs the reader, so the sidebar's count is read again.
+  it('a write to an ESPP lot drops the connections family with the pay and equity ones', async () => {
+    setSnapshot('connections:attention', { count: 1 })
+    setSnapshot('espp:lots', 1)
+    setSnapshot('net-worth:monthly:all', 1)
+    mockFetchOk()
+    await api('/espp/lots/3', { method: 'PUT', body: '{}' })
+    expect(getSnapshot('connections:attention')).toBeUndefined()
+    expect(getSnapshot('espp:lots')).toBeUndefined()
+    expect(getSnapshot('net-worth:monthly:all')).toBe(1)
+  })
+
   // spending-from-transactions spec §9.8: a placement changes no stored figure, so the other
   // pages keep their instant paint; the rest of /connections is still an unknown path. It can
   // move what needs the reader (an account switched off, the last row placed), so the sidebar's

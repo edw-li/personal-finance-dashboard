@@ -206,6 +206,7 @@ export default function ConnectionsPage() {
       people={people}
       accounts={accounts}
       coverage={current.coverage}
+      employerTicker={current.employer_ticker}
       busyLogin={typeof linking.linking === 'number' ? linking.linking : null}
       onReconnect={linking.reconnect}
       onAccountSaved={(saved) => {

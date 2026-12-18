@@ -52,6 +52,7 @@ export function external(id: number, overrides: Partial<ConnectionAccountOut> = 
     last_balance: '1500.25',
     last_balance_at: '2027-01-01T14:00:03+00:00',
     mapping: { mode: 'unmapped', account_id: null, invert_sign: false, members: [] },
+    shares: null,
     ...overrides,
   }
 }
@@ -89,6 +90,7 @@ export function overview(overrides: Partial<ConnectionsOverviewOut> = {}): Conne
     next_run_at: null,
     scheduler_running: true,
     attention: [],
+    employer_ticker: null,
     ...overrides,
   }
 }

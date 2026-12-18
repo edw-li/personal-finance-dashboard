@@ -402,3 +402,256 @@ describe('Split across accounts (§11.2)', () => {
     expect(names).toEqual(['Choose an account', 'Rainy Day Savings', 'Plan Traditional', 'Plan Match', 'Example Brokerage', 'Example Loan'])
   })
 })
+
+// Split by ESPP shares: one brokerage stock-plan account filling the ESPP row and the row that holds
+// everything else, by the server's count of the unsold lots. Invented ticker and figures.
+describe('Split by ESPP shares', () => {
+  const SHARES = {
+    symbol: 'ACME', read_on: '2027-01-01', units: '1400', price: '61.20', lot_units: '250', espp_units: '250',
+    espp_value: '15300.00', rest_value: '74700.00', short: false,
+  }
+  const stock = external(11, {
+    name: 'Example Stock Plan', mask: null, kind: 'investment', subtype: 'brokerage', last_balance: '90000.00', shares: SHARES,
+  })
+  const shareMembers = [{ account_id: 21, kind: 'espp' as const }, { account_id: 13, kind: 'rest' as const }]
+  const shareSplit = (invert = false) => ({ mode: 'split' as const, account_id: null, invert_sign: invert, members: shareMembers })
+  /** A bank login and a brokerage login, the brokerage's stock-plan account as given. */
+  const brokerage = (account = stock, extra: Partial<ReturnType<typeof overview>> = {}) =>
+    overview({
+      connections: [
+        login({ accounts: [external(7)] }),
+        login({ id: 2, provider: 'snaptrade', institution_name: 'Example Brokerage', accounts: [account] }),
+      ],
+      employer_ticker: 'ACME',
+      ...extra,
+    })
+  const openShares = async () => {
+    fireEvent.change(await fills('Example Stock Plan'), { target: { value: 'shares' } })
+    return screen.findByRole('dialog', { name: 'Split by ESPP shares' })
+  }
+  const choose = (dialog: HTMLElement, espp: string, rest: string) => {
+    fireEvent.change(within(dialog).getByLabelText('ESPP shares go to'), { target: { value: espp } })
+    fireEvent.change(within(dialog).getByLabelText('Everything else goes to'), { target: { value: rest } })
+  }
+
+  it('is offered for a brokerage account and not for a bank account', async () => {
+    vi.mocked(fetchConnections).mockResolvedValue(brokerage())
+    mount()
+    const stockOptions = [...(await fills('Example Stock Plan')).options].map((option) => option.textContent)
+    expect(stockOptions.slice(-2)).toEqual(['Split across accounts…', 'Split by ESPP shares…'])
+    const bankOptions = [...(await fills('Everyday Checking ··1234')).options].map((option) => option.textContent)
+    expect(bankOptions).not.toContain('Split by ESPP shares…')
+    expect(bankOptions.at(-1)).toBe('Split across accounts…')
+  })
+
+  it('is offered and selected for a stored share split whatever the provider, and says what it holds', async () => {
+    vi.mocked(fetchConnections).mockResolvedValue(overview({
+      connections: [login({ accounts: [external(7), { ...stock, mapping: shareSplit() }] })],
+      employer_ticker: 'ACME',
+    }))
+    mount()
+    const select = await fills('Example Stock Plan')
+    expect(select.value).toBe('shares')
+    expect(select.selectedOptions[0].textContent).toBe('Split by ESPP shares')
+    const names = [...select.options].map((option) => option.textContent)
+    expect(names).toContain('Split across accounts…')
+    expect(names.some((name) => /Split across 2 accounts/.test(name ?? ''))).toBe(false)
+    expect(screen.getByText('Example Brokerage (ESPP shares), Rainy Day Savings (Everything else)')).toBeTruthy()
+  })
+
+  it('opens its own dialog, not the 401(k) one, and the select stays on what is stored', async () => {
+    vi.mocked(fetchConnections).mockResolvedValue(brokerage())
+    mount()
+    const dialog = await openShares()
+    expect(within(dialog).queryByLabelText('Dashboard account, row 1')).toBeNull()
+    expect(within(dialog).getByText(/^One total is read from Example Stock Plan\. Each month the dashboard counts your unsold ESPP lots/)).toBeTruthy()
+    expect((within(dialog).getByLabelText('ESPP shares go to') as HTMLSelectElement).value).toBe('')
+    expect((within(dialog).getByLabelText('Everything else goes to') as HTMLSelectElement).value).toBe('')
+    const options = [...(within(dialog).getByLabelText('ESPP shares go to') as HTMLSelectElement).options].map((o) => o.textContent)
+    expect(options).toEqual([
+      'Choose an account', 'Everyday Checking', 'Rainy Day Savings', 'Plan Traditional', 'Plan Match', 'Example Brokerage', 'Example Loan',
+    ])
+    expect((await fills('Example Stock Plan')).value).toBe('unmapped')
+  })
+
+  it('sends the two members with the stored sign and closes', async () => {
+    const directed = { ...stock, mapping: { mode: 'direct' as const, account_id: 21, invert_sign: true, members: [] } }
+    vi.mocked(fetchConnections).mockResolvedValue(brokerage(directed))
+    const saved = { ...stock, mapping: shareSplit(true) }
+    vi.mocked(putAccountMapping).mockResolvedValue(saved)
+    mount()
+    const dialog = await openShares()
+    vi.mocked(fetchConnections).mockResolvedValue(brokerage(saved))
+    choose(dialog, '21', '13')
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Save split' }))
+    await waitFor(() => expect(putAccountMapping).toHaveBeenCalledWith(11, {
+      mode: 'split',
+      invert_sign: true,
+      members: [{ account_id: 21, kind: 'espp' }, { account_id: 13, kind: 'rest' }],
+    }))
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Split by ESPP shares' })).toBeNull())
+    await waitFor(async () => expect((await fills('Example Stock Plan')).value).toBe('shares'))
+  })
+
+  it('refuses a missing account and the same account twice before sending', async () => {
+    vi.mocked(fetchConnections).mockResolvedValue(brokerage())
+    mount()
+    const dialog = await openShares()
+    const save = within(dialog).getByRole('button', { name: 'Save split' })
+    fireEvent.click(save)
+    expect(await within(dialog).findByText('Choose an account for the ESPP shares.')).toBeTruthy()
+    fireEvent.change(within(dialog).getByLabelText('ESPP shares go to'), { target: { value: '21' } })
+    fireEvent.click(save)
+    expect(await within(dialog).findByText('Choose an account for everything else.')).toBeTruthy()
+    fireEvent.change(within(dialog).getByLabelText('Everything else goes to'), { target: { value: '21' } })
+    fireEvent.click(save)
+    expect(await within(dialog).findByText('The two accounts must be different.')).toBeTruthy()
+    expect(within(dialog).getByRole('alert').textContent).toBe('The two accounts must be different.')
+    expect(putAccountMapping).not.toHaveBeenCalled()
+  })
+
+  it('shows a server refusal as its own sentence and stays open', async () => {
+    vi.mocked(fetchConnections).mockResolvedValue(brokerage())
+    vi.mocked(putAccountMapping).mockRejectedValue(
+      new ApiError('Only a brokerage login reports its shares: Example Stock Plan cannot be split by ESPP shares.', 422),
+    )
+    mount()
+    const dialog = await openShares()
+    choose(dialog, '21', '13')
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Save split' }))
+    expect(await within(dialog).findByText(
+      'Only a brokerage login reports its shares: Example Stock Plan cannot be split by ESPP shares.',
+    )).toBeTruthy()
+    expect(screen.getByRole('dialog', { name: 'Split by ESPP shares' })).toBeTruthy()
+  })
+
+  it('shows the last reading’s arithmetic as the server sent it', async () => {
+    vi.mocked(fetchConnections).mockResolvedValue(brokerage())
+    mount()
+    const dialog = await openShares()
+    expect(within(dialog).getByText(
+      'Last read Jan 1, 2027: 1,400 ACME shares at $61.20. Unsold ESPP lots: 250 shares. ESPP account: $15,300.00. Everything else: $74,700.00.',
+    )).toBeTruthy()
+    expect(within(dialog).queryByText(/more shares than this account does/)).toBeNull()
+  })
+
+  it('warns when the lots hold more shares than the account, and links to the ESPP page', async () => {
+    vi.mocked(fetchConnections).mockResolvedValue(brokerage({
+      ...stock,
+      shares: { ...SHARES, units: '200', lot_units: '250', espp_units: '200', espp_value: '12240.00', rest_value: '77760.00', short: true },
+    }))
+    mount()
+    const dialog = await openShares()
+    const warning = within(dialog).getByText(/^Your unsold ESPP lots hold more shares than this account does\./)
+    expect(warning.textContent).toBe(
+      'Your unsold ESPP lots hold more shares than this account does. Check the lots on the ESPP page and mark any you sold; until they match, every share here counts as ESPP.',
+    )
+    expect(within(warning).getByRole('link', { name: 'ESPP page' }).getAttribute('href')).toBe('/espp')
+  })
+
+  it('says no share count has been read yet, and still saves', async () => {
+    vi.mocked(fetchConnections).mockResolvedValue(brokerage({ ...stock, shares: null }))
+    vi.mocked(putAccountMapping).mockResolvedValue({ ...stock, shares: null, mapping: shareSplit() })
+    mount()
+    const dialog = await openShares()
+    expect(within(dialog).getByText(
+      'The last reading of this account came with no share count that can be used. It is read with the balances: choose Read balances now, or wait for the next daily read.',
+    )).toBeTruthy()
+    choose(dialog, '21', '13')
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Save split' }))
+    await waitFor(() => expect(putAccountMapping).toHaveBeenCalledTimes(1))
+  })
+
+  it('asks for the ESPP ticker first, with Save quiet', async () => {
+    vi.mocked(fetchConnections).mockResolvedValue(brokerage(stock, { employer_ticker: null }))
+    mount()
+    const dialog = await openShares()
+    const note = within(dialog).getByText(/^Set the ESPP ticker in/)
+    expect(note.textContent).toBe('Set the ESPP ticker in Settings first: the split counts that stock’s shares.')
+    expect(within(note).getByRole('link', { name: 'Settings' }).getAttribute('href')).toBe('/settings?section=planning#plan-assumptions')
+    choose(dialog, '21', '13')
+    const save = within(dialog).getByRole('button', { name: 'Save split' }) as HTMLButtonElement
+    expect(save.getAttribute('aria-disabled')).toBe('true')
+    expect(save.disabled).toBe(false)
+    fireEvent.click(save)
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(putAccountMapping).not.toHaveBeenCalled()
+    // Choices that could not be saved are nothing to lose: closing asks nothing.
+    fireEvent.keyDown(within(dialog).getByLabelText('ESPP shares go to'), { key: 'Escape' })
+    expect(screen.queryByRole('alertdialog', { name: 'Discard your changes?' })).toBeNull()
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Split by ESPP shares' })).toBeNull())
+  })
+
+  it('asks before throwing away choices that could be saved', async () => {
+    vi.mocked(fetchConnections).mockResolvedValue(brokerage())
+    mount()
+    const dialog = await openShares()
+    choose(dialog, '21', '13')
+    fireEvent.keyDown(within(dialog).getByLabelText('ESPP shares go to'), { key: 'Escape' })
+    expect(screen.getByRole('alertdialog', { name: 'Discard your changes?' })).toBeTruthy()
+  })
+
+  it('opens Edit split on the stored accounts of a share split', async () => {
+    vi.mocked(fetchConnections).mockResolvedValue(brokerage({ ...stock, mapping: shareSplit() }))
+    mount()
+    fireEvent.click(await screen.findByRole('button', { name: 'Edit split for Example Stock Plan' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Split by ESPP shares' })
+    expect((within(dialog).getByLabelText('ESPP shares go to') as HTMLSelectElement).value).toBe('21')
+    expect((within(dialog).getByLabelText('Everything else goes to') as HTMLSelectElement).value).toBe('13')
+    expect(screen.queryByRole('dialog', { name: 'Split across accounts' })).toBeNull()
+  })
+
+  it('says a stored account that is no longer offered needs choosing again, and keeps Save quiet until it is', async () => {
+    // Account 30 is a derived parent now: a split may not name it.
+    vi.mocked(fetchConnections).mockResolvedValue(brokerage({
+      ...stock, mapping: { ...shareSplit(), members: [{ account_id: 30, kind: 'espp' }, { account_id: 13, kind: 'rest' }] },
+    }))
+    mount()
+    fireEvent.click(await screen.findByRole('button', { name: 'Edit split for Example Stock Plan' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Split by ESPP shares' })
+    const espp = within(dialog).getByLabelText('ESPP shares go to') as HTMLSelectElement
+    expect(espp.value).toBe('')
+    expect(within(dialog).getByText('Example Plan, saved here, can no longer be chosen. Choose another account.')).toBeTruthy()
+    const save = within(dialog).getByRole('button', { name: 'Save split' })
+    expect(save.getAttribute('aria-disabled')).toBe('true')
+    fireEvent.click(save)
+    expect(putAccountMapping).not.toHaveBeenCalled()
+    fireEvent.change(espp, { target: { value: '21' } })
+    expect(save.getAttribute('aria-disabled')).toBeNull()
+    expect(within(dialog).queryByText(/can no longer be chosen/)).toBeNull()
+  })
+
+  it('opens the 401(k) dialog on two empty rows from a stored share split', async () => {
+    vi.mocked(fetchConnections).mockResolvedValue(brokerage({ ...stock, mapping: shareSplit() }))
+    mount()
+    fireEvent.change(await fills('Example Stock Plan'), { target: { value: 'split' } })
+    const dialog = await screen.findByRole('dialog', { name: 'Split across accounts' })
+    expect((within(dialog).getByLabelText('Dashboard account, row 1') as HTMLSelectElement).value).toBe('')
+    expect((within(dialog).getByLabelText('Dashboard account, row 2') as HTMLSelectElement).value).toBe('')
+    expect((within(dialog).getByLabelText('What goes in, row 1') as HTMLSelectElement).value).toBe('')
+    expect(within(dialog).queryByLabelText('Dashboard account, row 3')).toBeNull()
+  })
+
+  it('asks before one account replaces a share split, in its own words', async () => {
+    vi.mocked(fetchConnections).mockResolvedValue(brokerage({ ...stock, mapping: shareSplit() }))
+    vi.mocked(putAccountMapping).mockResolvedValue({ ...stock, mapping: { mode: 'direct', account_id: 21, invert_sign: false, members: [] } })
+    mount()
+    const select = await fills('Example Stock Plan')
+    fireEvent.change(select, { target: { value: '21' } })
+    expect(await screen.findByText('Replace the split by ESPP shares?')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+    await waitFor(() => expect(select.value).toBe('shares'))
+    expect(putAccountMapping).not.toHaveBeenCalled()
+    fireEvent.change(select, { target: { value: '21' } })
+    fireEvent.click(await screen.findByRole('button', { name: 'Replace the split' }))
+    await waitFor(() => expect(putAccountMapping).toHaveBeenCalledWith(11, { mode: 'direct', account_id: 21 }))
+  })
+
+  it('flips the stored sign of a share split, keeping its members', async () => {
+    vi.mocked(fetchConnections).mockResolvedValue(brokerage({ ...stock, mapping: shareSplit() }))
+    vi.mocked(putAccountMapping).mockResolvedValue({ ...stock, mapping: shareSplit(true) })
+    mount()
+    fireEvent.click(await screen.findByRole('checkbox', { name: 'Example Stock Plan stored as negative' }))
+    await waitFor(() => expect(putAccountMapping).toHaveBeenCalledWith(11, { mode: 'split', invert_sign: true, members: shareMembers }))
+  })
+})

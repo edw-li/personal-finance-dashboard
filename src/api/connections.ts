@@ -16,8 +16,9 @@ export type ConnectionProvider = 'plaid' | 'snaptrade'
 export type ConnectionEnvironment = 'production' | 'sandbox'
 export type ConnectionStatus = 'active' | 'needs_reconnect' | 'error' | 'removed'
 export type MappingMode = 'unmapped' | 'direct' | 'split' | 'ignored'
-/** What goes into a split member: pre-tax, Roth, after-tax, employer match, or no new money. */
-export type SplitKind = 'pre_tax' | 'roth' | 'after_tax' | 'employer_match' | 'none'
+/** What goes into a split member. The first five divide a retirement plan's total by contribution
+ *  source; `espp` and `rest` are the two halves of a split by ESPP shares. */
+export type SplitKind = 'pre_tax' | 'roth' | 'after_tax' | 'employer_match' | 'none' | 'espp' | 'rest'
 export type CoverageMechanism = 'synced' | 'estimated' | 'rule' | 'manual' | 'derived'
 export type RuleKind = 'carry_forward' | 'monthly_step'
 
@@ -47,6 +48,28 @@ export interface AccountMappingOut {
   members: SplitMember[]
 }
 
+/** The last reading's arithmetic for a split by ESPP shares: every figure is the server's. */
+export interface SharesPreviewOut {
+  /** The employer's ticker the count is of. */
+  symbol: string
+  /** ISO date of the reading. */
+  read_on: string
+  /** Shares of `symbol` the account held, a plain decimal string. */
+  units: string
+  /** Per share, a decimal string; null when the account holds none. */
+  price: string | null
+  /** The reader's unsold ESPP lot shares as of `read_on`. */
+  lot_units: string
+  /** The shares counted as ESPP: the smaller of `units` and `lot_units`. */
+  espp_units: string
+  /** Money, two places: what the ESPP account would be given. */
+  espp_value: string
+  /** Money, two places: what the other account would be given. */
+  rest_value: string
+  /** The lots say more shares than the account holds. */
+  short: boolean
+}
+
 /** One account the provider lists under a login. `last_balance` is the raw provider value. */
 export interface ConnectionAccountOut {
   id: number
@@ -60,6 +83,10 @@ export interface ConnectionAccountOut {
   last_balance: string | null
   last_balance_at: string | null
   mapping: AccountMappingOut
+  /** Null unless this is a brokerage (snaptrade) account whose newest reading carries a share count
+   *  of the employer's stock. Present whether or not the account is split yet, so the dialog can show
+   *  the arithmetic before anything is saved. */
+  shares: SharesPreviewOut | null
 }
 
 export interface ConnectionOut {
@@ -159,6 +186,8 @@ export interface ConnectionsOverviewOut {
   scheduler_running: boolean
   /** What needs the reader, one sentence each without its full stop: the list Data health says too. */
   attention: string[]
+  /** The employer's ticker (Settings → Plan assumptions → ESPP ticker), or null when it is not set. */
+  employer_ticker: string | null
 }
 
 export type PlaidLinkMode = 'bank' | 'investment' | 'update'

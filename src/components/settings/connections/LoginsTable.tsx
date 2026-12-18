@@ -39,6 +39,7 @@ export default function LoginsTable({
   people,
   accounts,
   coverage,
+  employerTicker,
   busyLogin,
   onReconnect,
   onAccountSaved,
@@ -48,6 +49,8 @@ export default function LoginsTable({
   people: PersonOut[]
   accounts: AccountOut[]
   coverage: CoverageRowOut[]
+  /** The ESPP ticker from Settings, which a split by ESPP shares counts: null when it is not set. */
+  employerTicker: string | null
   /** The login a reconnect is running for. */
   busyLogin: number | null
   onReconnect: (login: ConnectionOut) => void
@@ -238,6 +241,8 @@ export default function LoginsTable({
                   <td>
                     <FillsControl
                       external={external}
+                      provider={login.provider}
+                      employerTicker={employerTicker}
                       directTargets={directTargets(accounts, coverage, logins, external.id)}
                       splitTargets={splitTargets(accounts, coverage, logins, external.id)}
                       accountsById={accountsById}

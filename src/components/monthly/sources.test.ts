@@ -118,6 +118,21 @@ describe('sourceMark (spec §12.2)', () => {
     expect(sourceMark({ ...synced, note: 'A note' }, '1.00')).toEqual({ kind: 'note', text: 'A note' })
   })
 
+  it('says a read row’s note beside its mark, since it is about the figure in the box', () => {
+    const short = { ...synced, note: 'Example Brokerage holds fewer shares than your unsold ESPP lots' }
+    expect(sourceMark(short, '1500.25')).toEqual({
+      kind: 'mark', text: 'Read Jan 1', description: 'Read from Example Bank on Jan 1',
+      note: 'Example Brokerage holds fewer shares than your unsold ESPP lots',
+    })
+    // An empty note is no note, and an estimate or a rule keeps its mark alone.
+    expect(sourceMark({ ...synced, note: '' }, '1500.25')).toEqual({
+      kind: 'mark', text: 'Read Jan 1', description: 'Read from Example Bank on Jan 1',
+    })
+    expect(sourceMark(row({
+      account_id: 3, source: 'rule', value: '17950.00', label: 'Changes by -50.00 each month', note: 'A note',
+    }), '17950')).toEqual({ kind: 'mark', text: 'By rule', description: 'Changes by -50.00 each month' })
+  })
+
   it('marks nothing on a carried row without a note, or on no row', () => {
     expect(sourceMark(row({ account_id: 4, source: 'carried', value: '0.00' }), '0.00')).toBeNull()
     expect(sourceMark(undefined, '0.00')).toBeNull()

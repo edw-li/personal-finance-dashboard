@@ -33,6 +33,7 @@ function external(id: number, mapping: Partial<ConnectionAccountOut['mapping']>)
     id, name: `External ${id}`, official_name: null, mask: null, kind: 'depository', subtype: null, currency: 'USD',
     is_gone: false, last_balance: null, last_balance_at: null,
     mapping: { mode: 'unmapped', account_id: null, invert_sign: false, members: [], ...mapping },
+    shares: null,
   }
 }
 
