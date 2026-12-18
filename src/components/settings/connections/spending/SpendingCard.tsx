@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { Tags } from 'lucide-react'
 import { Link } from 'react-router-dom'
 import { describeError } from '../../../../api/client'
@@ -55,11 +55,9 @@ export default function SpendingCard({
   // Bumped by each of the card's own writes: the comparison's figures follow them.
   const [writes, setWrites] = useState(0)
 
-  // A plain function over stable setters, called from the effect, Retry and every write (the house
-  // idiom). Only the newest read is applied: a write's re-read outranks an older one still out. It
-  // sets no state before its answer, so the effect may call it; `load` is the same read shown as
-  // under way (the dimmed card, or the ghost after a failed first read).
-  const read = (): Promise<void> => {
+  // The page passes its stable state setter. A new overview or a write can trigger another read,
+  // while rendering the summary itself must never do so. Only the newest answer reaches either view.
+  const read = useCallback((): Promise<void> => {
     const seq = ++seqRef.current
     return Promise.all([fetchSpendingFeed(), fetchCategories()])
       .then(([card, categories]) => {
@@ -76,7 +74,7 @@ export default function SpendingCard({
       .finally(() => {
         if (seq === seqRef.current) setBusy(false)
       })
-  }
+  }, [onSummary])
 
   const load = (): Promise<void> => {
     setBusy(true)
@@ -85,8 +83,7 @@ export default function SpendingCard({
 
   useEffect(() => {
     void read()
-    // `read` is a plain function over stable setters (house idiom): the page's re-read is the trigger.
-  }, [refreshKey])
+  }, [refreshKey, read])
 
   /** The card with one account, or one list row, replaced by the server's answer for it: shown at
    *  once, then the whole card is read again for the counts the change moved. */
