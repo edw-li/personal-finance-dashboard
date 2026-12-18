@@ -63,7 +63,12 @@ describe('the Connections guide entry', () => {
       expect(words, label).toContain(label)
     }
     expect(words).toContain('neither listed nor counted until you tick it')
-    expect(text(card)).toContain('**Record each month’s spending on the 5th**')
+    // Each date is now a separate marker. The guide must pair it with the right visible switch.
+    const recording = card?.tasks.find((task) => task.id === 'connections-recording')
+    const balances = recording?.steps.find((step) => step.includes('**Record each month’s balances**'))
+    const purchases = recording?.steps.find((step) => step.includes('**Record each month’s spending**'))
+    expect(balances).toContain('on the 1st')
+    expect(purchases).toContain('on the 5th')
   })
 
   it('is no longer described as part of Settings', () => {
