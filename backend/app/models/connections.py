@@ -40,8 +40,10 @@ CONNECTION_STATUSES = ("active", "needs_reconnect", "error", "removed")
 MAPPING_MODES = ("unmapped", "direct", "split", "ignored")
 SPLIT_KINDS = ("pre_tax", "roth", "after_tax", "employer_match", "none")
 RULE_KINDS = ("carry_forward", "monthly_step")
-# Provider account kinds reported as a positive amount owed; the dashboard stores liabilities
+# Provider account kinds read as a positive amount owed; the dashboard stores liabilities
 # negative (net_worth.AccountBalance), so these arrive with their sign flipped by default.
+# Plaid reports them that way; SnapTrade reports a net value (a debt is negative), which its
+# reader turns into the amount owed for these kinds (providers/snaptrade.py).
 INVERTED_KINDS = frozenset({"credit", "loan", "line_of_credit", "mortgage"})
 
 

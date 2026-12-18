@@ -171,6 +171,13 @@ it as a 401(k)-style estimate), run `alembic downgrade f12026121702` with the ne
 the three columns and touches no login, reading or Plaid slot), then check out the previous commit
 and rebuild: old code cannot boot on a revision it does not know.
 
+A card or loan read through a brokerage login is stored as the amount owed, like a bank's, and its
+**Stored as negative** box is ticked by default. Migration `f12026121704` (data only, chained on
+`f12026121703`) brings accounts linked before it into line: it negates their stored readings and
+ticks the box. To roll it back, run `alembic downgrade f12026121703` with the new image before
+checking out the previous commit, then clear the box on such an account: the older code reads the
+provider's negative figure and would otherwise store the debt as an asset.
+
 **What stays manual.** An account no provider returns stays typed each month, or follows a rule
 (**Keep it the same each month**, **Change it by an amount each month**): a card Plaid can read only
 from a phone app, and anything a linked login does not list. 401(k) balances by contribution

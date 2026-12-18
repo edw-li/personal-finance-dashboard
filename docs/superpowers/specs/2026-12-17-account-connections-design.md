@@ -143,7 +143,7 @@ null): the row is the record that a Plaid slot was spent.
 | `currency` | String(8), null | ISO code as reported |
 | `mapping_mode` | String(10) | `unmapped` \| `direct` \| `split` \| `ignored`; default `unmapped` |
 | `account_id` | int, null | Soft reference to `accounts.id`; set only in `direct` mode |
-| `invert_sign` | bool | Default true for `credit`, `loan`, `line_of_credit`, `mortgage`; else false |
+| `invert_sign` | bool | Default true for `credit`, `loan`, `line_of_credit`, `mortgage` (kinds read as an amount owed, §6.2 and §6.3); else false |
 | `is_gone` | bool | The provider stopped listing it; default false |
 | `last_balance` | Numeric(14,2), null | Raw provider value, before any sign flip |
 | `last_balance_at` | timestamptz, null | |
@@ -223,6 +223,11 @@ that the links and their Plaid slots are lost.
 on `f12026121702` (the spending tables): adds the three nullable share-count columns of §4.4 and nothing
 else. Downgrade drops them: the readings stay, the share counts are lost (the next read brings them back),
 and code from before this revision would read a stored `espp`/`rest` split as a contribution split.
+
+`backend/alembic/versions/20261217_0400_f12026121704_snaptrade_amounts_owed.py`, revision `f12026121704`,
+chained on `f12026121703`: data only (§6.3). For every SnapTrade account of a kind read as an amount owed it
+negates the stored readings and last balance (net value to amount owed) and sets `invert_sign`. No table or
+column changes; no Plaid account is touched. Downgrade negates the figures back and leaves the flag set.
 
 ## 5. Configuration and secrets
 
@@ -394,6 +399,14 @@ signature = base64.b64encode(hmac.new(consumer_key.encode(), message.encode(), h
 field, the older shape's name for the same fact is read instead: `brokerage_authorization` for the login id,
 `name` for the name, `balance.total` for the total. The older shape's full account `number` is never read.
 The old `GET /accounts` is retired and is not used.
+
+**Sign.** `net_value` is the account's net value, so what is owed on a card or a loan arrives negative (seen
+on the first card linked through SnapTrade: kind `line_of_credit`, a negative `net_value`, purchases negative
+and payments positive in its activity). For the kinds whose sign is flipped by default (§4.2) the reader
+negates the figure, so `balance` is the amount owed, the way Plaid reports it, and the default flip stores the
+debt negative. Until `f12026121704` the figure was stored as it came and the default flip turned the debt
+into an asset. A card in credit is owed a negative amount; zero stays a plain zero; every other kind keeps
+its net value, negative or not (a brokerage account that owes more on margin than it holds).
 
 Parsing is defensive: every field is optional, an account without an id is skipped, and an unexpected shape is
 a `ProviderError` for that login, not a crash. The first live account object's *key names* (never values) are
@@ -1073,6 +1086,12 @@ The share-count revision (`f12026121703`, §4.9) is three nullable columns on on
 slot is touched), then check out the previous commit and rebuild. A split by ESPP shares saved meanwhile
 should be set back to **Nothing yet** first: the older code knows only contribution splits and would
 estimate its two rows from last month's proportions.
+
+The amounts-owed revision (`f12026121704`, §4.9, §6.3) changes data only. Rolling it back:
+`alembic downgrade f12026121703` with the new image (negates the stored figures of SnapTrade cards and
+loans back to net values), then check out the previous commit and rebuild, then clear **Stored as
+negative** on each such account: the older code stores the provider's negative figure as it comes, and
+with the box ticked would record the debt as an asset.
 
 ### 13.3 README
 

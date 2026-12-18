@@ -28,6 +28,7 @@ from urllib.parse import quote
 
 import httpx
 
+from app.models.connections import INVERTED_KINDS
 from app.services.connections.providers.base import (
     ProviderAccount,
     ProviderError,
@@ -248,6 +249,14 @@ def _parse_account(raw: dict[str, Any]) -> ProviderAccount | None:
         sync_status = {}
     balances_sync = sync_status.get("balances") or sync_status.get("holdings")
     raw_type = optional_str(raw.get("raw_type"))
+    kind = (optional_str(raw.get("kind")) or "other").lower()
+    # SnapTrade's figure is the account's net value, so what is owed on a card or a loan
+    # arrives negative. The kinds stored with their sign flipped (INVERTED_KINDS) are read
+    # as the amount owed, the way Plaid reports them, so the flip stores the debt negative
+    # instead of turning it into an asset. Zero stays zero: a negated zero is "-0.00".
+    balance = parse_money(net_value.get("amount"))
+    if balance is not None and kind in INVERTED_KINDS:
+        balance = abs(balance) if balance == 0 else -balance
     return ProviderAccount(
         external_id=external_id,
         name=optional_str(raw.get("display_name"))
@@ -256,10 +265,10 @@ def _parse_account(raw: dict[str, Any]) -> ProviderAccount | None:
         or "Account",
         official_name=None,
         mask=optional_str(raw.get("masked_account_number")),
-        kind=(optional_str(raw.get("kind")) or "other").lower(),
+        kind=kind,
         subtype=raw_type,
         currency=optional_str(currency) if isinstance(currency, str) else None,
-        balance=parse_money(net_value.get("amount")),
+        balance=balance,
         as_of=max(_timestamps(balances_sync), default=None),
     )
 

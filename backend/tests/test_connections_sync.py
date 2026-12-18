@@ -29,6 +29,7 @@ from app.services.connections.keys import LAST_SYNC_KEY, READING_RETENTION_DAYS
 from app.services.connections.providers.plaid import PlaidClient
 from app.services.connections.providers.snaptrade import SnapTradeClient
 from app.services.connections.runs import read_last_run, read_runs, write_auto_record
+from app.services.connections.store import load_month_proposal
 from app.services.connections.sync import SyncBusy, apply_login, run_sync, sync_one
 from tests.connections_factories import (
     D,
@@ -736,6 +737,32 @@ async def test_a_new_snaptrade_login_is_created_and_read(db, fake, monkeypatch):
         }
     ]
     assert fake.paths().count("/authorizations") == 1
+
+
+async def test_a_card_read_through_snaptrade_is_proposed_as_a_debt(db, fake, monkeypatch):
+    # SnapTrade reports a card's net value, a negative figure. It is stored as the amount owed
+    # with the sign flip set, the way a Plaid card is, so the month proposes it negative.
+    configure_snaptrade(monkeypatch)
+    monkeypatch.setattr(clock, "product_today", lambda: date(2027, 1, 2))
+    card = await account(db, "Example Card")
+    await db.commit()
+    fake.authorizations = [snaptrade_login("auth-1")]
+    fake.snaptrade_accounts = [
+        snaptrade_account(
+            "st-card", "auth-1", -482.17, kind="line_of_credit", raw_type="CREDITCARD"
+        )
+    ]
+    await run_sync(db, trigger="scheduled")
+    created = (await db.execute(select(Connection))).scalar_one()
+    row = (await accounts_of(db, created.id))["st-card"]
+    assert (row.kind, row.invert_sign, row.last_balance) == ("line_of_credit", True, D("482.17"))
+    assert await readings_of(db, row.id) == [(date(2027, 1, 2), D("482.17"))]
+
+    row.mapping_mode, row.account_id = "direct", card.id
+    await db.commit()
+    proposal = await load_month_proposal(db, date(2027, 1, 1))
+    (proposed,) = [line for line in proposal.rows if line.account_id == card.id]
+    assert (proposed.source, proposed.value) == ("synced", D("-482.17"))
 
 
 async def test_a_snaptrade_login_listed_twice_in_one_answer_is_created_once(db, fake, monkeypatch):

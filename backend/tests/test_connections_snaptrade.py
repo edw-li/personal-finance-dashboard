@@ -314,6 +314,63 @@ async def test_currency_parses_as_a_string_or_an_object_with_a_code(currency, ex
     assert login.accounts[0].currency == expected
 
 
+@pytest.mark.parametrize("kind", ["line_of_credit", "mortgage", "loan", "credit", "LINE_OF_CREDIT"])
+async def test_a_card_or_loan_is_read_as_the_amount_owed(kind):
+    # SnapTrade's figure is a net value: what is owed arrives negative. Read as the amount owed
+    # (what Plaid reports), so the sign flip these kinds get stores the debt negative.
+    recorder = listing(
+        [authorization()],
+        [
+            snap_account(
+                kind=kind, raw_type="CREDITCARD", net_value={"amount": -482.17, "currency": "USD"}
+            )
+        ],
+    )
+    (login,) = await client(recorder).logins()
+    (only,) = login.accounts
+    assert only.kind == kind.lower()
+    assert only.balance == Decimal("482.17")
+
+
+async def test_a_card_in_credit_is_owed_a_negative_amount():
+    recorder = listing(
+        [authorization()],
+        [snap_account(kind="line_of_credit", net_value={"amount": 25.5, "currency": "USD"})],
+    )
+    (login,) = await client(recorder).logins()
+    assert login.accounts[0].balance == Decimal("-25.50")
+
+
+@pytest.mark.parametrize("amount", [0, 0.0, "0.00", "-0.00"])
+async def test_a_card_that_owes_nothing_reads_as_a_plain_zero(amount):
+    recorder = listing(
+        [authorization()],
+        [snap_account(kind="line_of_credit", net_value={"amount": amount, "currency": "USD"})],
+    )
+    (login,) = await client(recorder).logins()
+    balance = login.accounts[0].balance
+    assert balance == 0 and not balance.is_signed()  # never "-0.00"
+
+
+async def test_a_card_with_no_figure_has_no_balance():
+    recorder = listing(
+        [authorization()], [snap_account(kind="line_of_credit", net_value={"currency": "USD"})]
+    )
+    (login,) = await client(recorder).logins()
+    assert login.accounts[0].balance is None
+
+
+@pytest.mark.parametrize("kind", ["investment", "deposit", "annuity", "stock_plan", "other"])
+async def test_any_other_kind_keeps_its_net_value_negative_or_not(kind):
+    # A brokerage account that owes more on margin than it holds is worth less than nothing.
+    recorder = listing(
+        [authorization()],
+        [snap_account(kind=kind, net_value={"amount": -15.25, "currency": "USD"})],
+    )
+    (login,) = await client(recorder).logins()
+    assert login.accounts[0].balance == Decimal("-15.25")
+
+
 async def test_every_account_field_is_optional_but_the_id():
     recorder = listing(
         [authorization()],
