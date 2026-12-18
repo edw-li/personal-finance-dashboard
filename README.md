@@ -137,7 +137,20 @@ full-page visit that returns to the Connections page, which then asks SnapTrade 
 for new logins** in the title row's menu does the same by hand). Link from a **desktop browser**: Plaid's sign-in
 runs in a popup, and phone browsers are not supported in this version. A new login's accounts start
 on **Nothing yet**; choose what each one fills (one dashboard account, a split of a 401(k) total
-across its source accounts, or ignore it).
+across its source accounts, a split of a stock plan account by ESPP shares, or ignore it).
+
+**A stock plan account kept in two rows.** A brokerage lists a stock plan as one account, while the
+books may keep it in two: the shares bought through the ESPP, and everything else (vested award
+shares and cash). On a brokerage login's account, **Split by ESPP shares…** fills both from the one
+total: the ESPP row is your unsold ESPP lots' shares at the share price the brokerage reports, and
+the other row is the rest of the total, so the two always add up to what was read. It is a reading,
+not an estimate, and it is exactly as right as the lots on the ESPP page are current: the brokerage
+reports one share count, not which shares are which. Mark a lot sold when you sell it; if the lots
+say more shares than the account holds, the page, Data health and the Monthly update's row say so.
+One account can be split this way (the lots are one list). It needs the **ESPP
+ticker** set in Settings (the stock whose shares are counted), and the count is read with the daily
+balances, so a newly linked account shows its arithmetic after the next read (**Read balances now**
+does it at once).
 
 **Reconnecting.** Consent lapses at some banks about yearly, SnapTrade connections every few weeks.
 The login shows **Needs you to sign in again** (Data health says so too); **Reconnect** signs the same
@@ -150,6 +163,13 @@ login in again — no new Plaid slot — and reads it straight after.
 > only way back is linking it again, which spends a lifetime Plaid slot per login. A login whose
 > token no longer decrypts can still be removed, but only here: Plaid is never asked, because nothing
 > can be asked with a token that cannot be read.
+
+**For the operator.** The split by ESPP shares adds one migration, `f12026121703`: three nullable
+columns on `balance_readings` (the share count read beside a balance), chained on `f12026121702`.
+To roll back, set any account split by ESPP shares back to **Nothing yet** (older code would treat
+it as a 401(k)-style estimate), run `alembic downgrade f12026121702` with the new image (it drops
+the three columns and touches no login, reading or Plaid slot), then check out the previous commit
+and rebuild: old code cannot boot on a revision it does not know.
 
 **What stays manual.** An account no provider returns stays typed each month, or follows a rule
 (**Keep it the same each month**, **Change it by an amount each month**): a card Plaid can read only

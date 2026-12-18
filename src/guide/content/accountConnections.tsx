@@ -55,11 +55,15 @@ export const CONNECTIONS_PAGE_CARD: GuideCard = {
         'Under each login, pick the dashboard account each of its accounts fills. New ones start on **Nothing yet**.',
         'Pick **Ignore this account** for one you do not track.',
         'For a plan total held by source, pick **Split across accounts…** and name each account and what goes in.',
+        'For one brokerage stock-plan account that fills two rows, pick **Split by ESPP shares…** and name the ESPP account and the other one.',
         'Tick **Stored as negative** for a card or loan the provider reports as a positive amount owed.',
       ],
       to: TO,
-      watch: ['Nothing is chosen for you, even when names match: a wrong guess writes money into the wrong row.'],
-      keywords: ['map account', 'split 401k', 'match account'],
+      watch: [
+        'Nothing is chosen for you, even when names match: a wrong guess writes money into the wrong row.',
+        'A split by ESPP shares needs the ESPP ticker set in Settings and your ESPP lots kept current: mark a lot sold when you sell it.',
+      ],
+      keywords: ['map account', 'split 401k', 'match account', 'split by espp shares', 'stock plan account'],
     },
     {
       id: 'connections-rules',
@@ -137,6 +141,13 @@ export const CONNECTIONS_PAGE_CARD: GuideCard = {
         Once a day the dashboard reads each linked account’s balance. On the 1st it can record the month itself: read
         values where a link exists, an estimate for retirement-plan rows split by source, a rule where you set one, and
         last month’s value for the rest. The Monthly update then opens on those values for you to check and confirm.
+      </p>
+      <p className="guide-body">
+        A stock-plan account at a brokerage can hold two things the dashboard keeps in two rows: shares bought
+        through the ESPP, and everything else. Split by ESPP shares fills both from its one total. The ESPP row gets
+        your unsold ESPP lots’ shares at the share price the brokerage reports; the other row gets the rest, cash
+        included, so the two add up to the total. It is a reading, not an estimate. It needs the ESPP ticker set in
+        Settings and your lots kept current, and the share count is read with the daily balances.
       </p>
       <p className="guide-body">
         In the Monthly update, a quiet mark beside an account says where its value came from: read from a linked

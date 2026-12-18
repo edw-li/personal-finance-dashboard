@@ -12,6 +12,12 @@ Sections: §1 outcome and limits, §2 providers, §3 rules that hold everywhere,
 and secrets, §6 provider clients, §7 sync, §8 the month proposal, §9 automatic recording, §10 HTTP contract,
 §11 the Connections page, §12 Monthly update, §13 operations, §14 tests, §15 out of scope.
 
+> **Added the same day, after the first brokerage login was linked** (§8.5 and the passages that name it):
+> a brokerage lists a stock plan as one account while the books keep it in two rows, so one account can
+> now be **split by ESPP shares**; and the return from the brokerage portal (§11.3) asks the server what
+> arrived from the page's first committed render, where the first version took its flag during a render
+> that could be thrown away.
+
 ## 1. Outcome and limits
 
 After this ships and the logins are linked:
@@ -31,6 +37,9 @@ What stays manual, and why:
 | A card issued through a phone app | Plaid reads it only through an iOS app (FinanceKit); no free web route exists |
 | Anything a provider does not return (possibly some 401(k) plans, a real-estate fund, an HSA custodian, a card issued through a phone app) | Known only once the login is linked; the row then stays typed, or follows a rule |
 | 401(k) balances by contribution source | No aggregator reports them; they are estimated from the plan total (§8.3) and marked as estimates |
+
+A stock plan account that holds both purchase-plan shares and vested-award shares is not on this list: the
+provider reports its share count and the books know the purchase lots, so its two rows are read (§8.5).
 
 Limits that shape the design:
 
@@ -146,15 +155,23 @@ Several external accounts may point at one dashboard account (`direct`); their r
 ### 4.3 `connection_split_members` — the dashboard accounts one plan total is split across
 
 `id`, `connection_account_id` (FK, CASCADE), `account_id` (int, soft), `kind` String(16):
-`pre_tax` \| `roth` \| `after_tax` \| `employer_match` \| `none` (no new money, such as a rollover bucket).
-Unique `(connection_account_id, account_id)`.
+`pre_tax` \| `roth` \| `after_tax` \| `employer_match` \| `none` (no new money, such as a rollover bucket),
+or, for a split by ESPP shares (§8.5), `espp` \| `rest`. Unique `(connection_account_id, account_id)`.
+
+A split is one of two things, told apart by its members' kinds: a contribution split (two or more members
+of the first five kinds) or a split by ESPP shares (exactly one `espp` and one `rest`). Never a mix.
 
 ### 4.4 `balance_readings` — one value per external account per product day
 
 `id`, `connection_account_id` (FK, CASCADE), `reading_date` Date (the product day of the fetch),
 `balance` Numeric(14,2) (raw), `currency` String(8) null, `fetched_at` timestamptz,
-`provider_as_of` timestamptz null. Unique `(connection_account_id, reading_date)`. A later fetch on the same
-day replaces the day's row. Rows older than 730 days are deleted by the daily job.
+`provider_as_of` timestamptz null, and the account's holding of the employer's stock at that reading (§8.5):
+`stock_symbol` String(20) null, `stock_units` Numeric(18,6) null, `stock_price` Numeric(14,4) null. All three
+null means the count was not asked for or not answered; a symbol with 0 units means the account holds none
+(and then there is no price). Unique `(connection_account_id, reading_date)`. A later fetch on the same
+day replaces the day's row, share count included: the count belongs to the balance it was read beside, so
+a later read whose count failed leaves none rather than an earlier moment's. Rows older than 730 days are
+deleted by the daily job.
 
 ### 4.5 `account_rules` — accounts that follow a rule instead of a feed
 
@@ -201,6 +218,11 @@ The two run keys join `RESTORE_PRESERVED_SETTINGS`. Run records hold institution
 `backend/alembic/versions/20261217_0100_f12026121701_account_connections.py`, revision `f12026121701`, chained
 on `f12026120701`. Creates the six tables; touches nothing else. Downgrade drops them and says in its docstring
 that the links and their Plaid slots are lost.
+
+`backend/alembic/versions/20261217_0300_f12026121703_reading_share_counts.py`, revision `f12026121703`, chained
+on `f12026121702` (the spending tables): adds the three nullable share-count columns of §4.4 and nothing
+else. Downgrade drops them: the readings stay, the share counts are lost (the next read brings them back),
+and code from before this revision would read a stored `espp`/`rest` split as a contribution split.
 
 ## 5. Configuration and secrets
 
@@ -361,6 +383,7 @@ signature = base64.b64encode(hmac.new(consumer_key.encode(), message.encode(), h
 | `portal_url(custom_redirect, reconnect=None)` | `POST /snapTrade/login` body `{connectionType: "read", immediateRedirect: true, customRedirect, connectionPortalVersion: "v4", reconnect?}` | Returns `redirectURI` (valid 5 minutes) |
 | `logins()` | `GET /authorizations` then `GET /accounts/all` | Returns `list[ProviderLogin]` |
 | `remove(connection_id)` | `DELETE /connection/{id}` | |
+| `position(account_id, symbol)` | `GET /accounts/{id}/positions/all` | Returns `StockPosition(symbol, units, price)`: the account's holding of one stock (§8.5) |
 
 `logins` mapping: an authorization gives `external_id` (`id`), institution (`brokerage.name`, `brokerage.slug`),
 `needs_reconnect` (`disabled`). `GET /accounts/all` answers `{"results": [...]}`; each result joins its login by
@@ -375,6 +398,19 @@ The old `GET /accounts` is retired and is not used.
 Parsing is defensive: every field is optional, an account without an id is skipped, and an unexpected shape is
 a `ProviderError` for that login, not a crash. The first live account object's *key names* (never values) are
 logged at INFO once per process, so a field that turns out to be named differently can be found from the log.
+
+`position` reads `{"results": [...]}` (shape seen live on 2026-12-17; the older `/positions` and `/holdings`
+answer 410). A result counts when its `instrument.symbol` or `instrument.raw_symbol` is the ticker, case
+ignored, and its `instrument.kind` is not a contract (an option or a future on the stock is not shares).
+The units of every such result are added; the price is the first positive one among them. `units` and
+`price` arrive as strings and are read as decimals, never floats. An account with no such result holds
+none: `units` 0, no price. A count that is missing, negative, not a number or past what the column holds
+(one figure, or several added up) is a `ProviderError` for that account, never a zero: zero would move
+every share into the other row. So is an entry that cannot be told apart from the stock: one with no
+`instrument`, or whose instrument has no name and is not a contract or cash. Passed over, it would be
+recorded as "holds none". A price past what its column holds is no price. The
+reference lists no paging parameter and describes the answer as all positions, so the list is taken as
+whole.
 
 Errors: body `{detail, status_code, code}`. 401/403 → `ProviderError` ("SnapTrade refused the API key"); 429,
 5xx, timeouts → `ProviderUnavailable`. A login needing the reader is signalled by `disabled`, not an error.
@@ -410,6 +446,15 @@ Errors: body `{detail, status_code, code}`. 401/403 → `ProviderError` ("SnapTr
    today it would be recorded on the 1st as read that day. A login that lists accounts but yields no reading
    at all (every balance missing or stale) becomes `error` with a sentence saying which, and is not ok in
    the run record; one with no accounts at all stays `active`.
+   **Share counts.** While the ESPP ticker is set (`app_settings['espp_ticker']`, read through
+   `services/employer_ticker.py`), each SnapTrade account that has a balance is also asked how many shares
+   of that stock it holds (§6.3), and the answer goes on the day's reading (§4.4). Nothing is asked without
+   a ticker, or of a login that is listed but not read. A count that cannot be read is logged by its error
+   code or class name only and costs the reading nothing: the balance is stored without one. Once the
+   service does not answer (a timeout, a 5xx, a rate limit) the login's remaining accounts are not asked
+   that run: each would wait out the same timeout while the run holds its lock. Every account
+   is asked, not only one already split, so the split's dialog can show its arithmetic before anything is
+   saved (§11.2).
 6. Each login commits on its own, so one failure loses nothing already read.
 7. Delete readings older than 730 days.
 8. Automatic recording (§9), when enabled.
@@ -445,7 +490,8 @@ In order, first match wins:
    ("No reading yet from {institution}", "{institution} reports {currency}, not US dollars"). The
    missing-reading note is said only while a reading may still arrive, from the 1st to the 10th of M: on a
    month already past, a month to come, or any month from before the account was linked, the row falls
-   through without it. A split's missing reading follows the same rule.
+   through without it. A split's missing reading follows the same rule. A member of a split by ESPP shares
+   whose reading divides (§8.5) is synced too: a reading divided, not an estimate.
 2. **estimated**: it is a member of a split whose external account has a reading for M (§8.3).
 3. **rule**: it has a rule and last month has a value for it. `carry_forward` → last month's value;
    `monthly_step` → last month's value plus `amount`.
@@ -498,6 +544,59 @@ For one person, between two days (after `start`, through `end`): `start` is last
 
 These are stated estimates, like every paycheck-derived figure in the app.
 
+### 8.5 Splitting by ESPP shares (`services/connections/shares.py`, pure)
+
+A brokerage lists a stock plan as **one** account. The books keep it in two rows: the shares bought through
+the purchase plan, and everything else (shares from vested awards, and cash). No provider says which shares
+are which. The books do: the purchase lots on the ESPP page say how many plan shares are still held.
+
+For a reading with total T, `units` shares of the employer's stock at `price`, and `lot_units` shares in the
+reader's unsold lots as of the reading's day:
+
+- `counted = min(units, lot_units)`: the account cannot hold more plan shares than it holds shares.
+- `espp = min(cents(counted × price), T)`; `rest = T − espp`. Rounded half-up to cents. The cap keeps both
+  figures non-negative (an account that owes cash is worth less than its shares) and they add back to T
+  exactly.
+- `short = lot_units − units > 0.01`: the lots say more shares than the account holds, by more than the
+  two roundings can differ (lots are kept to four places, a provider counts to six). Usually a lot was
+  sold and not marked sold; shares bought and not yet delivered, or moved to another account, look the
+  same. Every share then counts as the plan's, and the reader is told (below).
+- No division when the count was not read, when T, `units` or `lot_units` is negative or not finite, or when
+  there are shares to value and no positive price. An account holding none of the stock needs no price:
+  everything is the rest.
+
+**Unsold as of a day d** (`unsold_units`): lots with `purchase_date <= d` and no `sold_date`, or a
+`sold_date >= d`. A lot sold on the reading's day still counts: the daily read runs before the market opens,
+so a sale dated that day came after the reading it is compared with.
+
+**Which reading** (`select_reading(..., counted=True)`): the earliest reading in the month's window whose
+share count can be divided (counted and, when there are shares, priced), so a day whose count came without
+a price does not hold the month to that day; when there is none, the earliest reading all the same, so the
+rows can say the total was read and could not be split. A count is used only when its `stock_symbol` is the ticker set **now**: a
+reading from before the ticker was changed counted another stock.
+
+**In the proposal** (`build_proposal`): both members are `synced` rows from the one reading, `label` the
+institution, `reading_date` the reading's, sign applied after the division (`invert_sign`). Nothing from
+last month is needed, which is the difference from §8.3: this is the reading divided, not an estimate, and
+it is exactly as right as the lots are current. When `short`, both rows carry "{institution} holds fewer
+shares than your unsold ESPP lots; check the lots on the ESPP page and mark any you sold", and the Monthly
+update says it beside the row's mark (§12.2). A reading that is usable and
+cannot be divided gives no figure: the rows fall through to rule, carried or none with §8.2's "could not
+be split" note, whatever the day. A split that lost a member (its account was deleted) is not divided
+either: half of it is not a split. Each row a split produced (this kind or §8.3's) names its split
+(`ProposalRow.group`, not on the wire), which is how the recorder keeps them together (§9).
+
+**One of it.** The lots are one list, so only one external account may be split this way (§10.3): two
+accounts dividing by the same lots would each claim every lot.
+
+**What it cannot know.** The provider reports one share count and one total. A lot bought or sold but not
+yet entered on the ESPP page moves value between the two rows until it is; the total across the two rows
+is right regardless. A lot counts from its purchase date, so one entered before its shares are delivered
+claims other shares for those days. A lot holds one sale date, so a lot sold in part has no way to say
+so short of editing its share count. Shares of the employer's stock held in the account that came from
+neither source (bought on the open market) count as the rest. A manual read later in the day of a sale
+still counts that day's sold lot, until the next day's read.
+
 ## 9. Automatic recording
 
 `services/connections/recorder.py`, run at the end of each sync when `connections_auto_record` is true (the
@@ -518,6 +617,10 @@ job has written to M since (no `change_log` row for M after `recorded_at` from a
 `scheduler`, and no import or restore summary row after it). Then each account whose stored value still equals
 last month's value (or that has no stored value) and whose proposal is now synced or estimated with a different
 value is written, labelled `Filled 3 late balances for Jan 2027 from linked accounts`, and `filled_at` is set.
+A split's rows (§8.3, §8.5) are one reading divided, so they are filled together or not at all: if any row
+of a split no longer holds last month's value (it was read on the day of the record, or a rule moved it),
+none of that split's rows is written. Filling the others alone would leave the rows adding up to a total
+nobody read; the Monthly update still offers the readings (§12.3).
 
 **Never**: when a snapshot exists that the job did not write; when the month's marker exists but the snapshot is
 gone (deleted or undone); for any month but the current one; for a future month. The month's review row is
@@ -556,7 +659,8 @@ a code is named, in which case `{"detail": {"code": "...", "message": "..."}}`.
        {"id": 7, "name": "Everyday Checking", "official_name": null, "mask": "1234", "kind": "depository",
         "subtype": "checking", "currency": "USD", "is_gone": false, "last_balance": "1500.25",
         "last_balance_at": "2027-01-01T14:00:03+00:00",
-        "mapping": {"mode": "direct", "account_id": 12, "invert_sign": false, "members": []}}
+        "mapping": {"mode": "direct", "account_id": 12, "invert_sign": false, "members": []},
+        "shares": null}
      ]}
   ],
   "coverage": [
@@ -570,7 +674,8 @@ a code is named, in which case `{"detail": {"code": "...", "message": "..."}}`.
   "runs": [],
   "next_run_at": "2027-01-02T14:00:00+00:00",
   "scheduler_running": true,
-  "attention": ["Example Bank needs you to sign in again"]
+  "attention": ["Example Bank needs you to sign in again"],
+  "employer_ticker": "ACME"
 }
 ```
 
@@ -582,6 +687,17 @@ a code is named, in which case `{"detail": {"code": "...", "message": "..."}}`.
 - `last_run` and `runs` are §7's run records, newest first.
 - `attention` is what needs the reader, one sentence each (§13.1's list, built by
   `services/connections/attention.py`); empty when nothing does.
+- `employer_ticker` is the ESPP ticker from Settings, null when it is not set (a split by ESPP shares
+  cannot be saved without it).
+- An account's `shares` is what a split by ESPP shares makes of it **as it was last read**, null unless it
+  is on a SnapTrade login and its newest reading counted the current ticker and divides (§8.5):
+  `{"symbol": "ACME", "read_on": "2027-01-02", "units": "100", "price": "50.00", "lot_units": "60",
+  "espp_units": "60", "espp_value": "3000.00", "rest_value": "2300.00", "short": false}`. `price` is null
+  when the account holds none of the stock; the two values carry the account's sign. It is made by
+  `services/connections/share_counts.py` with the proposal's own arithmetic, so the page and a month
+  divide a given reading alike (they need not be the same reading: a month takes the earliest usable one
+  in its window), and it is there whether or not the account is split yet: the dialog shows it before
+  anything is saved.
 
 `GET /connections/attention` answers `{"count": n}`, the length of that list, for the sidebar's mark (§11.7):
 one small read on every page instead of the whole overview.
@@ -648,6 +764,8 @@ balances now**).
 {"mode": "direct", "account_id": 12, "invert_sign": false}
 {"mode": "split", "invert_sign": false, "members": [{"account_id": 33, "kind": "pre_tax"},
                                                      {"account_id": 34, "kind": "employer_match"}]}
+{"mode": "split", "invert_sign": false, "members": [{"account_id": 21, "kind": "espp"},
+                                                     {"account_id": 22, "kind": "rest"}]}
 {"mode": "ignored"}
 {"mode": "unmapped"}
 ```
@@ -657,6 +775,14 @@ target is a derived parent ("… is the sum of its components: link the componen
 split member, or a split member is already a direct target or a member of another split; a split has fewer
 than two members or names one twice; a kind is unknown. Changing mode clears what the old mode held.
 `invert_sign` omitted keeps the stored flag.
+
+A split whose members name a share kind is a split by ESPP shares (§8.5) and is refused, 422, unless it is
+exactly one `espp` and one `rest` ("A split by ESPP shares takes two accounts: one for the ESPP shares and
+one for everything else."), on a SnapTrade login ("Only a brokerage login reports its shares: {account}
+cannot be split by ESPP shares."), with the ESPP ticker set ("Set the ESPP ticker in Settings first: the
+split counts that stock's shares."), and only when no other external account is already split this way
+("{account} is already split by ESPP shares: your lots can be counted against one account only."). The
+target rules above apply to its two members as to any split's.
 
 `PUT /connections/rules/{account_id}` body `{"kind": "carry_forward"}` or
 `{"kind": "monthly_step", "amount": "-50.00"}` → `{"account_id", "kind", "amount"}`. 422 for an unknown account,
@@ -733,6 +859,23 @@ Under each login, its accounts: name and mask, type, the last value read and whe
 - "Split across accounts…" opens a dialog: rows of dashboard account + what goes in ("Traditional
   contributions", "Roth contributions", "After-tax contributions", "Employer match", "No new money"), at
   least two rows, with one sentence saying the split is an estimate from the plan total and the paycheck.
+- "Split by ESPP shares…" (§8.5), offered on a SnapTrade login's accounts only (and shown wherever one is
+  stored, so the select never claims a mapping the server does not hold). Its dialog
+  (`SharesDialog.tsx`) says the rule in a paragraph; shows the last reading's arithmetic exactly as the
+  server sent it (`shares`, §10.1): "Last read Jan 2, 2027: 100 ACME shares at $50.00. Unsold ESPP lots:
+  60 shares. ESPP account: $3,000.00. Everything else: $2,300.00."; and has two selects, **ESPP shares
+  go to** and **Everything else goes to**, each opening empty or as stored, never guessed. In place of the
+  arithmetic: with no ticker, "Set the ESPP ticker in Settings first: the split counts that stock's
+  shares." with a link to Plan assumptions, Save is quiet, and choices made there are nothing to lose
+  (closing asks nothing); with no usable count on the last reading, "The last reading of this account
+  came with no share count that can be used. It is read with the balances: choose Read balances now, or
+  wait for the next daily read." (saving is allowed: the next read brings the count). When the lots say
+  more shares than the account holds, an amber line says so ("Check the lots on the ESPP page and mark
+  any you sold; until they match, every share here counts as ESPP."). Refusals before any request:
+  "Choose an account for the ESPP shares.", "Choose an account for everything else.", "The two accounts
+  must be different." The browser works out no money here: every figure is the server's.
+- A stored split's **Edit split…** opens the dialog of its kind, and choosing one account in place of a
+  stored split by ESPP shares asks first ("Replace the split by ESPP shares?").
 
 A newly linked login opens with its accounts on "Nothing yet" and a line: "Choose what each account fills."
 Where an external account's name and mask match a dashboard account's name closely, nothing is preselected:
@@ -784,10 +927,15 @@ that fails or times out re-reads the page, since the server may have finished th
 SnapTrade flow: ask for the portal URL with `return_url` `${window.location.origin}/connections`; the address
 that comes back must be `https:` or the page does not go there; set `sessionStorage["connections:returning"]`
 to `{kind: "add" | "reconnect", connection_id?, at}` (a word, a login's id and a time; no token, no address);
-`window.location.assign(redirect_uri)`. Back on the Connections page, the page takes the flag as it mounts (one
-older than 30 minutes, or in a shape it does not know, is cleared and ignored), calls
+`window.location.assign(redirect_uri)`. Back on the Connections page, the page takes the flag once it has
+mounted (one older than 30 minutes, or in a shape it does not know, is cleared and ignored), calls
 `POST /connections/snaptrade/reconcile` and says what arrived; back from a reconnect it says how that login
-now stands. **Check for new logins** in the title row's kebab does the same by hand, for a portal closed
+now stands. The flag is taken in the mount effect, never while the page renders: React may throw a render
+away before it commits (the routes are lazy under one Suspense) and render again from nothing, and a flag
+taken during the discarded render is gone when the second one looks. The first version took it in a state
+initializer and so never asked: against the production bundle in a real browser, 0 of 12 returns reached
+the server before the change and 12 of 12 after, once each, with a reload asking nothing. A ref keeps the
+effect to one run under StrictMode. **Check for new logins** in the title row's kebab does the same by hand, for a portal closed
 without returning.
 
 Reconnect: Plaid → a link token in `update` mode, Link, then `POST /connections/{id}/refresh`; SnapTrade → the
@@ -801,7 +949,8 @@ added in Settings (or an import, or a restore) is a target or an owner the next 
 ### 11.4 How each account updates
 
 A table of every active dashboard account (`coverage`), in the roster's order and grouping: the account, and
-its mechanism in words: "Example Bank" (synced), "Estimated from Example Plan" (estimated), "Stays the same"
+its mechanism in words: "Example Bank" (synced), "Example Brokerage, split by ESPP shares" (synced through
+a split by ESPP shares), "Estimated from Example Plan" (estimated), "Stays the same"
 or "Changes by −$50.00 each month" (rule), "Sum of its components" (derived), "Typed each month" (manual).
 A manual or rule row has a kebab: "Keep it the same each month", "Change it by an amount each month…" (a small
 dialog with a signed amount), "Type it each month" (deletes the rule). This table is the answer to "is
@@ -823,7 +972,8 @@ to the month.
 - **The sidebar.** Connections is a nav item (and so a command palette entry and a route the preferences
   accept). It carries the sidebar's existing count mark, in the tone Taxes uses for "differs": the number of
   `attention` sentences, plus one for a Plaid sign-in this tab holds unsaved (§11.3). The shell reads
-  `GET /connections/attention` after first paint and again after any write to a login; the page writes the
+  `GET /connections/attention` after first paint and again after any write to a login or to an ESPP lot
+  (a lot marked sold can clear a sentence, §13.1); the page writes the
   count from every overview it reads, so the mark and the notice are one answer. Zero draws nothing.
 - **Settings.** Integrations is back to its three items. The page's old addresses redirect (§11).
 - **The guide.** The Pages chapter has a **Connections** card between Calendar and Settings: what needs you,
@@ -857,7 +1007,10 @@ A quiet mark beside the account name, shown only while the row's amount equals t
 
 Typing a different amount removes the mark at once; typing the same amount back restores it. A row with a
 `note` and no mark shows the note in the same place ("No reading yet from Example Brokerage"), so a carried
-row that was expected to be read is visible. Colour never carries the meaning alone; the mark is text.
+row that was expected to be read is visible. A **read** row's note is about the very figure in the box
+(lots the account cannot cover, §8.5), so it is said beside the mark, "Read Jan 2 · {note}", and alone
+once the figure is typed over; the box's description carries both. Colour never carries the meaning
+alone; the mark is text.
 
 ### 12.3 Summary and the one bulk action
 
@@ -889,7 +1042,15 @@ reconnect or could not be read, when consent ends within 14 days, or when the ne
 login is older than 72 hours. Two more that no login's own state shows: an external account that fills a
 dashboard account (`direct` or `split`) and that its working login has stopped listing ("{institution} no
 longer lists {account}, which fills a dashboard account"), and a newest run record that carries an `error`
-("The last read did not finish"). Its fix links to the Connections page. The sentences are built in one
+("The last read did not finish"). And three for an account split by ESPP shares (§8.5) on a working login
+that still lists it, each something only the reader can mend: the ticker is no longer set ("Set the ESPP
+ticker in Settings: {account} at {institution} is split by that stock's shares"); no reading of the last
+three days counted the shares in a way that divides, so the two rows are being carried, not read
+("{institution} has not reported the shares in {account}, so its total cannot be split by ESPP shares";
+one day's count that failed is tomorrow's read to fix, not the reader's); or, on the newest such reading,
+the lots say more shares than the account holds ("{institution} holds fewer shares than your unsold ESPP
+lots; check the lots on the ESPP page and mark any you sold"). Its fix links to the Connections page.
+The sentences are built in one
 place, `services/connections/attention.py`, which the overview's `attention` and `GET /connections/attention`
 also read.
 
@@ -906,6 +1067,12 @@ tables. With logins linked it is `alembic stamp f12026120701`, which moves only 
 tables (the old code never reads them), so no login and no Plaid slot is lost; coming forward again then
 needs `alembic stamp f12026121701` with the new image **before** the new code boots, or its `upgrade head`
 would try to create tables that exist.
+
+The share-count revision (`f12026121703`, §4.9) is three nullable columns on one table. Rolling it back:
+`alembic downgrade f12026121702` with the new image (drops the three columns; no login, reading or Plaid
+slot is touched), then check out the previous commit and rebuild. A split by ESPP shares saved meanwhile
+should be set back to **Nothing yet** first: the older code knows only contribution splits and would
+estimate its two rows from last month's proportions.
 
 ### 13.3 README
 
@@ -943,6 +1110,18 @@ provider setting so a developer's `.env` can never reach a provider from a test)
   and the count; remove with the provider down; return URL validation; nothing secret in any response.
 - books: prune; restore keeps the six tables, re-points or unmaps mappings, preserves the two run rows;
   export lists none of the tables.
+- shares: the division (lots below, at and above the count; no shares; no price; a total below the shares'
+  value; rounding; negatives and non-finite inputs), what makes a split one by shares, unsold lots as of a
+  day (bought later, sold before, sold that day).
+- split by ESPP shares, through each layer: the positions call and its parsing (symbol and raw symbol,
+  several results summed, contracts skipped, an unreadable count refused); the count stored with the
+  reading, replaced by a later read, absent without a ticker or when the call fails (and nothing but the
+  code logged); the mapping's three refusals; the proposal's two synced rows, the short note, the reading
+  chosen (an unpriced count passed over for a later whole one), a count of another ticker ignored, half a
+  split not divided; the recorder writing both rows, filling both when the count arrives late, and never
+  one row of a split alone (either kind); only one account split this way; the overview's `shares`,
+  coverage words and `employer_ticker`; the three attention sentences and their three-day grace; the
+  migration down and up.
 - config: blank is unset; sandbox refused outside dev; an unknown `PLAID_ENV` refused.
 - scheduler: the job, its trigger, the catch-up.
 - health: each severity.
@@ -952,7 +1131,8 @@ token, exchange, read, reset the login, read again and see `ReconnectRequired`);
 
 Frontend (vitest, Testing Library): the client's requests; the page in each state (not configured, empty, each
 status, the limit); linking with a stubbed `window.Plaid` (success, duplicate, exit, script failure); the
-SnapTrade return; mapping, split and rule dialogs with their refusals; the wizard's prefill, marks coming and
+SnapTrade return (also when the page's first render is thrown away by a sibling that suspends, and once only
+under StrictMode); mapping, split, split-by-shares and rule dialogs with their refusals; the wizard's prefill, marks coming and
 going with typing, the summary line, **Use the readings**, and that a failed proposal leaves the wizard as it
 is. Invented figures and names only.
 
@@ -960,6 +1140,6 @@ is. Invented figures and names only.
 
 Spending and transactions (phase 2, now its own record:
 [`2026-12-17-spending-from-transactions-design.md`](2026-12-17-spending-from-transactions-design.md)). Entering provider keys in Settings. Plaid webhooks and real-time balance
-refresh. Linking from a phone browser. Holdings and positions. Cards readable only from a phone app. A Content-Security-Policy for nginx
+refresh. Linking from a phone browser. Holdings and positions, beyond the one share count §8.5 reads. Cards readable only from a phone app. A Content-Security-Policy for nginx
 (none exists today; adding one unattended risks blocking the app, so it is left as a follow-up to do with the
 Plaid script's origin allowed).
