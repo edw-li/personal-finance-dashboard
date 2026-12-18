@@ -152,6 +152,16 @@ ticker** set in Settings (the stock whose shares are counted), and the count is 
 balances, so a newly linked account shows its arithmetic after the next read (**Read balances now**
 does it at once).
 
+**One holding in a row of its own.** A brokerage account can hold a position the books keep
+separately, such as a treasury fund used as savings beside other investments. On a brokerage login's
+account, **Split by a holding…** gives one row that holding's value (its shares at the price the
+brokerage reports) and another row the rest of the account, so the two always add up to what was
+read. Tick **Take what is borrowed on margin out of this holding's value** to have the account's
+margin loan come out of that row instead of the other. It is a reading, not an estimate, and any
+number of accounts can be split this way. The holdings and the cash are read with the daily
+balances and kept with each reading (never exported), so the dialog lists what the account held when
+it was last read; a purchase or sale shows from the next read.
+
 **Reconnecting.** Consent lapses at some banks about yearly, SnapTrade connections every few weeks.
 The login shows **Needs you to sign in again** (Data health says so too); **Reconnect** signs the same
 login in again — no new Plaid slot — and reads it straight after.
@@ -177,6 +187,12 @@ A card or loan read through a brokerage login is stored as the amount owed, like
 ticks the box. To roll it back, run `alembic downgrade f12026121703` with the new image before
 checking out the previous commit, then clear the box on such an account: the older code reads the
 provider's negative figure and would otherwise store the debt as an asset.
+
+The split by a holding adds migration `f12026121705` (chained on `f12026121704`): `holdings` and
+`cash` on `balance_readings`, `holding_symbol` and `holding_less_loan` on `connection_accounts`. To
+roll back, set any account split by a holding back to **Nothing yet**, run `alembic downgrade
+f12026121704` with the new image (it drops the four columns and touches no login, reading or Plaid
+slot), then check out the previous commit and rebuild.
 
 **What stays manual.** An account no provider returns stays typed each month, or follows a rule
 (**Keep it the same each month**, **Change it by an amount each month**): a card Plaid can read only

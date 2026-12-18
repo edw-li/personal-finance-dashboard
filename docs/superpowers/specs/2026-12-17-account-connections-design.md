@@ -145,6 +145,8 @@ null): the row is the record that a Plaid slot was spent.
 | `account_id` | int, null | Soft reference to `accounts.id`; set only in `direct` mode |
 | `invert_sign` | bool | Default true for `credit`, `loan`, `line_of_credit`, `mortgage` (kinds read as an amount owed, §6.2 and §6.3); else false |
 | `is_gone` | bool | The provider stopped listing it; default false |
+| `holding_symbol` | String(20), null | The holding a split by a holding isolates (§8.6); null on every other mapping |
+| `holding_less_loan` | bool | Whether what is borrowed on margin comes out of that holding's row (§8.6); default false |
 | `last_balance` | Numeric(14,2), null | Raw provider value, before any sign flip |
 | `last_balance_at` | timestamptz, null | |
 
@@ -156,10 +158,12 @@ Several external accounts may point at one dashboard account (`direct`); their r
 
 `id`, `connection_account_id` (FK, CASCADE), `account_id` (int, soft), `kind` String(16):
 `pre_tax` \| `roth` \| `after_tax` \| `employer_match` \| `none` (no new money, such as a rollover bucket),
-or, for a split by ESPP shares (§8.5), `espp` \| `rest`. Unique `(connection_account_id, account_id)`.
+or, for a split by ESPP shares (§8.5), `espp` \| `rest`, or, for a split by a holding (§8.6), `holding` \|
+`rest`. Unique `(connection_account_id, account_id)`.
 
-A split is one of two things, told apart by its members' kinds: a contribution split (two or more members
-of the first five kinds) or a split by ESPP shares (exactly one `espp` and one `rest`). Never a mix.
+A split is one of three things, told apart by its members' kinds: a contribution split (two or more members
+of the first five kinds), a split by ESPP shares (exactly one `espp` and one `rest`) or a split by a holding
+(exactly one `holding` and one `rest`). Never a mix.
 
 ### 4.4 `balance_readings` — one value per external account per product day
 
@@ -172,6 +176,12 @@ null means the count was not asked for or not answered; a symbol with 0 units me
 day replaces the day's row, share count included: the count belongs to the balance it was read beside, so
 a later read whose count failed leaves none rather than an earlier moment's. Rows older than 730 days are
 deleted by the daily job.
+
+A brokerage reading also carries what the account held (§8.6): `holdings` JSONB null, a list of
+`{"symbol", "name", "units", "price"}` (one entry per symbol; `units` and `price` decimal strings or null),
+and `cash` Numeric(14,2) null, the account's cash, negative when money is borrowed on margin. Null means
+not asked or not answered, and both follow the same-day replacement rule above. Like every connections
+table they are never exported.
 
 ### 4.5 `account_rules` — accounts that follow a rule instead of a feed
 
@@ -228,6 +238,13 @@ and code from before this revision would read a stored `espp`/`rest` split as a 
 chained on `f12026121703`: data only (§6.3). For every SnapTrade account of a kind read as an amount owed it
 negates the stored readings and last balance (net value to amount owed) and sets `invert_sign`. No table or
 column changes; no Plaid account is touched. Downgrade negates the figures back and leaves the flag set.
+
+`backend/alembic/versions/20261217_0500_f12026121705_reading_holdings.py`, revision `f12026121705`, chained
+on `f12026121704`: adds `balance_readings.holdings` and `.cash` (nullable) and
+`connection_accounts.holding_symbol` (nullable) and `.holding_less_loan` (not null, server default false).
+Downgrade drops the four: the readings stay, and a split by a holding saved meanwhile has nothing to
+divide by, so set it back to **Nothing yet** before running older code (which would estimate its two
+rows as a contribution split).
 
 ## 5. Configuration and secrets
 
@@ -389,6 +406,8 @@ signature = base64.b64encode(hmac.new(consumer_key.encode(), message.encode(), h
 | `logins()` | `GET /authorizations` then `GET /accounts/all` | Returns `list[ProviderLogin]` |
 | `remove(connection_id)` | `DELETE /connection/{id}` | |
 | `position(account_id, symbol)` | `GET /accounts/{id}/positions/all` | Returns `StockPosition(symbol, units, price)`: the account's holding of one stock (§8.5) |
+| `positions(account_id, symbol, currency)` | `GET /accounts/{id}/positions/all` | Returns `AccountPositions(holdings, position, position_error)` from one request: every symbol held (§8.6) and, when `symbol` is given, that stock's count by `position`'s rules. A holding quoted in another currency than the account's has no price |
+| `cash(account_id, currency)` | `GET /accounts/{id}/balances` | Returns the account's cash in its own currency (negative when money is borrowed on margin), or `None` when no row is in that currency (§8.6) |
 
 `logins` mapping: an authorization gives `external_id` (`id`), institution (`brokerage.name`, `brokerage.slug`),
 `needs_reconnect` (`disabled`). `GET /accounts/all` answers `{"results": [...]}`; each result joins its login by
@@ -459,14 +478,17 @@ Errors: body `{detail, status_code, code}`. 401/403 → `ProviderError` ("SnapTr
    today it would be recorded on the 1st as read that day. A login that lists accounts but yields no reading
    at all (every balance missing or stale) becomes `error` with a sentence saying which, and is not ok in
    the run record; one with no accounts at all stays `active`.
-   **Share counts.** While the ESPP ticker is set (`app_settings['espp_ticker']`, read through
-   `services/employer_ticker.py`), each SnapTrade account that has a balance is also asked how many shares
-   of that stock it holds (§6.3), and the answer goes on the day's reading (§4.4). Nothing is asked without
-   a ticker, or of a login that is listed but not read. A count that cannot be read is logged by its error
-   code or class name only and costs the reading nothing: the balance is stored without one. Once the
-   service does not answer (a timeout, a 5xx, a rate limit) the login's remaining accounts are not asked
-   that run: each would wait out the same timeout while the run holds its lock. Every account
-   is asked, not only one already split, so the split's dialog can show its arithmetic before anything is
+   **Holdings, cash and share counts.** Each SnapTrade account that has a balance is also asked what it
+   holds and its cash (§6.3, §8.6), with or without an ESPP ticker, and, while the ticker is set
+   (`app_settings['espp_ticker']`, read through `services/employer_ticker.py`), how many shares of that
+   stock it holds (§8.5): the positions once, the cash once. The answers go on the day's reading (§4.4).
+   Nothing is asked of a login that is listed but not read. A part that cannot be read is logged by its
+   error code or class name only and costs the reading nothing: the balance is stored without it. Once
+   the service does not answer for the positions (a timeout, a 5xx, a rate limit) the login's remaining
+   accounts are asked neither that run: each would wait out the same timeout while the run holds its
+   lock. Once it does not answer for the cash alone, only the cash is no longer asked: the positions,
+   which a split by ESPP shares needs, were answered a moment before and are still read. Every account
+   is asked, not only one already split, so a split's dialog can show its arithmetic before anything is
    saved (§11.2).
 6. Each login commits on its own, so one failure loses nothing already read.
 7. Delete readings older than 730 days.
@@ -609,6 +631,109 @@ claims other shares for those days. A lot holds one sale date, so a lot sold in 
 so short of editing its share count. Shares of the employer's stock held in the account that came from
 neither source (bought on the open market) count as the rest. A manual read later in the day of a sale
 still counts that day's sold lot, until the next day's read.
+
+### 8.6 Splitting by a holding (`services/connections/holding.py`, pure)
+
+A brokerage account can hold one position the books keep in a row of its own: a treasury fund used as
+savings, held beside other investments in the same account. A split by a holding gives one row that
+holding's value and the other row the rest of the account, so the two add up to what was read. Like §8.5 it
+is a reading divided, not an estimate, and needs nothing from last month. Unlike §8.5 it needs no lots, so
+any number of accounts may be split this way.
+
+**What is read.** For every brokerage (SnapTrade) account that is read, the daily read also stores what
+the account held (§4.4): `holdings`, one entry per symbol from the same positions answer the ESPP count
+comes from (contracts and cash-like kinds left out, as there; several entries of one symbol added
+together; the first usable price; an entry whose count cannot be read gives that symbol `units: null`
+rather than failing the others; a symbol with an entry quoted in another currency than the account's
+gets `price: null`, since nothing converts one currency to another), and `cash`, from
+`GET /accounts/{id}/balances` (the sum of `cash` over the rows in the account's currency). Both are asked
+with or without an employer ticker. Either that cannot be
+read is logged by its code alone and left null; the balance is still a reading. Nothing held is ever
+logged.
+
+**The arithmetic** (`divide_by_holding(total, units, price, loan)`). For a reading with total T, `units`
+shares of the chosen symbol at `price`, and `loan` (what is borrowed on margin, `max(−cash, 0)`, used only
+when the split says the loan comes out of the holding's row; otherwise zero):
+
+- `value = cents(units × price)`;
+- `holding = min(max(value − loan, 0), T)`; `rest = T − holding`. Rounded half-up to cents. Neither figure
+  is ever negative and they add back to T exactly. A loan larger than the holding leaves the holding's row
+  at zero and the remainder of the loan in the rest.
+- No division when the holdings were not read (or the symbol's count is null), when T, `units` or `loan`
+  is negative or not finite, when there are shares to value and no positive price, or when the loan is
+  wanted and `cash` was not read. A symbol the account does not hold is zero shares and needs no price:
+  everything is the rest.
+
+**Which reading** (`select_reading(..., counted=True)` with the holding's own test): the earliest reading in
+the month's window that can be divided, and when there is none, the earliest reading all the same, so the
+rows can say the total was read and could not be split.
+
+**In the proposal.** Both members are `synced` rows from the one reading, `label` the institution,
+`reading_date` the reading's, sign applied after the division, `group` the split (§9 keeps the pair
+together). A reading that is usable and cannot be divided gives no figure: the rows fall through to rule,
+carried or none with §8.2's "could not be split" note. When the holdings were read and hold none of the
+symbol, the holding's row carries "{institution} holds no {symbol}". A split that lost a member is not
+divided.
+
+**Mapping** (`PUT /connections/accounts/{id}/mapping`, §10.3): `mode: "split"`, members exactly one
+`holding` and one `rest`, plus `holding_symbol` and optionally `holding_less_loan` (default false). The
+symbol is trimmed and upper-cased and must be 1 to 20 characters of `A-Z`, `0-9`, `.` or `-`, starting with
+a letter or digit. Refused, 422, each with its own sentence: any other shape ("A split by a holding takes
+two accounts: one for the holding and one for everything else."); a login that is not SnapTrade ("Only a
+brokerage login reports its holdings: {account} cannot be split by a holding."); a missing or malformed
+symbol ("Choose the holding to split by."). The target rules of §10.3 apply to its two members. Any other
+mapping clears `holding_symbol` and `holding_less_loan`. `mapping` in every answer carries both fields
+(`null` and `false` when the mapping is not a split by a holding).
+
+**What the dialog needs** (`GET /connections/accounts/{id}/holdings`): the newest reading of the account
+that carries holdings, divided for every symbol it holds, so the page works no figure out:
+
+```json
+{"read_on": "2027-01-02", "loan": "325.12",
+ "holdings": [{"symbol": "ACME", "name": "Acme Treasury Fund", "units": "120.5", "price": "100.43",
+               "value": "12101.82", "rest": "38000.00",
+               "value_less_loan": "11776.70", "rest_less_loan": "38325.12"}],
+ "unvalued": []}
+```
+
+`read_on` is null and `holdings` empty when no reading carries holdings yet (and for an account that is
+not on a SnapTrade login). `loan` is null when that reading has no cash figure, and then the two
+`_less_loan` figures are null. Figures have the account's sign applied. Only symbols that divide are
+listed (counted and priced), largest value first, then by symbol. `unvalued` names, in order, the
+symbols the reading holds that could not be divided (no count, or shares with no usable price), so the
+page can tell "held, not valued" from "not held". A symbol the mapping would refuse (not 1 to 20 of
+`A-Z`, `0-9`, `.`, `-`) is in neither list: it is not offered. 404 for an unknown account.
+
+**Coverage and attention.** Each of the two rows reads "{institution}, split by {symbol}" under How each
+account updates. The attention list gains one sentence per split by a holding on a working login whose
+account is still listed, when no reading of the last three days can be divided: "{institution} has not
+reported the holdings in {account}, so its total cannot be split by {symbol}", with "the holdings and
+cash" in place of "the holdings" when the split takes what is borrowed out of the holding's row (a
+reading without its cash is then one that cannot be divided).
+
+**On the page.** What a brokerage login's account fills gains **Split by a holding…** (shown as "Split
+by {symbol}" once stored), and **Edit split…** opens the same dialog on what is stored. The dialog
+(`HoldingDialog.tsx`) asks the server for the holdings when it opens and offers: the holding (a select
+of the symbols held, each with its share count and price; the stored symbol is offered even when it is
+no longer held), the account its value goes to, the account everything else goes to, and a checkbox,
+"Take what is borrowed on margin out of this holding's value". Beneath, from the server's figures:
+"Last read Jan 2, 2027: 120.5 ACME shares at $100.43." then, when a loan is read and is not zero,
+"Borrowed on margin: $325.12." then "{holding account}: $11,776.70. Everything else: $38,325.12." (the
+`_less_loan` pair when the box is ticked, the plain pair otherwise). With the box ticked and no cash
+figure in the last reading, the amounts line is replaced by "What is borrowed is read with the balances:
+the figures will show after the next read." With no holdings read yet (`read_on` null): "The holdings
+are read with the balances: choose Read balances now, or wait for the next daily read." A reading that
+holds nothing a split could be by says "Last read Jan 2, 2027: the account held nothing to split by."
+Save is quiet while there is nothing to choose and nothing stored; a stored split keeps its symbol as a
+choice, so its accounts and its loan box can still be changed after the holding is sold ("…: the
+account held no ACME.") or when it could not be valued ("…: the account's ACME could not be
+valued."). Save refuses, in
+the dialog, a missing holding, a missing account on either side, and the same account twice; the server's
+sentence is shown for anything else. Replacing another mapping asks first, as the other splits do.
+
+**What it cannot know.** The provider reports the account as it stands when read, so a purchase or sale
+of the holding moves value between the two rows from the next reading. What is borrowed is the account's
+whole negative cash, whatever it was borrowed for.
 
 ## 9. Automatic recording
 
@@ -796,6 +921,16 @@ cannot be split by ESPP shares."), with the ESPP ticker set ("Set the ESPP ticke
 split counts that stock's shares."), and only when no other external account is already split this way
 ("{account} is already split by ESPP shares: your lots can be counted against one account only."). The
 target rules above apply to its two members as to any split's.
+
+A split whose members name `holding` is a split by a holding (§8.6): the same body with `holding_symbol`
+and, optionally, `holding_less_loan`:
+
+```json
+{"mode": "split", "members": [{"account_id": 27, "kind": "holding"}, {"account_id": 53, "kind": "rest"}],
+ "holding_symbol": "ACME", "holding_less_loan": true}
+```
+
+Its refusals and `GET /connections/accounts/{id}/holdings` are in §8.6.
 
 `PUT /connections/rules/{account_id}` body `{"kind": "carry_forward"}` or
 `{"kind": "monthly_step", "amount": "-50.00"}` → `{"account_id", "kind", "amount"}`. 422 for an unknown account,
@@ -1092,6 +1227,10 @@ The amounts-owed revision (`f12026121704`, §4.9, §6.3) changes data only. Roll
 loans back to net values), then check out the previous commit and rebuild, then clear **Stored as
 negative** on each such account: the older code stores the provider's negative figure as it comes, and
 with the box ticked would record the debt as an asset.
+
+The holdings revision (`f12026121705`, §4.9, §8.6) is four columns. Rolling it back: set any account split
+by a holding back to **Nothing yet**, run `alembic downgrade f12026121704` with the new image (drops the
+four; no login, reading or Plaid slot is touched), then check out the previous commit and rebuild.
 
 ### 13.3 README
 
