@@ -10,6 +10,8 @@ import pytest
 
 from app.services.connections.providers import snaptrade
 from app.services.connections.providers.base import (
+    AccountPositions,
+    Holding,
     ProviderError,
     ProviderUnavailable,
     StockPosition,
@@ -798,3 +800,242 @@ async def test_the_positions_call_logs_no_holding(caplog):
     await client(positions([held(units="317", price="20.19")])).position("acct-1", "ACME")
     for value in ("317", "20.19", CONSUMER_KEY, f"clientId={CLIENT_ID}"):
         assert value not in caplog.text
+
+
+# --- everything an account holds (spec §8.6) ------------------------------------------------------
+
+
+async def test_one_positions_request_gives_every_holding_and_the_stocks_count():
+    recorder = positions(
+        [
+            held(symbol="acmt", units="120.5", price="100.43", description="Acme Treasury Fund"),
+            held(units="300", price="20.00"),
+        ]
+    )
+    read = await client(recorder).positions("acct-1", "ACME")
+    assert read == AccountPositions(
+        holdings=(
+            Holding("ACMT", "Acme Treasury Fund", Decimal("120.5"), Decimal("100.43")),
+            Holding("ACME", "Acme Corp", Decimal("300"), Decimal("20.00")),
+        ),
+        position=StockPosition("ACME", Decimal("300"), Decimal("20.00")),
+    )
+    (request,) = recorder.requests
+    assert (request.method, request.url.path) == ("GET", POSITIONS)
+    assert request.headers["Signature"] == signature(CONSUMER_KEY, POSITIONS, QUERY, None)
+
+
+async def test_without_a_stock_asked_for_only_the_holdings_are_given():
+    read = await client(positions([held()])).positions("acct-1", None)
+    assert read.position is None and read.position_error is None
+    assert [h.symbol for h in read.holdings] == ["ACME"]
+
+
+async def test_several_entries_of_one_symbol_are_added_together_at_the_first_usable_price():
+    entries = [
+        held(symbol="ACMT", units="10", price=None),
+        held(symbol="acmt", units="2.5", price="100.00"),
+        held(symbol="ACMT", units="1", price="99.00"),
+    ]
+    (holding,) = (await client(positions(entries)).positions("acct-1", None)).holdings
+    assert (holding.units, holding.price) == (Decimal("13.5"), Decimal("100.00"))
+
+
+async def test_contracts_and_cash_are_left_out_of_the_holdings():
+    entries = [
+        held(symbol="ACMT", units="10"),
+        held(symbol="ACMT", units="4", kind="option"),
+        {"instrument": {"kind": "cash"}, "units": "582.08"},
+        {"instrument": {"kind": "Future", "symbol": None}, "units": "1"},
+    ]
+    holdings = (await client(positions(entries)).positions("acct-1", None)).holdings
+    assert [(h.symbol, h.units) for h in holdings] == [("ACMT", Decimal("10"))]
+
+
+async def test_a_holding_quoted_in_another_currency_has_no_price():
+    entries = [
+        held(symbol="ACMT", units="10", price="100.00"),
+        {**held(symbol="ACMC", units="100", price="50.00"), "currency": "CAD"},
+        {**held(symbol="ACMD", units="5", price="8.00"), "currency": {"code": "cad"}},
+        {**held(symbol="ACMN", units="2", price="3.00"), "currency": None},
+    ]
+    holdings = (await client(positions(entries)).positions("acct-1", None, "USD")).holdings
+    # Nothing converts one currency to another, so the two quoted in another are counted and
+    # not priced; an entry that states no currency is taken to be in the account's.
+    assert [(h.symbol, h.units, h.price) for h in holdings] == [
+        ("ACMT", Decimal("10"), Decimal("100.00")),
+        ("ACMC", Decimal("100"), None),
+        ("ACMD", Decimal("5"), None),
+        ("ACMN", Decimal("2"), Decimal("3.00")),
+    ]
+
+
+async def test_the_accounts_own_currency_decides_which_holdings_are_priced():
+    entries = [
+        held(symbol="ACMT", units="10", price="100.00"),
+        {**held(symbol="ACMC", units="100", price="50.00"), "currency": "CAD"},
+    ]
+    in_cad = (await client(positions(entries)).positions("acct-1", None, "cad")).holdings
+    assert [(h.symbol, h.price) for h in in_cad] == [("ACMT", None), ("ACMC", Decimal("50.00"))]
+    # An account that states no currency is read as US dollars.
+    unstated = (await client(positions(entries)).positions("acct-1", None)).holdings
+    assert [(h.symbol, h.price) for h in unstated] == [
+        ("ACMT", Decimal("100.00")),
+        ("ACMC", None),
+    ]
+
+
+async def test_one_entry_in_another_currency_leaves_the_whole_symbol_unpriced():
+    entries = [
+        held(symbol="ACMT", units="10", price="100.00"),
+        {**held(symbol="ACMT", units="5", price="70.00"), "currency": "CAD"},
+    ]
+    (holding,) = (await client(positions(entries)).positions("acct-1", None, "USD")).holdings
+    assert (holding.units, holding.price) == (Decimal("15"), None)
+
+
+async def test_the_raw_symbol_names_a_holding_without_a_symbol():
+    entry = held(symbol=None, raw_symbol="acmt")
+    (holding,) = (await client(positions([entry])).positions("acct-1", None)).holdings
+    assert holding.symbol == "ACMT"
+
+
+@pytest.mark.parametrize("units", [None, "", "abc", "-5", "NaN", True, "1e13"])
+async def test_a_holding_whose_count_cannot_be_read_has_no_count_and_the_others_stand(units):
+    entries = [held(symbol="ACMT", units=units), held(units="300")]
+    read = await client(positions(entries)).positions("acct-1", "ACME")
+    assert [(h.symbol, h.units) for h in read.holdings] == [
+        ("ACMT", None),
+        ("ACME", Decimal("300")),
+    ]
+    assert read.position == StockPosition("ACME", Decimal("300"), Decimal("20.00"))
+
+
+async def test_a_count_once_unreadable_stays_unreadable_whatever_entries_follow():
+    entries = [held(symbol="ACMT", units="x"), held(symbol="ACMT", units="10")]
+    (holding,) = (await client(positions(entries)).positions("acct-1", None)).holdings
+    assert holding.units is None
+
+
+async def test_entries_adding_up_past_what_a_count_can_be_have_no_count():
+    entries = [held(symbol="ACMT", units="600000000000"), held(symbol="ACMT", units="600000000000")]
+    (holding,) = (await client(positions(entries)).positions("acct-1", None)).holdings
+    assert holding.units is None
+
+
+async def test_a_stock_count_that_cannot_be_read_fails_only_the_count():
+    read = await client(positions([held(units="many")])).positions("acct-1", "ACME")
+    assert read.position is None and read.position_error == "bad_response"
+    assert read.holdings == (Holding("ACME", "Acme Corp", None, Decimal("20.00")),)
+
+
+@pytest.mark.parametrize(
+    "entry",
+    ["x", None, {"units": "9"}, {"instrument": {"kind": "stock"}, "units": "9"}],
+)
+async def test_an_entry_that_cannot_be_identified_makes_the_whole_answer_unreadable(entry):
+    with pytest.raises(ProviderError) as caught:
+        await client(positions([held(), entry])).positions("acct-1", "ACME")
+    assert caught.value.code == "bad_response"
+
+
+@pytest.mark.parametrize(
+    ("instrument", "expected"),
+    [
+        ({"description": "  Acme Treasury Fund  "}, "Acme Treasury Fund"),
+        ({"description": None, "name": "Acme Treasury"}, "Acme Treasury"),
+        ({"description": "", "name": None}, None),
+        ({"description": "A" * 80}, "A" * 60),
+        ({"description": 42}, "42"),
+    ],
+)
+async def test_a_holdings_name_is_its_description_trimmed(instrument, expected):
+    entry = held(symbol="ACMT")
+    entry["instrument"].update(instrument)
+    (holding,) = (await client(positions([entry])).positions("acct-1", None)).holdings
+    assert holding.name == expected
+
+
+# --- an account's cash (spec §8.6) ----------------------------------------------------------------
+
+BALANCES = "/accounts/acct-1/balances"
+
+
+def balances(body: object, status: int = 200) -> Recorder:
+    return Recorder({("GET", BALANCES): httpx.Response(status, json=body)})
+
+
+def cash_row(code: object, cash: object) -> dict:
+    return {"currency": {"code": code, "name": "Dollar"}, "cash": cash, "buying_power": cash}
+
+
+async def test_the_cash_is_the_sum_of_the_rows_in_the_accounts_currency():
+    recorder = balances(
+        [cash_row("USD", "-325.12"), cash_row("CAD", "40.00"), cash_row("usd", 20.5)]
+    )
+    assert await client(recorder).cash("acct-1", "USD") == Decimal("-304.62")
+    (request,) = recorder.requests
+    assert (request.method, request.url.path) == ("GET", BALANCES)
+    assert request.headers["Signature"] == signature(CONSUMER_KEY, BALANCES, QUERY, None)
+
+
+async def test_an_account_that_states_no_currency_is_read_in_us_dollars():
+    recorder = balances([cash_row("CAD", "40.00"), cash_row("USD", "12.00")])
+    assert await client(recorder).cash("acct-1", None) == Decimal("12.00")
+    assert await client(recorder).cash("acct-1", "  ") == Decimal("12.00")
+
+
+async def test_an_account_in_another_currency_takes_that_currencys_rows():
+    recorder = balances([cash_row("CAD", "40.00"), cash_row("USD", "12.00")])
+    assert await client(recorder).cash("acct-1", "cad") == Decimal("40.00")
+
+
+async def test_a_currency_given_as_a_plain_code_is_read_too():
+    recorder = balances([{"currency": "USD", "cash": "7.25"}])
+    assert await client(recorder).cash("acct-1", "USD") == Decimal("7.25")
+
+
+@pytest.mark.parametrize(
+    "body",
+    [[], [cash_row("CAD", "40.00")], [{"currency": None, "cash": "1"}], [{"cash": "1"}]],
+)
+async def test_no_row_in_the_accounts_currency_is_no_cash_figure(body):
+    assert await client(balances(body)).cash("acct-1", "USD") is None
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        {"balances": []},
+        "x",
+        None,
+        ["x"],
+        [cash_row("USD", "plenty")],
+        [cash_row("USD", None)],
+        [cash_row("USD", "1e13")],
+        [cash_row("USD", "600000000000"), cash_row("USD", "600000000000")],
+    ],
+)
+async def test_a_balances_answer_that_cannot_be_read_is_a_provider_error(body):
+    with pytest.raises(ProviderError) as caught:
+        await client(balances(body)).cash("acct-1", "USD")
+    assert caught.value.code == "bad_response"
+
+
+async def test_a_refused_or_unavailable_balances_call_raises_like_any_other():
+    with pytest.raises(ProviderError) as caught:
+        await client(Recorder({("GET", BALANCES): snap_error(410)})).cash("acct-1", "USD")
+    assert not isinstance(caught.value, ProviderUnavailable)
+    with pytest.raises(ProviderUnavailable):
+        await client(Recorder({("GET", BALANCES): snap_error(503)})).cash("acct-1", "USD")
+
+
+async def test_neither_the_holdings_nor_the_cash_is_logged(caplog):
+    caplog.set_level(logging.DEBUG)
+    entry = held(symbol="ZQXT", units="317.25", price="41.97", description="Zqx Treasury")
+    await client(positions([entry])).positions("acct-1", "ACME")
+    await client(balances([cash_row("USD", "-123.45")])).cash("acct-1", "USD")
+    logged = caplog.text
+    for value in ("ZQXT", "317.25", "41.97", "Zqx Treasury", "123.45", CONSUMER_KEY):
+        assert value not in logged
+    assert f"clientId={CLIENT_ID}" not in logged and f"timestamp={NOW}" not in logged

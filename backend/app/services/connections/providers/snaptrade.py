@@ -11,7 +11,12 @@ first live account's key names are logged once so a field named differently can 
 An account's positions (GET /accounts/{id}/positions/all) were read from the live service on
 2026-12-17: `results` is a list of {instrument: {kind, symbol, raw_symbol, …}, units, price,
 currency}, the figures as strings. The older /positions and /holdings answer 410. The reference
-gives the call no paging parameter, so the list is taken as the whole of the account.
+gives the call no paging parameter, so the list is taken as the whole of the account. The
+one answer gives both the employer stock's count (spec §8.5) and every symbol held (§8.6).
+
+An account's cash comes from GET /accounts/{id}/balances: a list of {currency: {code}, cash,
+buying_power}, one row per currency. Nothing held (a symbol, a count, a price, the cash) is
+ever logged.
 """
 
 import base64
@@ -30,6 +35,9 @@ import httpx
 
 from app.models.connections import INVERTED_KINDS
 from app.services.connections.providers.base import (
+    MAX_ABS_BALANCE,
+    AccountPositions,
+    Holding,
     ProviderAccount,
     ProviderError,
     ProviderLogin,
@@ -58,6 +66,11 @@ NOT_SHARES = frozenset(
 # past these cannot be stored, and none is a real holding or a real price.
 UNITS_PLACES, MAX_UNITS = Decimal("0.000001"), Decimal("1e12")
 PRICE_PLACES, MAX_PRICE = Decimal("0.0001"), Decimal("1e10")
+# A holding's name is shown beside its symbol in a select: a description longer than this is
+# cut there.
+NAME_LENGTH = 60
+# The currency an account's cash is read in when the account states none.
+USD = "USD"
 
 # The key names of the first account object, logged once per process (names, never values).
 _account_keys_logged = False
@@ -182,12 +195,58 @@ class SnapTradeClient:
         """How many shares of `symbol` the account holds now, and what SnapTrade says one is
         worth. An account that does not hold it holds zero, at no price. A holding whose count
         cannot be read is an error, never zero: zero would be recorded as "holds none"."""
+        return _holding(await self._positions(account_id), symbol.strip().upper())
+
+    async def positions(
+        self, account_id: str, symbol: str | None, currency: str | None = None
+    ) -> AccountPositions:
+        """Everything the account holds now, by symbol (spec §8.6), and its holding of `symbol`
+        by position()'s rules when one is asked for, from ONE request. A count of `symbol` that
+        cannot be read fails only that count (`position_error`); an entry that cannot be told
+        apart from any other fails both, as it fails position(). `currency` is the account's
+        own (US dollars when it states none): a holding quoted in another is given no price,
+        since nothing here converts one currency to another."""
+        results = await self._positions(account_id)
+        holdings = _holdings(results, currency)
+        if symbol is None:
+            return AccountPositions(holdings=holdings, position=None)
+        try:
+            position = _holding(results, symbol.strip().upper())
+        except ProviderError as exc:
+            return AccountPositions(holdings=holdings, position=None, position_error=exc.code)
+        return AccountPositions(holdings=holdings, position=position)
+
+    async def cash(self, account_id: str, currency: str | None) -> Decimal | None:
+        """The account's cash in its own currency (US dollars when it states none): the sum of
+        `cash` over the balance rows in that currency, negative when money is borrowed on
+        margin. None when no row is in that currency. A row in it whose cash cannot be read is
+        a bad answer, not a smaller sum: the loan taken from it would be understated."""
+        path = f"/accounts/{quote(account_id, safe='')}/balances"
+        answer = await self._request("GET", path)
+        if not isinstance(answer, list):
+            raise _bad_answer()
+        wanted = (currency or "").strip().upper() or USD
+        total: Decimal | None = None
+        for row in answer:
+            if not isinstance(row, dict):
+                raise _bad_answer()
+            if _currency_code(row.get("currency")) != wanted:
+                continue
+            amount = parse_money(row.get("cash"))
+            if amount is None:
+                raise _bad_answer()
+            total = amount if total is None else total + amount
+        if total is not None and abs(total) >= MAX_ABS_BALANCE:
+            raise _bad_answer()  # several rows can add up past what the column holds
+        return total
+
+    async def _positions(self, account_id: str) -> list:
         path = f"/accounts/{quote(account_id, safe='')}/positions/all"
         answer = await self._request("GET", path)
         results = answer.get("results") if isinstance(answer, dict) else None
         if not isinstance(results, list):
             raise _bad_answer()
-        return _holding(results, symbol.strip().upper())
+        return results
 
     async def remove(self, connection_id: str) -> None:
         await self._request("DELETE", f"/connection/{quote(connection_id, safe='')}")
@@ -320,6 +379,78 @@ def _holding(results: list, symbol: str) -> StockPosition:
     if units >= MAX_UNITS:  # several entries can add up past what the column holds
         raise _bad_answer()
     return StockPosition(symbol=symbol, units=units, price=price)
+
+
+def _currency_code(value: object) -> str | None:
+    """A currency as its upper-cased code, from a code or an object carrying one; None when
+    there is none to read."""
+    if isinstance(value, dict):
+        value = value.get("code")
+    code = optional_str(value) if isinstance(value, str) else None
+    return None if code is None else code.upper()
+
+
+def _holdings(results: list, currency: str | None = None) -> tuple[Holding, ...]:
+    """Every symbol among the account's positions (spec §8.6), in the order first seen: their
+    entries added together, the first usable price, the instrument's description as its name.
+    Contracts and cash-like kinds are left out, as position() leaves them out. A count that
+    cannot be read makes that symbol's count unknown (None) and leaves the others alone; an
+    entry that cannot be told apart from any other (no instrument, or one with no name that
+    is not a contract or cash) makes the whole answer unreadable, as it does for position().
+
+    `currency` is the account's own (US dollars when it states none). A symbol with an entry
+    quoted in another currency is given no price: its shares times that price is not an
+    amount of the account's total, and nothing here converts one currency to another. An
+    entry that states no currency is taken to be in the account's."""
+    wanted = (currency or USD).strip().upper()
+    units: dict[str, Decimal | None] = {}
+    prices: dict[str, Decimal | None] = {}
+    names: dict[str, str | None] = {}
+    foreign: set[str] = set()
+    for raw in results:
+        instrument = raw.get("instrument") if isinstance(raw, dict) else None
+        if not isinstance(instrument, dict):
+            raise _bad_answer()
+        kind = optional_str(instrument.get("kind"))
+        if kind is not None and kind.lower() in NOT_SHARES:
+            continue
+        named = optional_str(instrument.get("symbol")) or optional_str(instrument.get("raw_symbol"))
+        if named is None:
+            raise _bad_answer()
+        symbol = named.upper()
+        if symbol not in units:
+            units[symbol] = Decimal("0")
+            names[symbol] = _name(instrument)
+            prices[symbol] = None
+        before = units[symbol]
+        held = _figure(raw.get("units"), UNITS_PLACES, MAX_UNITS)
+        if held is None or held < 0 or before is None:
+            units[symbol] = None
+        else:
+            total = before + held
+            # Several entries can add up past what a count can be: that symbol is unknown.
+            units[symbol] = total if total < MAX_UNITS else None
+        quoted_in = _currency_code(raw.get("currency"))
+        if quoted_in is not None and quoted_in != wanted:
+            foreign.add(symbol)
+        if prices[symbol] is None:
+            quoted = _figure(raw.get("price"), PRICE_PLACES, MAX_PRICE)
+            prices[symbol] = quoted if quoted is not None and quoted > 0 else None
+    return tuple(
+        Holding(
+            symbol=symbol,
+            name=names[symbol],
+            units=count,
+            price=None if symbol in foreign else prices[symbol],
+        )
+        for symbol, count in units.items()
+    )
+
+
+def _name(instrument: dict[str, Any]) -> str | None:
+    """The instrument's description (or its name), trimmed to what the dialog shows."""
+    named = optional_str(instrument.get("description")) or optional_str(instrument.get("name"))
+    return None if named is None else named[:NAME_LENGTH].strip() or None
 
 
 def _timestamps(value: object) -> Iterator[datetime]:

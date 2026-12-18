@@ -17,6 +17,7 @@ posture): they are the app's, and a constraint would need a migration every time
 import uuid
 from datetime import UTC, date, datetime
 from decimal import Decimal
+from typing import Any
 
 from sqlalchemy import (
     CheckConstraint,
@@ -28,8 +29,9 @@ from sqlalchemy import (
     Text,
     UniqueConstraint,
     func,
+    text,
 )
-from sqlalchemy.dialects.postgresql import UUID
+from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.engine.default import DefaultExecutionContext
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -108,6 +110,10 @@ class ConnectionAccount(Base):
     account_id: Mapped[int | None] = mapped_column()
     invert_sign: Mapped[bool] = mapped_column(default=_default_invert_sign)
     is_gone: Mapped[bool] = mapped_column(default=False)  # the provider stopped listing it
+    # The holding a split by a holding gives its own row (spec §8.6), upper-cased, and whether
+    # what is borrowed on margin comes out of that row. Null and false on every other mapping.
+    holding_symbol: Mapped[str | None] = mapped_column(String(20))
+    holding_less_loan: Mapped[bool] = mapped_column(default=False, server_default=text("false"))
     # The raw provider value, before any sign flip.
     last_balance: Mapped[Decimal | None] = mapped_column(Numeric(14, 2))
     last_balance_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
@@ -115,7 +121,8 @@ class ConnectionAccount(Base):
 
 class ConnectionSplitMember(Base):
     """One dashboard account a total is split across: a retirement plan's by contribution
-    source (spec §8.3), or a stock plan account's by ESPP shares (spec §8.5)."""
+    source (spec §8.3), a stock plan account's by ESPP shares (spec §8.5), or a brokerage
+    account's by one of its holdings (spec §8.6)."""
 
     __tablename__ = "connection_split_members"
     __table_args__ = (UniqueConstraint("connection_account_id", "account_id"),)
@@ -126,7 +133,8 @@ class ConnectionSplitMember(Base):
     )
     # A soft reference to accounts.id (no foreign key, see the module docstring).
     account_id: Mapped[int] = mapped_column()
-    # One of SPLIT_KINDS, or of services.connections.shares.SHARE_KINDS for a split by shares.
+    # One of SPLIT_KINDS, or of services.connections.shares.SHARE_KINDS for a split by shares,
+    # or of services.connections.holding.HOLDING_KINDS for a split by a holding.
     kind: Mapped[str] = mapped_column(String(16))
 
 
@@ -154,6 +162,11 @@ class BalanceReading(Base):
     stock_symbol: Mapped[str | None] = mapped_column(String(20))
     stock_units: Mapped[Decimal | None] = mapped_column(Numeric(18, 6))
     stock_price: Mapped[Decimal | None] = mapped_column(Numeric(14, 4))
+    # What a brokerage account held at this reading (spec §8.6): one object per symbol,
+    # {"symbol", "name", "units", "price"}, the figures decimal strings or null; and its cash,
+    # negative when money is borrowed on margin. Null = not asked or not answered.
+    holdings: Mapped[list[dict[str, Any]] | None] = mapped_column(JSONB(none_as_null=True))
+    cash: Mapped[Decimal | None] = mapped_column(Numeric(14, 2))
 
 
 class AccountRule(Base):

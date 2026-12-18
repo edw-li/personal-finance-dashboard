@@ -7,8 +7,10 @@ run the file's upgrade() through Alembic's operations, compare the result with B
 the way `alembic check` does, run downgrade(), and see the six gone. The full chain was also
 run through the alembic CLI on a scratch database (upgrade head, check, downgrade -1).
 
-f12026121703 later added three columns to one of the six (a reading's share count), so the
-comparison with the models is made after that revision's upgrade too, as the chain runs it."""
+f12026121703 later added three columns to one of the six (a reading's share count), and
+f12026121705 four more to two of them (what a reading held, and the holding a split is by), so
+the comparison with the models is made after those revisions' upgrades too, as the chain runs
+them."""
 
 import importlib.util
 from pathlib import Path
@@ -35,8 +37,9 @@ SIX = (
     "sync_months",
 )
 LATER = ("bank_transactions", "bank_transaction_feeds", "spending_feed_accounts")
-# The later revision that alters one of the six.
+# The later revisions that alter the six.
 SHARE_COUNTS = MIGRATION.with_name("20261217_0300_f12026121703_reading_share_counts.py")
+HOLDINGS = MIGRATION.with_name("20261217_0500_f12026121705_reading_holdings.py")
 
 
 def _migration(path: Path = MIGRATION):
@@ -82,13 +85,16 @@ def _prove(sync_conn) -> dict[str, object]:
     before = set(inspect(sync_conn).get_table_names())
     context = MigrationContext.configure(sync_conn, opts={"target_metadata": Base.metadata})
     share_counts = _migration(SHARE_COUNTS)
+    holdings = _migration(HOLDINGS)
     with Operations.context(context):
         migration.upgrade()
     after_up = set(inspect(sync_conn).get_table_names())
     with Operations.context(context):
         share_counts.upgrade()
+        holdings.upgrade()
     drift = [diff for diff in compare_metadata(context, Base.metadata) if _table_of(diff)]
     with Operations.context(context):
+        holdings.downgrade()
         share_counts.downgrade()
         migration.downgrade()
     after_down = set(inspect(sync_conn).get_table_names())

@@ -45,6 +45,7 @@ from app.schemas.connections import (
     ConnectionSettingsIn,
     ConnectionSettingsOut,
     ConnectionsOverviewOut,
+    HoldingsOut,
     LinkTokenIn,
     LinkTokenOut,
     MonthProposalOut,
@@ -60,6 +61,7 @@ from app.services import clock
 from app.services.connections import factory, mapping, sync, transactions
 from app.services.connections.attention import attention_sentences
 from app.services.connections.crypto import SecretUnreadable, decrypt, encrypt
+from app.services.connections.holding_preview import holdings_preview
 from app.services.connections.keys import PLAID_ITEM_LIMIT
 from app.services.connections.overview import (
     account_out,
@@ -103,6 +105,7 @@ NOT_SET_UP = {
 LIMIT_REACHED = f"All {PLAID_ITEM_LIMIT} lifetime Plaid logins are used."
 BUSY = str(sync.SyncBusy())
 UNKNOWN_LOGIN = "There is no such login."
+UNKNOWN_ACCOUNT = "There is no such linked account."
 FOREIGN_RETURN = "The return address must be on this dashboard's own address."
 UNREADABLE_TOKEN = (
     "The stored credential cannot be read: the server's key changed. Remove this login and "
@@ -585,7 +588,9 @@ async def _mark_removed(db: AsyncSession, connection: Connection) -> None:
     await db.execute(
         update(ConnectionAccount)
         .where(ConnectionAccount.connection_id == connection.id)
-        .values(mapping_mode="unmapped", account_id=None)
+        .values(
+            mapping_mode="unmapped", account_id=None, holding_symbol=None, holding_less_loan=False
+        )
     )
     connection.status = "removed"
     connection.status_detail = None
@@ -658,13 +663,28 @@ async def put_mapping(
             account_id=body.account_id,
             invert_sign=body.invert_sign,
             members=[(member.account_id, member.kind) for member in body.members or []],
+            holding_symbol=body.holding_symbol,
+            holding_less_loan=body.holding_less_loan,
         )
     except mapping.NotFound:
-        raise HTTPException(status_code=404, detail="There is no such linked account.") from None
+        raise HTTPException(status_code=404, detail=UNKNOWN_ACCOUNT) from None
     except mapping.Refused as exc:
         raise HTTPException(status_code=422, detail=exc.message) from None
     await db.commit()
     return await account_out(db, connection_account_id)
+
+
+@router.get("/accounts/{connection_account_id}/holdings", response_model=HoldingsOut)
+async def get_holdings(
+    connection_account_id: RowId, db: AsyncSession = Depends(get_db)
+) -> HoldingsOut:
+    """What the split-by-a-holding dialog shows (spec §8.6): the account's newest reading that
+    carries holdings, divided for every symbol it holds."""
+    row = await db.get(ConnectionAccount, connection_account_id)
+    if row is None:
+        raise HTTPException(status_code=404, detail=UNKNOWN_ACCOUNT)
+    connection = await db.get(Connection, row.connection_id)
+    return await holdings_preview(db, row, connection)
 
 
 @router.put("/rules/{account_id}", response_model=AccountRuleOut)

@@ -8,7 +8,14 @@ from decimal import Decimal
 from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
-from app.models import AccountRule, AppSetting, ConnectionAccount, EsppLot
+from app.models import (
+    AccountRule,
+    AppSetting,
+    BalanceReading,
+    Connection,
+    ConnectionAccount,
+    EsppLot,
+)
 from app.services.connections.keys import LAST_SYNC_KEY, SYNC_RUNS_KEY
 from app.services.connections.overview import load_overview
 from app.services.connections.runs import (
@@ -24,6 +31,7 @@ from tests.connections_factories import (
     external,
     login,
     reading,
+    treasury_split,
 )
 
 
@@ -150,6 +158,8 @@ async def test_the_logins_leave_out_removed_ones_and_carry_their_accounts(db):
         "account_id": checking.id,
         "invert_sign": False,
         "members": [],
+        "holding_symbol": None,
+        "holding_less_loan": False,
     }
     assert second["id"] == plan.id
     assert second["mapping"] == {
@@ -160,6 +170,8 @@ async def test_the_logins_leave_out_removed_ones_and_carry_their_accounts(db):
             {"account_id": pre_tax.id, "kind": "pre_tax"},
             {"account_id": roth.id, "kind": "roth"},
         ],
+        "holding_symbol": None,
+        "holding_less_loan": False,
     }
 
 
@@ -703,5 +715,139 @@ async def test_an_unsplit_brokerage_account_needs_nothing_said(db):
     now = datetime(2027, 1, 2, 18, 0, tzinfo=UTC)
     _, _, brokerage, _ = await stock_plan(db, mapped=False, lots=("500",))
     brokerage.last_synced_at = now - timedelta(hours=2)
+    await db.commit()
+    assert (await load_overview(db, now=now)).attention == []
+
+
+# --- a split by a holding (spec §8.6) --------------------------------------------------------
+
+HELD = [("ACMT", "120.5", "100.43")]
+UNREPORTED = (
+    "Example Brokerage has not reported the holdings in Individual, so its total cannot be "
+    "split by ACMT"
+)
+# A split that takes the loan out of the holding needs the cash too, and says so.
+UNREPORTED_WITH_CASH = (
+    "Example Brokerage has not reported the holdings and cash in Individual, so its total "
+    "cannot be split by ACMT"
+)
+
+
+async def holding_split(db, *, less_loan: bool = False, now: datetime | None = None):
+    savings, invested, row = await treasury_split(db, less_loan=less_loan)
+    if now is not None:
+        brokerage = await db.get(Connection, row.connection_id)
+        brokerage.last_synced_at = now - timedelta(hours=2)
+        await db.commit()
+    return savings, invested, row
+
+
+async def test_a_split_by_a_holding_covers_both_rows_as_read_by_its_symbol(db):
+    savings, invested, _ = await holding_split(db)
+    overview = await load_overview(db)
+    assert [(c.account_id, c.mechanism, c.detail) for c in overview.coverage] == [
+        (savings.id, "synced", "Example Brokerage, split by ACMT"),
+        (invested.id, "synced", "Example Brokerage, split by ACMT"),
+    ]
+    assert overview.counts.synced == 2 and overview.counts.estimated == 0
+
+
+async def test_the_mapping_carries_the_symbol_and_the_loan_choice(db):
+    savings, invested, _ = await holding_split(db, less_loan=True)
+    (account_out,) = (await load_overview(db)).connections[0].accounts
+    assert account_out.mapping.model_dump() == {
+        "mode": "split",
+        "account_id": None,
+        "invert_sign": False,
+        "members": [
+            {"account_id": savings.id, "kind": "holding"},
+            {"account_id": invested.id, "kind": "rest"},
+        ],
+        "holding_symbol": "ACMT",
+        "holding_less_loan": True,
+    }
+    # And the split by ESPP shares is not offered arithmetic it has no ticker for.
+    assert account_out.shares is None
+
+
+async def test_a_split_by_a_holding_that_divides_needs_nothing(db):
+    now = datetime(2027, 1, 2, 18, 0, tzinfo=UTC)
+    _, _, row = await holding_split(db, now=now)
+    await reading(db, row, JAN_2, "50101.82", holdings=HELD)
+    await db.commit()
+    assert (await load_overview(db, now=now)).attention == []
+
+
+async def test_attention_says_when_no_recent_reading_can_be_divided_by_the_holding(db):
+    now = datetime(2027, 1, 2, 18, 0, tzinfo=UTC)
+    _, _, row = await holding_split(db, less_loan=True, now=now)
+    # No reading at all, then one without holdings, then one without the cash it needs.
+    assert (await load_overview(db, now=now)).attention == [UNREPORTED_WITH_CASH]
+    await reading(db, row, date(2027, 1, 1), "50000.00")
+    await db.commit()
+    assert (await load_overview(db, now=now)).attention == [UNREPORTED_WITH_CASH]
+    await reading(db, row, JAN_2, "50101.82", holdings=HELD)
+    await db.commit()
+    assert (await load_overview(db, now=now)).attention == [UNREPORTED_WITH_CASH]
+    check = await check_connections(db, now=now)
+    assert check.count == 1
+    # With the cash read, it divides.
+    await db.execute(delete(BalanceReading).where(BalanceReading.connection_account_id == row.id))
+    await reading(db, row, JAN_2, "50101.82", holdings=HELD, cash="-325.12")
+    await db.commit()
+    assert (await load_overview(db, now=now)).attention == []
+
+
+async def test_one_days_holdings_that_failed_are_not_yet_the_readers_to_mend(db):
+    now = datetime(2027, 1, 5, 18, 0, tzinfo=UTC)
+    _, _, row = await holding_split(db, now=now)
+    await reading(db, row, date(2027, 1, 3), "50101.82", holdings=HELD)
+    await reading(db, row, date(2027, 1, 4), "50110.00")
+    await reading(db, row, date(2027, 1, 5), "50120.00")
+    await db.commit()
+    assert (await load_overview(db, now=now)).attention == []
+    later = now + timedelta(days=1)
+    await reading(db, row, date(2027, 1, 6), "50130.00")
+    brokerage = await db.get(Connection, row.connection_id)
+    brokerage.last_synced_at = later - timedelta(hours=2)
+    await db.commit()
+    assert (await load_overview(db, now=later)).attention == [UNREPORTED]
+
+
+async def test_a_reading_in_another_currency_is_not_one_the_holding_divides(db):
+    now = datetime(2027, 1, 2, 18, 0, tzinfo=UTC)
+    _, _, row = await holding_split(db, now=now)
+    await reading(db, row, JAN_2, "50101.82", currency="CAD", holdings=HELD)
+    await db.commit()
+    assert (await load_overview(db, now=now)).attention == [UNREPORTED]
+
+
+async def test_a_split_by_a_holding_on_a_login_with_its_own_problem_says_only_that(db):
+    now = datetime(2027, 1, 2, 18, 0, tzinfo=UTC)
+    _, _, row = await holding_split(db, now=now)
+    brokerage = await db.get(Connection, row.connection_id)
+    brokerage.status = "needs_reconnect"
+    await db.commit()
+    assert (await load_overview(db, now=now)).attention == [
+        "Example Brokerage needs you to sign in again"
+    ]
+    brokerage.status = "active"
+    row = await db.get(ConnectionAccount, row.id)
+    row.is_gone = True
+    await db.commit()
+    assert (await load_overview(db, now=now)).attention == [
+        "Example Brokerage no longer lists Individual, which fills a dashboard account"
+    ]
+
+
+async def test_a_split_by_a_holding_says_nothing_about_espp_shares(db):
+    # Its `rest` member is a share kind: it must not be taken for a split by shares.
+    now = datetime(2027, 1, 2, 18, 0, tzinfo=UTC)
+    _, _, row = await holding_split(db, now=now)
+    await reading(db, row, JAN_2, "50101.82", holdings=HELD)
+    db.add(AppSetting(key="espp_ticker", value={"value": "ACME"}))
+    await db.commit()
+    assert (await load_overview(db, now=now)).attention == []
+    await db.execute(delete(AppSetting).where(AppSetting.key == "espp_ticker"))
     await db.commit()
     assert (await load_overview(db, now=now)).attention == []

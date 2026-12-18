@@ -7,17 +7,22 @@ there would be overwritten or, worse, disagree with them), an account is filled 
 or by one split and never both, and a split splits something only with two members or more.
 Several external accounts may fill one account directly: their readings are summed (§4.2).
 
-A split is one of two things, told apart by its members' kinds: a retirement plan's total by
-contribution source (§8.3), or a stock plan account's by ESPP shares (§8.5). The second is
-exactly two members, one `espp` and one `rest`, on a brokerage login (the only kind that
-reports a share count), with the ESPP ticker set (the stock whose shares are counted), and
-there is at most one of it: the reader's lots are one list, and two accounts dividing by it
-would each claim every lot.
+A split is one of three things, told apart by its members' kinds: a retirement plan's total by
+contribution source (§8.3), a stock plan account's by ESPP shares (§8.5), or a brokerage
+account's by one of its holdings (§8.6). The second is exactly two members, one `espp` and one
+`rest`, on a brokerage login (the only kind that reports a share count), with the ESPP ticker
+set (the stock whose shares are counted), and there is at most one of it: the reader's lots are
+one list, and two accounts dividing by it would each claim every lot. The third is exactly two
+members, one `holding` and one `rest`, on a brokerage login, with the symbol it is split by;
+any number of accounts may be split that way. A split naming `holding` is a split by a
+holding, one naming `espp` is a split by ESPP shares, and a mix of either with any other kind
+is refused.
 
 Every refusal is a `Refused` with a sentence the Settings card shows as is. Nothing here
 commits: the router owns the transaction.
 """
 
+import re
 from collections.abc import Sequence
 from datetime import UTC, datetime
 from decimal import ROUND_HALF_UP, Decimal
@@ -33,6 +38,12 @@ from app.models import (
     ConnectionSplitMember,
 )
 from app.models.connections import MAPPING_MODES, RULE_KINDS, SPLIT_KINDS
+from app.services.connections.holding import (
+    HOLDING,
+    HOLDING_KINDS,
+    is_holding_split,
+    names_holding,
+)
 from app.services.connections.proposal import derived_parent_ids
 from app.services.connections.shares import SHARE_KINDS, is_share_split, names_shares
 from app.services.employer_ticker import read_employer_ticker
@@ -45,8 +56,14 @@ SHARES_SHAPE = (
     "everything else."
 )
 NO_TICKER = "Set the ESPP ticker in Settings first: the split counts that stock's shares."
-# The one provider whose logins report a share count (providers/snaptrade.py).
+HOLDING_SHAPE = (
+    "A split by a holding takes two accounts: one for the holding and one for everything else."
+)
+NO_HOLDING = "Choose the holding to split by."
+# The one provider whose logins report a share count and their holdings (providers/snaptrade.py).
 COUNTS_SHARES = "snaptrade"
+# A symbol a split by a holding may be by, once trimmed and upper-cased.
+SYMBOL = re.compile(r"[A-Z0-9][A-Z0-9.\-]{0,19}")
 
 
 class Refused(Exception):
@@ -92,22 +109,43 @@ async def _split_member_ids(db: AsyncSession, *, other_than: int) -> set[int]:
     return set(rows.scalars())
 
 
+def split_by_shares():
+    """External accounts split by ESPP shares: a split naming a share kind that is not a split
+    by a holding (whose `rest` member is a share kind too). The SQL form of
+    holding.split_type, for the readers that ask the database."""
+    return (
+        (ConnectionAccount.mapping_mode == "split")
+        & ConnectionAccount.holding_symbol.is_(None)
+        & ConnectionAccount.id.in_(
+            select(ConnectionSplitMember.connection_account_id).where(
+                ConnectionSplitMember.kind.in_(SHARE_KINDS)
+            )
+        )
+        & ConnectionAccount.id.not_in(
+            select(ConnectionSplitMember.connection_account_id).where(
+                ConnectionSplitMember.kind == HOLDING
+            )
+        )
+    )
+
+
 async def _other_share_split(db: AsyncSession, *, other_than: int) -> str | None:
     """The name of another external account that is split by ESPP shares, if there is one."""
     return await db.scalar(
         select(ConnectionAccount.name)
-        .where(
-            ConnectionAccount.id != other_than,
-            ConnectionAccount.mapping_mode == "split",
-            ConnectionAccount.id.in_(
-                select(ConnectionSplitMember.connection_account_id).where(
-                    ConnectionSplitMember.kind.in_(SHARE_KINDS)
-                )
-            ),
-        )
+        .where(ConnectionAccount.id != other_than, split_by_shares())
         .order_by(ConnectionAccount.id)
         .limit(1)
     )
+
+
+def checked_symbol(value: str | None) -> str | None:
+    """The symbol a split by a holding is by, trimmed and upper-cased; None when it is not
+    one: 1 to 20 of A-Z, 0-9, `.` and `-`, starting with a letter or a digit."""
+    if value is None:
+        return None
+    symbol = value.strip().upper()
+    return symbol if SYMBOL.fullmatch(symbol) else None
 
 
 async def _direct_target_ids(db: AsyncSession, *, other_than: int) -> set[int]:
@@ -129,9 +167,14 @@ async def set_mapping(
     account_id: int | None = None,
     invert_sign: bool | None = None,
     members: Sequence[tuple[int, str]] | None = None,
+    holding_symbol: str | None = None,
+    holding_less_loan: bool | None = None,
 ) -> ConnectionAccount:
     """Point one external account at what it fills. Changing mode clears what the old mode
-    held (a direct target, a split's members); an omitted `invert_sign` keeps the stored one."""
+    held (a direct target, a split's members, the symbol a split by a holding is by); an
+    omitted `invert_sign` keeps the stored one. `holding_symbol` and `holding_less_loan` are
+    read only for a split by a holding (§8.6), whose members name `holding`; every other
+    mapping stores neither."""
     row = await db.get(ConnectionAccount, connection_account_id)
     if row is None:
         raise NotFound()
@@ -142,6 +185,7 @@ async def set_mapping(
         raise Refused(f"Unknown mapping {mode!r}: choose direct, split, ignored or unmapped.")
 
     split: list[tuple[int, str]] = []
+    symbol: str | None = None
     if mode == "direct":
         if account_id is None:
             raise Refused("Choose the dashboard account this account fills.")
@@ -153,10 +197,15 @@ async def set_mapping(
                 "be filled directly."
             )
     elif mode == "split":
-        split = await _checked_members(db, row, connection, members or [])
+        split = list(members or [])
+        if names_holding(kind for _, kind in split):
+            symbol = _checked_holding(row, connection, split, holding_symbol)
+        split = await _checked_members(db, row, connection, split)
 
     row.mapping_mode = mode
     row.account_id = account_id if mode == "direct" else None
+    row.holding_symbol = symbol
+    row.holding_less_loan = symbol is not None and bool(holding_less_loan)
     if invert_sign is not None:
         row.invert_sign = invert_sign
     await db.execute(
@@ -168,6 +217,27 @@ async def set_mapping(
     return row
 
 
+def _checked_holding(
+    row: ConnectionAccount,
+    connection: Connection,
+    members: Sequence[tuple[int, str]],
+    symbol: str | None,
+) -> str:
+    """A split by a holding's own shape, where it can be made, and its symbol (§8.6). Mixed
+    with any other kind it is no split at all, so it is refused rather than guessed at. Any
+    number of accounts may be split this way: nothing is shared between them."""
+    if not is_holding_split(kind for _, kind in members):
+        raise Refused(HOLDING_SHAPE)
+    if connection.provider != COUNTS_SHARES:
+        raise Refused(
+            f"Only a brokerage login reports its holdings: {row.name} cannot be split by a holding."
+        )
+    checked = checked_symbol(symbol)
+    if checked is None:
+        raise Refused(NO_HOLDING)
+    return checked
+
+
 async def _checked_members(
     db: AsyncSession,
     row: ConnectionAccount,
@@ -175,7 +245,8 @@ async def _checked_members(
     members: Sequence[tuple[int, str]],
 ) -> list[tuple[int, str]]:
     kinds = [kind for _, kind in members]
-    if names_shares(kinds):
+    # A split by a holding had its shape and its symbol checked already (_checked_holding).
+    if names_shares(kinds) and not names_holding(kinds):
         # A split by shares: its own shape, then where it can be made at all. Mixed with a
         # contribution kind it is neither split, so it is refused rather than guessed at.
         if not is_share_split(kinds):
@@ -200,7 +271,7 @@ async def _checked_members(
     elsewhere = await _split_member_ids(db, other_than=row.id)
     seen: set[int] = set()
     for member_id, kind in members:
-        if kind not in SPLIT_KINDS and kind not in SHARE_KINDS:
+        if kind not in SPLIT_KINDS and kind not in SHARE_KINDS and kind not in HOLDING_KINDS:
             raise Refused(f"Unknown kind {kind!r}: choose {_or_list(SPLIT_KINDS)}.")
         target = await _target(db, member_id)
         if member_id in seen:

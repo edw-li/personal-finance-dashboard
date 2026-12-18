@@ -10,7 +10,8 @@ both read it, so what the job writes and what the wizard offers cannot differ.
 For a split by ESPP shares (§8.5) it also gathers what that divides by: the reading's count of
 the employer's stock, used only when it is a count of the ticker set NOW (a reading from before
 the ticker was changed counted another stock), and the reader's unsold purchase lots as of the
-reading's day.
+reading's day. For a split by a holding (§8.6) it gathers what each reading of the account held
+and its cash, for those accounts only.
 
 A reference to an account that no longer exists is absent here (spec §4.7): prune_dangling
 clears such references at the start of every sync, and until then nothing is proposed for or
@@ -18,9 +19,10 @@ from them. Read-only: nothing here writes or commits.
 """
 
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date
 from decimal import Decimal
+from functools import partial
 
 from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -43,6 +45,12 @@ from app.models import (
 )
 from app.services import clock
 from app.services.connections.contributions import CONTRIBUTION_KINDS, contributions_between
+from app.services.connections.holding import (
+    BY_HOLDING,
+    BY_SHARES,
+    holdings_from_json,
+    split_type,
+)
 from app.services.connections.proposal import (
     AccountFact,
     Feed,
@@ -50,11 +58,12 @@ from app.services.connections.proposal import (
     Reading,
     RuleFact,
     build_proposal,
+    holding_divides,
     select_reading,
     summarize,
     window_end,
 )
-from app.services.connections.shares import Lot, names_shares, unsold_units
+from app.services.connections.shares import Lot, unsold_units
 from app.services.employer_ticker import read_employer_ticker
 from app.services.money import require_first_of_month
 from app.services.month_review import month_shift
@@ -152,6 +161,17 @@ async def _feeds(db: AsyncSession, month: date, existing: set[int]) -> list[Feed
     ).tuples():
         if account_id in existing:
             members.setdefault(parent, []).append((account_id, kind))
+    # Which splits divide their reading, by the kinds stored (whichever of the accounts still
+    # exist) and the symbol stored: half a split is still one that was meant as such, and the
+    # proposal says it cannot be made.
+    kind_of = {
+        row.id: split_type((kind for _, kind in members.get(row.id, ())), row.holding_symbol)
+        for row, _, _ in fed
+        if row.mapping_mode == "split"
+    }
+    by_shares = {row_id for row_id, kind in kind_of.items() if kind == BY_SHARES}
+    by_holding = {row_id for row_id, kind in kind_of.items() if kind == BY_HOLDING}
+
     ticker = await read_employer_ticker(db)
     readings: dict[int, list[Reading]] = {}
     for owner, day, balance, currency, symbol, units, price in (
@@ -173,14 +193,8 @@ async def _feeds(db: AsyncSession, month: date, existing: set[int]) -> list[Feed
         readings.setdefault(owner, []).append(
             counted_reading(day, balance, currency, symbol, units, price, ticker)
         )
-
-    # A split's kinds as stored, whichever of its accounts still exist: half a split by shares
-    # is still one that was meant as such, and the proposal says it cannot be made.
-    by_shares = {
-        row.id
-        for row, _, _ in fed
-        if row.mapping_mode == "split" and names_shares(kind for _, kind in members.get(row.id, ()))
-    }
+    if by_holding:
+        await _with_holdings(db, readings, by_holding, month)
     lots = await espp_lots(db) if by_shares else []
 
     feeds = []
@@ -189,7 +203,17 @@ async def _feeds(db: AsyncSession, month: date, existing: set[int]) -> list[Feed
             continue
         if row.mapping_mode == "split" and not members.get(row.id):
             continue
-        chosen = select_reading(readings.get(row.id, ()), month, counted=row.id in by_shares)
+        holding = row.id in by_holding
+        chosen = select_reading(
+            readings.get(row.id, ()),
+            month,
+            counted=row.id in by_shares or holding,
+            divides=partial(
+                holding_divides, symbol=row.holding_symbol, less_loan=row.holding_less_loan
+            )
+            if holding
+            else None,
+        )
         feeds.append(
             Feed(
                 connection_account_id=row.id,
@@ -203,9 +227,42 @@ async def _feeds(db: AsyncSession, month: date, existing: set[int]) -> list[Feed
                 lot_units=unsold_units(lots, chosen.reading_date)
                 if row.id in by_shares and chosen is not None
                 else None,
+                holding_symbol=row.holding_symbol if holding else None,
+                holding_less_loan=row.holding_less_loan if holding else False,
             )
         )
     return feeds
+
+
+async def _with_holdings(
+    db: AsyncSession, readings: dict[int, list[Reading]], row_ids: set[int], month: date
+) -> None:
+    """Add what each account held and its cash to its readings in `month`'s window, for the
+    accounts split by a holding only: the holdings are a list per reading, and no other
+    account needs them."""
+    held = {
+        (owner, day): (holdings_from_json(stored), cash)
+        for owner, day, stored, cash in (
+            await db.execute(
+                select(
+                    BalanceReading.connection_account_id,
+                    BalanceReading.reading_date,
+                    BalanceReading.holdings,
+                    BalanceReading.cash,
+                ).where(
+                    BalanceReading.connection_account_id.in_(row_ids),
+                    BalanceReading.reading_date.between(month, window_end(month)),
+                )
+            )
+        ).tuples()
+    }
+    for owner in row_ids:
+        readings[owner] = [
+            replace(reading, holdings=found[0], cash=found[1])
+            if (found := held.get((owner, reading.reading_date))) is not None
+            else reading
+            for reading in readings.get(owner, ())
+        ]
 
 
 async def _contributions(db: AsyncSession):

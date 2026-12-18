@@ -607,3 +607,195 @@ async def test_the_sign_flip_of_a_split_by_shares_can_be_saved_with_it(db, stock
         members=[(b["espp"].id, "espp"), (b["awards"].id, "rest")],
     )
     assert row.invert_sign is True
+
+
+# -- A split by a holding (§8.6) -----------------------------------------------------------
+
+HOLDING_SHAPE = (
+    "A split by a holding takes two accounts: one for the holding and one for everything else."
+)
+NO_HOLDING = "Choose the holding to split by."
+
+
+async def by_holding(db, row_id, holding_id, rest_id, symbol="ACMT", **extra):
+    return await mapping.set_mapping(
+        db,
+        row_id,
+        mode="split",
+        members=[(holding_id, "holding"), (rest_id, "rest")],
+        holding_symbol=symbol,
+        **extra,
+    )
+
+
+async def test_a_split_by_a_holding_stores_its_members_and_its_symbol(db, stock_plan):
+    b = stock_plan
+    row = await by_holding(db, b["ext"].id, b["espp"].id, b["awards"].id, symbol="  acmt ")
+    await db.commit()
+    row = await fresh(db, b["ext"].id)
+    assert (row.mapping_mode, row.account_id) == ("split", None)
+    assert (row.holding_symbol, row.holding_less_loan) == ("ACMT", False)
+    assert await members_of(db, b["ext"].id) == sorted(
+        [(b["espp"].id, "holding"), (b["awards"].id, "rest")]
+    )
+
+
+async def test_the_loan_choice_is_stored_with_the_split(db, stock_plan):
+    b = stock_plan
+    await by_holding(db, b["ext"].id, b["espp"].id, b["awards"].id, holding_less_loan=True)
+    await db.commit()
+    assert (await fresh(db, b["ext"].id)).holding_less_loan is True
+    # Omitted, it is false: the default of §8.6, not the stored choice.
+    await by_holding(db, b["ext"].id, b["espp"].id, b["awards"].id)
+    await db.commit()
+    assert (await fresh(db, b["ext"].id)).holding_less_loan is False
+
+
+@pytest.mark.parametrize(
+    "kinds",
+    [
+        ("holding", "holding"),
+        ("holding",),
+        ("holding", "espp"),
+        ("holding", "pre_tax"),
+        ("holding", "none"),
+        ("holding", "rest", "rest"),
+        ("holding", "rest", "espp"),
+    ],
+)
+async def test_a_split_by_a_holding_is_exactly_one_of_each_and_nothing_else(db, stock_plan, kinds):
+    b = stock_plan
+    targets = [b["espp"].id, b["awards"].id, b["spare"].id]
+    with pytest.raises(Refused) as caught:
+        await mapping.set_mapping(
+            db,
+            b["ext"].id,
+            mode="split",
+            members=list(zip(targets, kinds, strict=False)),
+            holding_symbol="ACMT",
+        )
+    assert caught.value.message == HOLDING_SHAPE
+    assert await members_of(db, b["ext"].id) == []
+
+
+async def test_only_a_brokerage_login_can_be_split_by_a_holding(db, book, stock_plan):
+    with pytest.raises(Refused) as caught:
+        await by_holding(db, book["ext_plan"].id, stock_plan["espp"].id, stock_plan["awards"].id)
+    assert caught.value.message == (
+        "Only a brokerage login reports its holdings: Example Plan cannot be split by a holding."
+    )
+
+
+@pytest.mark.parametrize(
+    "symbol", [None, "", "   ", ".ACMT", "-ACMT", "AC MT", "ACM$", "A" * 21, "ÄCMT"]
+)
+async def test_a_split_by_a_holding_needs_a_well_formed_symbol(db, stock_plan, symbol):
+    b = stock_plan
+    with pytest.raises(Refused) as caught:
+        await by_holding(db, b["ext"].id, b["espp"].id, b["awards"].id, symbol=symbol)
+    assert caught.value.message == NO_HOLDING
+    assert await members_of(db, b["ext"].id) == []
+
+
+@pytest.mark.parametrize("symbol", ["A", "BRK.B", "ACM-T", "9ACMT", "a" * 20])
+async def test_symbols_of_letters_digits_dots_and_dashes_are_taken(db, stock_plan, symbol):
+    b = stock_plan
+    row = await by_holding(db, b["ext"].id, b["espp"].id, b["awards"].id, symbol=symbol)
+    assert row.holding_symbol == symbol.upper()
+
+
+async def test_a_split_by_a_holding_needs_no_employer_ticker(db, stock_plan):
+    from app.models import AppSetting
+
+    b = stock_plan
+    await db.delete(await db.get(AppSetting, "espp_ticker"))
+    await db.commit()
+    row = await by_holding(db, b["ext"].id, b["espp"].id, b["awards"].id)
+    assert row.holding_symbol == "ACMT"
+
+
+async def test_any_number_of_accounts_can_be_split_by_a_holding(db, stock_plan):
+    b = stock_plan
+    second = await external(db, b["login"], "st-2", kind="investment", name="Second Account")
+    other = await account(db, "Other Savings", sort_order=23)
+    await by_holding(db, b["ext"].id, b["espp"].id, b["awards"].id)
+    await by_holding(db, second.id, b["spare"].id, other.id, symbol="ACMT")
+    await db.commit()
+    assert await members_of(db, second.id) == sorted(
+        [(b["spare"].id, "holding"), (other.id, "rest")]
+    )
+
+
+async def test_a_split_by_a_holding_is_no_split_by_espp_shares(db, stock_plan):
+    # Its `rest` member is a share kind too; it must not count as the one split by shares.
+    b = stock_plan
+    second = await external(db, b["login"], "st-2", kind="investment", name="Second Plan")
+    other = await account(db, "Other Shares", group="taxable", sort_order=23)
+    await by_holding(db, second.id, b["spare"].id, other.id)
+    await db.commit()
+    await mapping.set_mapping(
+        db, b["ext"].id, mode="split", members=[(b["espp"].id, "espp"), (b["awards"].id, "rest")]
+    )
+    await db.commit()
+    assert await members_of(db, b["ext"].id) == sorted(
+        [(b["espp"].id, "espp"), (b["awards"].id, "rest")]
+    )
+
+
+async def test_the_members_of_a_split_by_a_holding_are_checked_like_any_split_members(
+    db, book, stock_plan
+):
+    b = stock_plan
+    await mapping.set_mapping(db, book["ext_checking"].id, mode="direct", account_id=b["espp"].id)
+    await db.commit()
+    with pytest.raises(Refused) as caught:
+        await by_holding(db, b["ext"].id, b["espp"].id, b["awards"].id)
+    assert "already filled directly" in caught.value.message
+    with pytest.raises(Refused) as caught:
+        await by_holding(db, b["ext"].id, b["awards"].id, b["awards"].id)
+    assert caught.value.message == "Award Shares is named twice in the split."
+    with pytest.raises(Refused) as caught:
+        await by_holding(db, b["ext"].id, book["plan"].id, b["awards"].id)
+    assert "sum of its components" in caught.value.message
+    with pytest.raises(Refused) as caught:
+        await by_holding(db, b["ext"].id, book["closed"].id, b["awards"].id)
+    assert "inactive" in caught.value.message
+
+
+@pytest.mark.parametrize(
+    ("mode", "extra"),
+    [
+        ("unmapped", {}),
+        ("ignored", {}),
+        ("direct", {"account_id": "spare"}),
+        ("split", {"members": [("espp", "espp"), ("awards", "rest")]}),
+        ("split", {"members": [("espp", "none"), ("spare", "none")]}),
+    ],
+)
+async def test_any_other_mapping_clears_the_symbol_and_the_loan_choice(db, stock_plan, mode, extra):
+    b = stock_plan
+    await by_holding(db, b["ext"].id, b["espp"].id, b["awards"].id, holding_less_loan=True)
+    await db.commit()
+    given = dict(extra)
+    if "account_id" in given:
+        given["account_id"] = b[given["account_id"]].id
+    if "members" in given:
+        given["members"] = [(b[name].id, kind) for name, kind in given["members"]]
+    # A symbol sent with another mapping is not stored either.
+    await mapping.set_mapping(
+        db, b["ext"].id, mode=mode, holding_symbol="ACMT", holding_less_loan=True, **given
+    )
+    await db.commit()
+    row = await fresh(db, b["ext"].id)
+    assert (row.mapping_mode, row.holding_symbol, row.holding_less_loan) == (mode, None, False)
+
+
+async def test_a_refused_split_by_a_holding_leaves_what_was_stored(db, stock_plan):
+    b = stock_plan
+    await by_holding(db, b["ext"].id, b["espp"].id, b["awards"].id, holding_less_loan=True)
+    await db.commit()
+    with pytest.raises(Refused):
+        await by_holding(db, b["ext"].id, b["espp"].id, b["awards"].id, symbol="")
+    await db.rollback()
+    row = await fresh(db, b["ext"].id)
+    assert (row.holding_symbol, row.holding_less_loan) == ("ACMT", True)

@@ -7,6 +7,7 @@ account and figure is invented.
 
 from datetime import date
 from decimal import Decimal
+from functools import partial
 
 import pytest
 
@@ -20,11 +21,13 @@ from app.services.connections.proposal import (
     RuleFact,
     build_proposal,
     derived_parent_ids,
+    holding_divides,
     rule_label,
     select_reading,
     summarize,
     window_end,
 )
+from app.services.connections.providers.base import Holding
 
 D = Decimal
 JAN = date(2027, 1, 1)
@@ -903,3 +906,236 @@ def test_half_a_split_by_shares_gives_no_figure_and_never_an_estimate():
         None,
         "The Example Brokerage total could not be split across its accounts this month",
     )
+
+
+# -- A split by a holding (§8.6) -----------------------------------------------------------
+
+UNSPLIT = "The Example Brokerage total could not be split across its accounts this month"
+TREASURY = (
+    Holding("ACMT", "Acme Treasury Fund", D("120.5"), D("100.43")),
+    Holding("ACME", None, D("300"), D("20.00")),
+)
+
+
+def held_reading(day, balance, holdings=TREASURY, cash=None, currency="USD"):
+    return Reading(
+        reading_date=day,
+        balance=D(balance),
+        currency=currency,
+        holdings=holdings,
+        cash=None if cash is None else D(cash),
+    )
+
+
+def by_holding(
+    cid,
+    holding,
+    rest,
+    read,
+    *,
+    symbol="ACMT",
+    less_loan=False,
+    institution="Example Brokerage",
+    invert=False,
+    members=None,
+):
+    return Feed(
+        connection_account_id=cid,
+        institution_name=institution,
+        person_id=None,
+        mode="split",
+        account_id=None,
+        invert_sign=invert,
+        reading=read,
+        members=members if members is not None else ((holding, "holding"), (rest, "rest")),
+        holding_symbol=symbol,
+        holding_less_loan=less_loan,
+    )
+
+
+def test_a_split_by_a_holding_reads_both_rows_from_one_reading():
+    # 120.5 shares at 100.43 = 12101.82 of an account worth 50101.82.
+    read = held_reading(date(2027, 1, 2), "50101.82")
+    rows = by_id(propose([acct(1), acct(2)], feeds=[by_holding(9, 1, 2, read)]))
+    day, broker = date(2027, 1, 2), "Example Brokerage"
+    assert rows[1] == ProposalRow(1, "synced", D("12101.82"), day, broker, None, group=9)
+    assert rows[2] == ProposalRow(2, "synced", D("38000.00"), day, broker, None, group=9)
+
+
+def test_a_split_by_a_holding_needs_nothing_from_last_month_and_beats_a_rule():
+    read = held_reading(JAN, "50101.82")
+    rows = by_id(
+        propose(
+            [acct(1), acct(2)],
+            prior={1: D("1.00"), 2: D("2.00")},
+            feeds=[by_holding(9, 1, 2, read)],
+            rules=[RuleFact(1, "carry_forward", None)],
+        )
+    )
+    assert [(rows[1].source, rows[1].value), (rows[2].source, rows[2].value)] == [
+        ("synced", D("12101.82")),
+        ("synced", D("38000.00")),
+    ]
+    assert by_id(propose([acct(1), acct(2)], prior=None, feeds=[by_holding(9, 1, 2, read)]))[
+        1
+    ].value == D("12101.82")
+
+
+def test_the_loan_comes_out_of_the_holdings_row_when_the_split_says_so():
+    read = held_reading(JAN, "50101.82", cash="-325.12")
+    taken = by_id(propose([acct(1), acct(2)], feeds=[by_holding(9, 1, 2, read, less_loan=True)]))
+    assert (taken[1].value, taken[2].value) == (D("11776.70"), D("38325.12"))
+    kept = by_id(propose([acct(1), acct(2)], feeds=[by_holding(9, 1, 2, read)]))
+    assert (kept[1].value, kept[2].value) == (D("12101.82"), D("38000.00"))
+
+
+def test_the_loan_wanted_and_no_cash_read_gives_no_figure():
+    read = held_reading(JAN, "50101.82", cash=None)
+    rows = by_id(
+        propose(
+            [acct(1), acct(2)],
+            prior={1: D("10.00")},
+            feeds=[by_holding(9, 1, 2, read, less_loan=True)],
+            awaiting=False,
+        )
+    )
+    assert rows[1] == ProposalRow(1, "carried", D("10.00"), None, None, UNSPLIT)
+    assert rows[2] == ProposalRow(2, "none", None, None, None, UNSPLIT)
+
+
+def test_a_split_by_a_holding_flips_both_signs_after_the_division():
+    read = held_reading(JAN, "50101.82", cash="-325.12")
+    rows = by_id(
+        propose([acct(1), acct(2)], feeds=[by_holding(9, 1, 2, read, less_loan=True, invert=True)])
+    )
+    assert (rows[1].value, rows[2].value) == (D("-11776.70"), D("-38325.12"))
+
+
+def test_holdings_that_hold_none_of_the_symbol_say_so_on_the_holdings_row_only():
+    read = held_reading(JAN, "50101.82")
+    rows = by_id(propose([acct(1), acct(2)], feeds=[by_holding(9, 1, 2, read, symbol="ZZZZ")]))
+    assert rows[1] == ProposalRow(
+        1, "synced", D("0.00"), JAN, "Example Brokerage", "Example Brokerage holds no ZZZZ", 9
+    )
+    assert rows[2] == ProposalRow(2, "synced", D("50101.82"), JAN, "Example Brokerage", None, 9)
+
+
+def test_holdings_that_hold_none_and_cannot_be_divided_say_both():
+    read = held_reading(JAN, "50101.82", cash=None)
+    rows = by_id(
+        propose(
+            [acct(1), acct(2)],
+            feeds=[by_holding(9, 1, 2, read, symbol="ZZZZ", less_loan=True)],
+        )
+    )
+    assert rows[1].note == f"{UNSPLIT}; Example Brokerage holds no ZZZZ"
+    assert rows[2].note == UNSPLIT
+
+
+def test_holdings_that_were_not_read_cannot_be_split_and_say_so_whatever_the_day():
+    read = reading(JAN, "50101.82")  # no holdings: not asked, or not answered
+    rows = by_id(
+        propose(
+            [acct(1), acct(2)],
+            prior={1: D("10.00"), 2: D("20.00")},
+            feeds=[by_holding(9, 1, 2, read)],
+            rules=[RuleFact(2, "monthly_step", D("5.00"))],
+            awaiting=False,
+        )
+    )
+    assert rows[1] == ProposalRow(1, "carried", D("10.00"), None, None, UNSPLIT)
+    assert rows[2] == ProposalRow(
+        2, "rule", D("25.00"), None, "Changes by +5.00 each month", UNSPLIT
+    )
+
+
+def test_a_holding_whose_count_was_not_read_or_priced_cannot_be_split():
+    for held in (Holding("ACMT", None, None, D("100.00")), Holding("ACMT", None, D("5"), None)):
+        read = held_reading(JAN, "50101.82", holdings=(held,))
+        rows = by_id(propose([acct(1), acct(2)], feeds=[by_holding(9, 1, 2, read)]))
+        assert [(row.source, row.note) for row in rows.values()] == [
+            ("none", UNSPLIT),
+            ("none", UNSPLIT),
+        ]
+
+
+def test_a_split_by_a_holding_in_another_currency_is_not_split():
+    read = held_reading(JAN, "50101.82", currency="CAD")
+    rows = by_id(propose([acct(1), acct(2)], feeds=[by_holding(9, 1, 2, read)]))
+    assert [rows[1].source, rows[2].source] == ["none", "none"]
+    assert rows[1].note == rows[2].note == "Example Brokerage reports CAD, not US dollars"
+
+
+def test_a_split_by_a_holding_without_a_reading_says_so_only_while_one_may_arrive():
+    feeds = [by_holding(9, 1, 2, None)]
+    waiting = by_id(propose([acct(1), acct(2)], feeds=feeds, awaiting=True))
+    assert waiting[1].note == waiting[2].note == "No reading yet from Example Brokerage"
+    shut = by_id(propose([acct(1), acct(2)], feeds=feeds, awaiting=False))
+    assert shut[1].note is None and shut[2].note is None
+
+
+@pytest.mark.parametrize("left", [((2, "rest"),), ((1, "holding"),)])
+def test_half_a_split_by_a_holding_gives_no_figure_and_never_an_estimate(left):
+    # One member's account was deleted: what is left is no split, whichever half it is.
+    read = held_reading(JAN, "50101.82")
+    feed = by_holding(9, 1, 2, read, members=left)
+    (account_id, _), *_ = left
+    rows = by_id(propose([acct(account_id)], prior={account_id: D("20.00")}, feeds=[feed]))
+    assert rows[account_id] == ProposalRow(account_id, "carried", D("20.00"), None, None, UNSPLIT)
+
+
+def test_a_split_by_a_holding_with_another_kind_is_never_estimated():
+    # A mix is refused when saved; should one be stored, it divides nothing and guesses nothing.
+    read = held_reading(JAN, "50101.82")
+    feed = by_holding(9, 1, 2, read, members=((1, "holding"), (2, "pre_tax")))
+    rows = by_id(propose([acct(1), acct(2)], prior={1: D("1.00"), 2: D("2.00")}, feeds=[feed]))
+    assert [(row.source, row.note) for row in rows.values()] == [
+        ("carried", UNSPLIT),
+        ("carried", UNSPLIT),
+    ]
+
+
+def test_the_three_splits_side_by_side_each_keep_their_own_arithmetic():
+    shares = counted(JAN, "6150.00", "300", "20.00")
+    held = held_reading(JAN, "50101.82")
+    rows = by_id(
+        propose(
+            [acct(1), acct(2), acct(3), acct(4), acct(5), acct(6)],
+            prior={5: D("600.00"), 6: D("400.00")},
+            feeds=[
+                by_shares(7, 1, 2, shares, lots="200"),
+                by_holding(8, 3, 4, held),
+                split(9, [(5, "pre_tax"), (6, "roth")], reading(JAN, "1100.00")),
+            ],
+        )
+    )
+    assert [(rows[i].source, rows[i].value, rows[i].group) for i in range(1, 7)] == [
+        ("synced", D("4000.00"), 7),
+        ("synced", D("2150.00"), 7),
+        ("synced", D("12101.82"), 8),
+        ("synced", D("38000.00"), 8),
+        ("estimated", D("660.00"), 9),
+        ("estimated", D("440.00"), 9),
+    ]
+
+
+def test_the_reading_for_a_split_by_a_holding_is_the_earliest_it_can_divide():
+    divides = partial(holding_divides, symbol="ACMT", less_loan=True)
+    unread = reading(date(2027, 1, 1), "50000.00")
+    no_cash = held_reading(date(2027, 1, 2), "50050.00", cash=None)
+    whole = held_reading(date(2027, 1, 3), "50101.82", cash="-325.12")
+    later = held_reading(date(2027, 1, 4), "50200.00", cash="0")
+    found = [later, whole, no_cash, unread]
+    assert select_reading(found, JAN, counted=True, divides=divides) == whole
+    # Without the loan the day without cash divides, and it is earlier.
+    plainly = partial(holding_divides, symbol="ACMT", less_loan=False)
+    assert select_reading(found, JAN, counted=True, divides=plainly) == no_cash
+    # None of them divides: the earliest reading, so the rows can say why.
+    assert select_reading([no_cash, unread], JAN, counted=True, divides=divides) == unread
+    assert select_reading([], JAN, counted=True, divides=divides) is None
+
+
+def test_rows_read_by_a_holding_count_as_synced_in_the_summary():
+    read = held_reading(JAN, "50101.82")
+    rows = propose([acct(1), acct(2)], feeds=[by_holding(9, 1, 2, read)])
+    assert summarize(rows, None)["synced"] == 2

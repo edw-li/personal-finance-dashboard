@@ -39,6 +39,7 @@ from tests.connections_factories import (
     reading,
     snapshot,
     stock_plan,
+    treasury_split,
 )
 
 NOV = date(2026, 11, 1)
@@ -580,6 +581,98 @@ async def test_a_late_fill_never_writes_one_half_of_a_split_by_shares(db, monkey
     values = await stored(db, JAN)
     assert (values[espp.id], values[awards.id]) == (D("0.00"), D("31000.00"))
     assert values[espp.id] + values[awards.id] == D("31000.00")
+
+
+# --- a split by a holding (§8.6): its two rows are one reading, written together or not ----
+
+TREASURY = [("ACMT", "120.5", "100.43")]
+
+
+async def test_a_split_by_a_holding_is_recorded_as_two_read_rows(db, monkeypatch):
+    on(monkeypatch, JAN)
+    savings, invested, row = await treasury_split(db)
+    await snapshot(db, DEC, {savings.id: "12000.00", invested.id: "37000.00"})
+    await reading(db, row, JAN, "50101.82", holdings=TREASURY)
+    await db.commit()
+    month = await record_month(db, today=JAN, actor=None)
+    assert month["action"] == "recorded"
+    assert await stored(db, JAN) == {savings.id: D("12101.82"), invested.id: D("38000.00")}
+
+
+async def read_checking(db):
+    """A bank account read directly, so the record has a read row of its own to make."""
+    checking = await account(db, "Everyday Checking", sort_order=3)
+    feed = await external(db, await login(db, "item-1"), "a-1", mode="direct", target=checking)
+    await reading(db, feed, JAN, "150.00")
+    return checking
+
+
+async def test_holdings_that_arrive_late_fill_both_rows_together(db, monkeypatch):
+    on(monkeypatch, JAN)
+    savings, invested, row = await treasury_split(db)
+    checking = await read_checking(db)
+    await snapshot(db, DEC, {savings.id: "12000.00", invested.id: "37000.00"})
+    await reading(db, row, JAN, "50000.00")  # read, with no holdings: carried
+    await db.commit()
+    first = await record_month(db, today=JAN, actor=None)
+    assert first["action"] == "recorded"
+    assert await stored(db, JAN) == {
+        savings.id: D("12000.00"),
+        invested.id: D("37000.00"),
+        checking.id: D("150.00"),
+    }
+
+    day = date(2027, 1, 2)
+    on(monkeypatch, day)
+    await reading(db, row, day, "50101.82", holdings=TREASURY)
+    await db.commit()
+    late = await record_month(db, today=day, actor=None)
+    assert late["detail"] == "Filled 2 late balances for Jan 2027 from linked accounts"
+    values = await stored(db, JAN)
+    assert (values[savings.id], values[invested.id]) == (D("12101.82"), D("38000.00"))
+
+
+async def test_a_late_fill_never_writes_one_half_of_a_split_by_a_holding(db, monkeypatch):
+    on(monkeypatch, JAN)
+    savings, invested, row = await treasury_split(db, less_loan=True)
+    checking = await read_checking(db)
+    await snapshot(db, DEC, {savings.id: "12101.82", invested.id: "30000.00"})
+    # The cash was not read: no division, both rows carried from December.
+    await reading(db, row, JAN, "50101.82", holdings=TREASURY)
+    await db.commit()
+    first = await record_month(db, today=JAN, actor=None)
+    assert first["action"] == "recorded"
+    assert await stored(db, JAN) == {
+        savings.id: D("12101.82"),
+        invested.id: D("30000.00"),
+        checking.id: D("150.00"),
+    }
+
+    # The other row no longer holds December's value (stored directly, as a rule's step or a
+    # read on the day of the record would leave it); the holding's row still does.
+    snap = (
+        await db.execute(select(NetWorthSnapshot).where(NetWorthSnapshot.month == JAN))
+    ).scalar_one()
+    balance = (
+        await db.execute(
+            select(AccountBalance).where(
+                AccountBalance.snapshot_id == snap.id, AccountBalance.account_id == invested.id
+            )
+        )
+    ).scalar_one()
+    balance.balance = D("31000.00")
+    await db.commit()
+
+    # A later reading divides (the loan comes out of the holding's row): filling the holding's
+    # row alone would leave the two adding up to a total nobody read.
+    day = date(2027, 1, 3)
+    on(monkeypatch, day)
+    await reading(db, row, date(2027, 1, 2), "50101.82", holdings=TREASURY, cash="-325.12")
+    await db.commit()
+    late = await record_month(db, today=day, actor=None)
+    assert late["action"] == "none"
+    values = await stored(db, JAN)
+    assert (values[savings.id], values[invested.id]) == (D("12101.82"), D("31000.00"))
 
 
 async def test_a_late_fill_never_writes_part_of_a_plan_split(db, monkeypatch):

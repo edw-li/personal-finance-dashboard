@@ -46,6 +46,8 @@ from tests.connections_factories import (
     plaid_transaction,
     reading,
     snaptrade_account,
+    snaptrade_balances,
+    snaptrade_holding,
     snaptrade_login,
     snaptrade_positions,
 )
@@ -1133,6 +1135,16 @@ def position_paths(fake: FakeProviders) -> list[str]:
     return [path for path in fake.paths() if path.endswith("/positions/all")]
 
 
+async def held_of(db, row_id: int) -> list[tuple]:
+    """Each reading's stored holdings and cash, oldest first."""
+    rows = await db.execute(
+        select(BalanceReading.holdings, BalanceReading.cash)
+        .where(BalanceReading.connection_account_id == row_id)
+        .order_by(BalanceReading.reading_date)
+    )
+    return list(rows.tuples().all())
+
+
 async def test_a_brokerage_reading_carries_the_accounts_count_of_the_employers_stock(
     db, fake, monkeypatch
 ):
@@ -1160,18 +1172,25 @@ async def test_a_brokerage_reading_carries_the_accounts_count_of_the_employers_s
 
 
 @pytest.mark.parametrize("stored", [None, "", "   "])
-async def test_without_an_espp_ticker_no_positions_are_asked_for(db, fake, monkeypatch, stored):
+async def test_without_an_espp_ticker_the_holdings_are_read_and_no_share_count_is_stored(
+    db, fake, monkeypatch, stored
+):
     configure_snaptrade(monkeypatch)
     if stored is not None:
         await set_ticker(db, stored)
     fake.authorizations = [snaptrade_login("auth-1")]
     fake.snaptrade_accounts = [snaptrade_account("st-1", "auth-1", 6150)]
+    fake.positions["st-1"] = snaptrade_positions(("ACME", "300", "20.00"))
     record = await run_sync(db, trigger="scheduled")
     assert record["ok"] is True
     created = (await db.execute(select(Connection))).scalar_one()
     row = (await accounts_of(db, created.id))["st-1"]
     assert await counts_of(db, row.id) == [(TODAY, D("6150.00"), None, None, None)]
-    assert position_paths(fake) == []
+    # The positions are asked all the same (spec §8.6): what the account held is stored.
+    assert position_paths(fake) == ["/accounts/st-1/positions/all"]
+    assert await held_of(db, row.id) == [
+        ([{"symbol": "ACME", "name": None, "units": "300", "price": "20.00"}], None)
+    ]
 
 
 @pytest.mark.parametrize(
@@ -1256,7 +1275,7 @@ async def test_a_share_count_that_raises_something_unexpected_costs_the_reading_
     async def explode(self, account_id, symbol):
         raise RuntimeError("quoting a secret: test-consumer-key")
 
-    monkeypatch.setattr(SnapTradeClient, "position", explode)
+    monkeypatch.setattr(SnapTradeClient, "positions", explode)
     record = await run_sync(db, trigger="scheduled")
     assert record["ok"] is True
     created = (await db.execute(select(Connection))).scalar_one()
@@ -1348,3 +1367,244 @@ async def test_sync_one_stores_the_share_count_of_a_brokerage_login(db, fake, mo
     assert await counts_of(db, row.id) == [(TODAY, D("6150.00"), "ACME", D("300"), D("20.00"))]
     # Only the login that was asked for has its accounts' shares counted.
     assert position_paths(fake) == ["/accounts/st-1/positions/all"]
+
+
+# --- what a brokerage reading held, and its cash (spec §8.6) -------------------------------
+
+
+def balance_paths(fake: FakeProviders) -> list[str]:
+    return [path for path in fake.paths() if path.endswith("/balances")]
+
+
+async def test_a_brokerage_reading_carries_what_the_account_held_and_its_cash(
+    db, fake, monkeypatch
+):
+    configure_snaptrade(monkeypatch)
+    await set_ticker(db)
+    fake.authorizations = [snaptrade_login("auth-1")]
+    fake.snaptrade_accounts = [snaptrade_account("st-1", "auth-1", 50101.82)]
+    fake.positions["st-1"] = {
+        "results": [
+            snaptrade_holding("acmt", "120.5", "100.43", description="Acme Treasury Fund"),
+            snaptrade_holding("ACME", "300", "20.00"),
+            snaptrade_holding(None, "582.08", None, kind="cash"),
+        ]
+    }
+    fake.balances["st-1"] = snaptrade_balances(("USD", "-325.12"), ("CAD", "40"))
+    record = await run_sync(db, trigger="scheduled")
+    assert record["ok"] is True
+    created = (await db.execute(select(Connection))).scalar_one()
+    row = (await accounts_of(db, created.id))["st-1"]
+    assert await held_of(db, row.id) == [
+        (
+            [
+                {
+                    "symbol": "ACMT",
+                    "name": "Acme Treasury Fund",
+                    "units": "120.5",
+                    "price": "100.43",
+                },
+                {"symbol": "ACME", "name": None, "units": "300", "price": "20.00"},
+            ],
+            D("-325.12"),
+        )
+    ]
+    # The share count is read from the same answer: one positions request per account.
+    assert await counts_of(db, row.id) == [(TODAY, D("50101.82"), "ACME", D("300"), D("20.00"))]
+    assert position_paths(fake) == ["/accounts/st-1/positions/all"]
+    assert balance_paths(fake) == ["/accounts/st-1/balances"]
+
+
+async def test_a_holding_whose_count_cannot_be_read_leaves_the_others_and_fails_only_the_count(
+    db, fake, monkeypatch, caplog
+):
+    caplog.set_level(logging.DEBUG)
+    configure_snaptrade(monkeypatch)
+    await set_ticker(db)
+    fake.authorizations = [snaptrade_login("auth-1")]
+    fake.snaptrade_accounts = [snaptrade_account("st-1", "auth-1", 6150)]
+    fake.positions["st-1"] = {
+        "results": [
+            snaptrade_holding("ACME", "lots", "20.00"),
+            snaptrade_holding("ACMT", "10", "100.00"),
+        ]
+    }
+    await run_sync(db, trigger="scheduled")
+    created = (await db.execute(select(Connection))).scalar_one()
+    row = (await accounts_of(db, created.id))["st-1"]
+    assert await counts_of(db, row.id) == [(TODAY, D("6150.00"), None, None, None)]
+    assert await held_of(db, row.id) == [
+        (
+            [
+                {"symbol": "ACME", "name": None, "units": None, "price": "20.00"},
+                {"symbol": "ACMT", "name": None, "units": "10", "price": "100.00"},
+            ],
+            None,  # no balance rows: no cash figure
+        )
+    ]
+    assert "share count not read (bad_response)" in caplog.text
+    assert "lots" not in caplog.text
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        httpx.Response(410, json={"detail": "gone", "code": "1076"}),
+        httpx.Response(200, json={"balances": []}),
+        httpx.Response(200, json=[{"currency": {"code": "USD"}, "cash": "plenty"}]),
+    ],
+)
+async def test_cash_that_cannot_be_read_costs_the_reading_and_its_holdings_nothing(
+    db, fake, monkeypatch, answer, caplog
+):
+    caplog.set_level(logging.DEBUG)
+    configure_snaptrade(monkeypatch)
+    fake.authorizations = [snaptrade_login("auth-1")]
+    fake.snaptrade_accounts = [
+        snaptrade_account("st-1", "auth-1", 6150),
+        snaptrade_account("st-2", "auth-1", 80),
+    ]
+    fake.positions["st-1"] = snaptrade_positions(("ACMT", "10", "100.00"))
+    fake.balances["st-1"] = answer
+    fake.balances["st-2"] = snaptrade_balances(("USD", "80"))
+    record = await run_sync(db, trigger="scheduled")
+    assert (record["ok"], record["error"]) == (True, None)
+    created = (await db.execute(select(Connection))).scalar_one()
+    rows = await accounts_of(db, created.id)
+    assert await held_of(db, rows["st-1"].id) == [
+        ([{"symbol": "ACMT", "name": None, "units": "10", "price": "100.00"}], None)
+    ]
+    assert await held_of(db, rows["st-2"].id) == [([], D("80.00"))]
+    assert "cash not read" in caplog.text
+    assert "plenty" not in caplog.text and "6150" not in caplog.text
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        httpx.Response(500, json={"detail": "broken"}),
+        httpx.Response(429, json={"detail": "slow down"}),
+    ],
+)
+async def test_once_the_cash_is_not_answered_only_the_cash_is_no_longer_asked(
+    db, fake, monkeypatch, answer
+):
+    configure_snaptrade(monkeypatch)
+    await set_ticker(db)
+    fake.authorizations = [snaptrade_login("auth-1")]
+    fake.snaptrade_accounts = [
+        snaptrade_account("st-1", "auth-1", 6150),
+        snaptrade_account("st-2", "auth-1", 80),
+    ]
+    fake.positions["st-1"] = snaptrade_positions(("ACMT", "10", "100.00"))
+    fake.positions["st-2"] = snaptrade_positions(("ACME", "4", "20.00"))
+    fake.balances["st-1"] = answer
+    record = await run_sync(db, trigger="scheduled")
+    assert record["ok"] is True
+    # The positions were answered a moment before, so the next account is still asked for
+    # them: a split by ESPP shares needs its count. Only the cash is not asked again.
+    assert position_paths(fake) == [
+        "/accounts/st-1/positions/all",
+        "/accounts/st-2/positions/all",
+    ]
+    assert balance_paths(fake) == ["/accounts/st-1/balances"]
+    created = (await db.execute(select(Connection))).scalar_one()
+    rows = await accounts_of(db, created.id)
+    assert await held_of(db, rows["st-1"].id) == [
+        ([{"symbol": "ACMT", "name": None, "units": "10", "price": "100.00"}], None)
+    ]
+    assert await held_of(db, rows["st-2"].id) == [
+        ([{"symbol": "ACME", "name": None, "units": "4", "price": "20.00"}], None)
+    ]
+    assert await counts_of(db, rows["st-2"].id) == [(TODAY, D("80.00"), "ACME", D("4"), D("20.00"))]
+
+
+async def test_once_the_positions_are_not_answered_neither_call_is_made_again(
+    db, fake, monkeypatch
+):
+    configure_snaptrade(monkeypatch)
+    fake.authorizations = [snaptrade_login("auth-1")]
+    fake.snaptrade_accounts = [
+        snaptrade_account("st-1", "auth-1", 6150),
+        snaptrade_account("st-2", "auth-1", 80),
+    ]
+    fake.positions["st-1"] = httpx.Response(503, json={"detail": "down"})
+    await run_sync(db, trigger="scheduled")
+    assert position_paths(fake) == ["/accounts/st-1/positions/all"]
+    assert balance_paths(fake) == []
+    created = (await db.execute(select(Connection))).scalar_one()
+    rows = await accounts_of(db, created.id)
+    assert await held_of(db, rows["st-1"].id) == [(None, None)]
+    assert await held_of(db, rows["st-2"].id) == [(None, None)]
+
+
+async def test_a_positions_answer_that_cannot_be_read_still_asks_the_cash(db, fake, monkeypatch):
+    configure_snaptrade(monkeypatch)
+    fake.authorizations = [snaptrade_login("auth-1")]
+    fake.snaptrade_accounts = [snaptrade_account("st-1", "auth-1", 6150)]
+    fake.positions["st-1"] = {"results": [{"units": "9"}]}  # an entry nothing can identify
+    fake.balances["st-1"] = snaptrade_balances(("USD", "25.50"))
+    await run_sync(db, trigger="scheduled")
+    created = (await db.execute(select(Connection))).scalar_one()
+    row = (await accounts_of(db, created.id))["st-1"]
+    assert await held_of(db, row.id) == [(None, D("25.50"))]
+    assert await counts_of(db, row.id) == [(TODAY, D("6150.00"), None, None, None)]
+
+
+async def test_a_later_read_the_same_day_replaces_the_holdings_and_the_cash_too(
+    db, fake, monkeypatch
+):
+    configure_snaptrade(monkeypatch)
+    fake.authorizations = [snaptrade_login("auth-1")]
+    fake.snaptrade_accounts = [snaptrade_account("st-1", "auth-1", 6150)]
+    fake.positions["st-1"] = snaptrade_positions(("ACMT", "10", "100.00"))
+    fake.balances["st-1"] = snaptrade_balances(("USD", "-5"))
+    await run_sync(db, trigger="scheduled")
+    fake.positions["st-1"] = snaptrade_positions(("ACMT", "12", "100.00"))
+    fake.balances["st-1"] = snaptrade_balances(("USD", "7"))
+    await run_sync(db, trigger="manual")
+    created = (await db.execute(select(Connection))).scalar_one()
+    row = (await accounts_of(db, created.id))["st-1"]
+    assert await held_of(db, row.id) == [
+        ([{"symbol": "ACMT", "name": None, "units": "12", "price": "100.00"}], D("7.00"))
+    ]
+    # A later read that could not ask leaves neither: they belong to the balance beside them.
+    fake.positions["st-1"] = httpx.Response(500, json={"detail": "broken"})
+    await run_sync(db, trigger="manual")
+    assert await held_of(db, row.id) == [(None, None)]
+
+
+async def test_a_login_that_needs_signing_in_again_is_not_asked_its_holdings_or_cash(
+    db, fake, monkeypatch
+):
+    configure_snaptrade(monkeypatch)
+    fake.authorizations = [snaptrade_login("auth-1", disabled=True)]
+    fake.snaptrade_accounts = [snaptrade_account("st-1", "auth-1", 6150)]
+    await run_sync(db, trigger="scheduled")
+    assert position_paths(fake) == [] and balance_paths(fake) == []
+
+
+async def test_a_plaid_reading_carries_no_holdings_and_no_cash(db, fake, monkeypatch):
+    configure_plaid(monkeypatch)
+    bank = await login(db, "item-1", token="access-one")
+    await db.commit()
+    fake.plaid["access-one"] = plaid_answer("item-1", [plaid_account("a-1", 10)])
+    await run_sync(db, trigger="scheduled")
+    row = (await accounts_of(db, bank.id))["a-1"]
+    assert await held_of(db, row.id) == [(None, None)]
+    assert balance_paths(fake) == []
+
+
+async def test_nothing_held_is_logged(db, fake, monkeypatch, caplog):
+    caplog.set_level(logging.DEBUG)
+    configure_snaptrade(monkeypatch)
+    await set_ticker(db)
+    fake.authorizations = [snaptrade_login("auth-1")]
+    fake.snaptrade_accounts = [snaptrade_account("st-1", "auth-1", 6150)]
+    fake.positions["st-1"] = {
+        "results": [snaptrade_holding("ZQXT", "317.25", "41.97", description="Zqx Treasury")]
+    }
+    fake.balances["st-1"] = snaptrade_balances(("USD", "-123.45"))
+    await run_sync(db, trigger="scheduled")
+    for value in ("ZQXT", "317.25", "41.97", "Zqx Treasury", "123.45", "6150"):
+        assert value not in caplog.text

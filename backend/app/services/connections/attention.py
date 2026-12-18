@@ -27,6 +27,11 @@ reading of the last three days counted the shares (the two rows are then carried
 one day's count that failed is not yet worth saying), or the reader's unsold lots hold more
 shares than the account does (usually a lot sold and not marked sold).
 
+And for an account split by a holding (spec §8.6) on a working login, one sentence when no
+reading of the last three days can be divided by its symbol. It names the cash as well as
+the holdings when the split takes what is borrowed out of the holding's row: a reading
+without its cash is then one that cannot be divided.
+
 With no logins there is nothing to say, whatever the last run recorded.
 """
 
@@ -41,14 +46,14 @@ from app.models import (
     BankTransactionFeed,
     Connection,
     ConnectionAccount,
-    ConnectionSplitMember,
 )
 from app.services.clock import PRODUCT_TIMEZONE
 from app.services.connections.feed_accounts import counting_by_account
+from app.services.connections.holding_preview import dividable_since
+from app.services.connections.mapping import split_by_shares
 from app.services.connections.proposal import SHORT
 from app.services.connections.runs import read_last_run
 from app.services.connections.share_counts import newest_share_counts
-from app.services.connections.shares import SHARE_KINDS
 from app.services.employer_ticker import read_employer_ticker
 
 # The job reads daily, so three days without a read is two missed runs and a third under way;
@@ -112,6 +117,7 @@ async def attention_sentences(db: AsyncSession, *, now: datetime) -> list[str]:
         for institution, name in gone
     ]
     sentences += await _share_split_sentences(db, today=now.astimezone(zone).date())
+    sentences += await _holding_split_sentences(db, today=now.astimezone(zone).date())
     last_run = await read_last_run(db)
     if last_run is not None and last_run.get("error"):
         sentences.append("The last read did not finish")
@@ -128,12 +134,7 @@ async def _share_split_sentences(db: AsyncSession, *, today: date) -> list[str]:
             .where(
                 Connection.status == "active",
                 ConnectionAccount.is_gone.is_(False),
-                ConnectionAccount.mapping_mode == "split",
-                ConnectionAccount.id.in_(
-                    select(ConnectionSplitMember.connection_account_id).where(
-                        ConnectionSplitMember.kind.in_(SHARE_KINDS)
-                    )
-                ),
+                split_by_shares(),
             )
             .order_by(Connection.id, ConnectionAccount.id)
         )
@@ -162,6 +163,43 @@ async def _share_split_sentences(db: AsyncSession, *, today: date) -> list[str]:
         elif count.division.short:
             sentences.append(SHORT.format(institution=institution))
     return sentences
+
+
+async def _holding_split_sentences(db: AsyncSession, *, today: date) -> list[str]:
+    """Each account split by a holding (spec §8.6), on a login that is working and still lists
+    it, with no reading of the last three days that the split can divide: its two rows are
+    then carried, not read. One day's holdings that failed is not yet worth saying."""
+    rows = (
+        await db.execute(
+            select(
+                ConnectionAccount.id,
+                ConnectionAccount.name,
+                ConnectionAccount.holding_symbol,
+                ConnectionAccount.holding_less_loan,
+                Connection.institution_name,
+            )
+            .join(Connection, Connection.id == ConnectionAccount.connection_id)
+            .where(
+                Connection.status == "active",
+                ConnectionAccount.is_gone.is_(False),
+                ConnectionAccount.mapping_mode == "split",
+                ConnectionAccount.holding_symbol.is_not(None),
+            )
+            .order_by(Connection.id, ConnectionAccount.id)
+        )
+    ).all()
+    if not rows:
+        return []
+    since = today - timedelta(days=SHARE_COUNT_GRACE_DAYS - 1)
+    divided = await dividable_since(
+        db, {row_id: (symbol, less_loan) for row_id, _, symbol, less_loan, _ in rows}, since
+    )
+    return [
+        f"{institution} has not reported the holdings{' and cash' if less_loan else ''} in "
+        f"{name}, so its total cannot be split by {symbol}"
+        for row_id, name, symbol, less_loan, institution in rows
+        if row_id not in divided
+    ]
 
 
 async def _transaction_sentences(

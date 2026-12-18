@@ -8,7 +8,8 @@ reader (`attention`, attention.py's list).
 
 `coverage` describes the arrangement, not one month's figures (that is the month proposal's
 job, §8): an account is `synced` when an external account on a login that is read fills it
-directly or by a split by ESPP shares (§8.5, a reading divided, not an estimate), `estimated`
+directly, by a split by ESPP shares (§8.5) or by a split by a holding (§8.6) (a reading
+divided, not an estimate), `estimated`
 when it is a member of a contribution split, `rule` when it follows a rule, `derived` when the
 server sums it from its components, and `manual` otherwise. "A login that is read" is the
 proposal's own test (store.py): not removed, and for Plaid only this server's environment,
@@ -22,7 +23,6 @@ prune_dangling runs first and is committed, so no reference to a deleted account
 
 from collections import defaultdict
 from datetime import UTC, datetime
-from decimal import Decimal
 
 from pydantic import ValidationError
 from sqlalchemy import func, or_, select
@@ -53,6 +53,8 @@ from app.schemas.connections import (
 )
 from app.services.connections.attention import attention_sentences
 from app.services.connections.books import prune_dangling
+from app.services.connections.holding import BY_CONTRIBUTION, BY_HOLDING, split_type
+from app.services.connections.holding_preview import plain, price_text
 from app.services.connections.keys import PLAID_ITEM_LIMIT
 from app.services.connections.mapping import COUNTS_SHARES
 from app.services.connections.proposal import RuleFact, derived_parent_ids, rule_label
@@ -63,13 +65,13 @@ from app.services.connections.runs import (
     read_runs,
 )
 from app.services.connections.share_counts import ShareCount, newest_share_counts
-from app.services.connections.shares import names_shares
 from app.services.employer_ticker import read_employer_ticker
 from app.services.scheduler import get_connections_next_run_time, is_scheduler_running
 
 DERIVED = "Sum of its components"
 MANUAL = "Typed each month"
 BY_SHARES = "{institution}, split by ESPP shares"
+BY_SYMBOL = "{institution}, split by {symbol}"
 
 
 async def plaid_items_used(db: AsyncSession) -> int:
@@ -90,18 +92,6 @@ def _members_by_row(pairs) -> dict[int, list[SplitMemberOut]]:
     return members
 
 
-def _plain(value: Decimal) -> str:
-    """A share count as it is written, without an exponent or trailing zeros: 300, 12.5."""
-    text = format(value, "f")
-    return text.rstrip("0").rstrip(".") if "." in text else text
-
-
-def _price(value: Decimal) -> str:
-    """A price to at least two places, and to as many as it has: 20.00, 61.2345."""
-    text = _plain(value)
-    return f"{value:.2f}" if len(text.partition(".")[2]) < 2 else text
-
-
 def _shares_out(row: ConnectionAccount, count: ShareCount | None) -> SharesPreviewOut | None:
     if count is None:
         return None
@@ -109,10 +99,10 @@ def _shares_out(row: ConnectionAccount, count: ShareCount | None) -> SharesPrevi
     return SharesPreviewOut(
         symbol=count.symbol,
         read_on=count.read_on,
-        units=_plain(count.units),
-        price=None if count.price is None else _price(count.price),
-        lot_units=_plain(count.lot_units),
-        espp_units=_plain(count.division.counted),
+        units=plain(count.units),
+        price=None if count.price is None else price_text(count.price),
+        lot_units=plain(count.lot_units),
+        espp_units=plain(count.division.counted),
         espp_value=sign * count.division.espp,
         rest_value=sign * count.division.rest,
         short=count.division.short,
@@ -138,6 +128,8 @@ def _account_out(
             account_id=row.account_id,
             invert_sign=row.invert_sign,
             members=members if row.mapping_mode == "split" else [],
+            holding_symbol=row.holding_symbol if row.mapping_mode == "split" else None,
+            holding_less_loan=row.mapping_mode == "split" and row.holding_less_loan,
         ),
         shares=_shares_out(row, count),
     )
@@ -267,6 +259,7 @@ async def _coverage(db: AsyncSession) -> tuple[list[CoverageRowOut], CoverageCou
                 ConnectionSplitMember.account_id,
                 ConnectionSplitMember.kind,
                 Connection.institution_name,
+                ConnectionAccount.holding_symbol,
             )
             .join(
                 ConnectionAccount,
@@ -278,12 +271,17 @@ async def _coverage(db: AsyncSession) -> tuple[list[CoverageRowOut], CoverageCou
         )
     ).all()
     kinds: dict[int, list[str]] = defaultdict(list)
-    for row_id, _, kind, _ in members:
+    for row_id, _, kind, _, _ in members:
         kinds[row_id].append(kind)
-    for row_id, account_id, _, institution in members:
-        # A split by shares is a reading divided (§8.5), not an estimate.
-        into = shared if names_shares(kinds[row_id]) else split
-        into.setdefault(account_id, institution)
+    for row_id, account_id, _, institution, symbol in members:
+        # A split by shares or by a holding is a reading divided (§8.5, §8.6), not an estimate.
+        kind = split_type(kinds[row_id], symbol)
+        if kind == BY_CONTRIBUTION:
+            split.setdefault(account_id, institution)
+        elif kind == BY_HOLDING:
+            shared.setdefault(account_id, BY_SYMBOL.format(institution=institution, symbol=symbol))
+        else:
+            shared.setdefault(account_id, BY_SHARES.format(institution=institution))
     rules = {rule.account_id: rule for rule in (await db.execute(select(AccountRule))).scalars()}
 
     rows: list[CoverageRowOut] = []
@@ -310,7 +308,7 @@ async def _coverage(db: AsyncSession) -> tuple[list[CoverageRowOut], CoverageCou
             row = CoverageRowOut(
                 account_id=account.id,
                 mechanism="synced",
-                detail=BY_SHARES.format(institution=shared[account.id]),
+                detail=shared[account.id],
                 rule=None,
             )
         elif account.id in split:

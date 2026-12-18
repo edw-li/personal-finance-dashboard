@@ -76,6 +76,10 @@ class AccountMappingOut(BaseModel):
     account_id: int | None
     invert_sign: bool
     members: list[SplitMemberOut]
+    # The symbol a split by a holding is by, and whether what is borrowed on margin comes out
+    # of that holding's row (spec §8.6); null and false on every other mapping.
+    holding_symbol: str | None = None
+    holding_less_loan: bool = False
 
 
 class ConnectionAccountOut(BaseModel):
@@ -283,6 +287,38 @@ class AccountMappingIn(BaseModel):
     account_id: int | None = None
     invert_sign: bool | None = None  # omitted keeps the stored flag
     members: list[SplitMemberIn] | None = None
+    # For a split by a holding only (members `holding` and `rest`): the symbol, checked by the
+    # service for its sentence, and whether the loan comes out of the holding's row (omitted =
+    # false). Ignored on every other mapping, which stores neither.
+    holding_symbol: str | None = None
+    holding_less_loan: bool | None = None
+
+
+class HoldingOut(BaseModel):
+    """One symbol the account held at its newest reading with holdings, and what a split by it
+    would make of the account (spec §8.6), sign applied. The count is a plain decimal string
+    ("120.5"), the price to at least two places."""
+
+    symbol: str
+    name: str | None
+    units: str
+    price: str
+    value: Money  # what the holding's account would be given
+    rest: Money  # what the other account would be given
+    # The same with what is borrowed on margin taken out of the holding's value; null when
+    # the reading has no cash figure.
+    value_less_loan: Money | None
+    rest_less_loan: Money | None
+
+
+class HoldingsOut(BaseModel):
+    """What the split-by-a-holding dialog needs (GET /connections/accounts/{id}/holdings)."""
+
+    read_on: date | None  # null when no reading carries holdings yet
+    loan: Money | None  # what is borrowed on margin; null when the reading has no cash figure
+    holdings: list[HoldingOut]  # largest value first, then by symbol
+    # Symbols the reading holds that could not be divided (no count, or no usable price).
+    unvalued: list[str] = []
 
 
 class AccountRuleIn(BaseModel):

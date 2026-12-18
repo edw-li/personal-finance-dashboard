@@ -8,10 +8,11 @@ run_sync reads every linked login once, one login at a time, and records what ha
 3. Plaid, when configured: every login of the server's environment that is not removed is
    decrypted, fetched and applied. A login of the other environment is skipped and reported.
 4. SnapTrade, when configured: one listing. A login not seen before is created; a known one
-   the listing no longer has needs a reconnect; a removed one stays removed. While the ESPP
-   ticker is set, each account read is also asked how many shares of that stock it holds
-   (spec §8.5), and the answer is stored on the day's reading. A count that cannot be read
-   costs the reading nothing: the balance is stored without one.
+   the listing no longer has needs a reconnect; a removed one stays removed. Each account
+   read is also asked what it holds and its cash (spec §8.6) and, while the ESPP ticker is
+   set, how many shares of that stock it holds (§8.5); the answers are stored on the day's
+   reading. A part that cannot be read costs the reading nothing: the balance is stored
+   without it.
 5. Each login commits on its own, so a failure loses nothing already read. A Plaid login read
    and left `active` then has its transactions pulled (transactions.py, 2026-12-17
    spending-from-transactions spec §5.3), in a transaction of their own: a pull that fails
@@ -47,8 +48,10 @@ from app.services import clock
 from app.services.connections import factory
 from app.services.connections.books import prune_dangling
 from app.services.connections.crypto import SecretUnreadable, decrypt
+from app.services.connections.holding import holdings_to_json
 from app.services.connections.keys import READING_RETENTION_DAYS
 from app.services.connections.providers.base import (
+    ProviderAccount,
     ProviderError,
     ProviderLogin,
     ProviderUnavailable,
@@ -242,6 +245,9 @@ async def apply_login(
             "stock_symbol": None if held is None else held.symbol[:20],
             "stock_units": None if held is None else held.units,
             "stock_price": None if held is None else held.price,
+            # What the account held and its cash follow the same rule (spec §8.6).
+            "holdings": holdings_to_json(provided.holdings),
+            "cash": provided.cash,
         }
         # One reading per account per product day: a later read the same day replaces it.
         await db.execute(
@@ -372,32 +378,61 @@ def _plaid_reader(client: PlaidClient, connection: Connection):
 async def _counted(
     client: SnapTradeClient, login: ProviderLogin, ticker: str | None
 ) -> ProviderLogin:
-    """`login` with each account that will be read asked how many shares of `ticker` (the
-    employer's stock) it holds (spec §8.5). Nothing is asked without a ticker, or of a login
-    that is listed but not read. A count that cannot be read is logged by its code alone and
-    left out: the balance is still a reading, and only a split by shares needs the count.
-    Once the service does not answer (a timeout, a 5xx, a rate limit) the login's remaining
-    accounts are not asked: each would wait out the same timeout while the run holds its
-    lock, and the browser's wait for the read is shorter than a few of those."""
-    if ticker is None or login.needs_reconnect or login.broken:
+    """`login` with each account that will be read asked what it holds and its cash (spec
+    §8.6) and, while the ESPP ticker is set, how many shares of `ticker` (the employer's stock)
+    it holds (§8.5): the positions once, the cash once. Nothing is asked of a login that is
+    listed but not read. A part that cannot be read is logged by its code alone and left out:
+    the balance is still a reading, and only a split needs the rest. Once the service does not
+    answer for the positions (a timeout, a 5xx, a rate limit) the login's remaining accounts
+    are not asked, for either: each would wait out the same timeout while the run holds its
+    lock, and the browser's wait for the read is shorter than a few of those. Once it does not
+    answer for the cash alone, only the cash is no longer asked: the positions, which a split
+    by ESPP shares needs, were answered a moment before and are still read."""
+    if login.needs_reconnect or login.broken:
         return login
     accounts = []
-    answering = True
+    positions = cash = True
     for account in login.accounts:
-        if answering and account.balance is not None:
-            try:
-                held = await client.position(account.external_id, ticker)
-                account = replace(account, position=held)
-            except ProviderUnavailable as exc:
-                answering = False
-                logger.warning("SnapTrade share counts not read (%s)", exc.code)
-            except ProviderError as exc:
-                logger.warning("SnapTrade share count not read (%s)", exc.code)
-            except Exception as exc:
-                # The class name only, as for a login's read: the text can quote a request.
-                logger.error("SnapTrade share count failed (%s)", type(exc).__name__)
+        if positions and account.balance is not None:
+            account, positions, cash = await _held(client, account, ticker, ask_cash=cash)
         accounts.append(account)
     return replace(login, accounts=tuple(accounts))
+
+
+async def _held(
+    client: SnapTradeClient, account: ProviderAccount, ticker: str | None, *, ask_cash: bool
+) -> tuple[ProviderAccount, bool, bool]:
+    """One account's positions and (when `ask_cash`) its cash, added to it; then whether the
+    service still answers for the positions, and for the cash. Nothing read here is logged:
+    a failure is logged by its code or class name only."""
+    try:
+        read = await client.positions(account.external_id, ticker, account.currency)
+    except ProviderUnavailable as exc:
+        logger.warning("SnapTrade share counts not read (%s)", exc.code)
+        return account, False, False
+    except ProviderError as exc:
+        logger.warning("SnapTrade share count not read (%s)", exc.code)
+    except Exception as exc:
+        # The class name only, as for a login's read: the text can quote a request.
+        logger.error("SnapTrade share count failed (%s)", type(exc).__name__)
+    else:
+        if read.position_error is not None:
+            logger.warning("SnapTrade share count not read (%s)", read.position_error)
+        account = replace(account, position=read.position, holdings=read.holdings)
+    if not ask_cash:
+        return account, True, False
+    try:
+        cash = await client.cash(account.external_id, account.currency)
+    except ProviderUnavailable as exc:
+        logger.warning("SnapTrade cash not read (%s)", exc.code)
+        return account, True, False
+    except ProviderError as exc:
+        logger.warning("SnapTrade cash not read (%s)", exc.code)
+    except Exception as exc:
+        logger.error("SnapTrade cash read failed (%s)", type(exc).__name__)
+    else:
+        account = replace(account, cash=cash)
+    return account, True, True
 
 
 def _snaptrade_reader(client: SnapTradeClient, connection: Connection, ticker: str | None):

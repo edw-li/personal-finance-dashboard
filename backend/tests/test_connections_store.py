@@ -6,7 +6,14 @@ test_connections_proposal.py; these pin what store.py hands it. Invented figures
 from datetime import date
 
 from app.limit_keys import LIMIT_401K_ELECTIVE
-from app.models import AccountRule, ContributionLimit, PaycheckProfile, Person, SyncMonth
+from app.models import (
+    AccountRule,
+    Connection,
+    ContributionLimit,
+    PaycheckProfile,
+    Person,
+    SyncMonth,
+)
 from app.services import clock
 from app.services.connections.contributions import contributions_between
 from app.services.connections.split import SplitInput, estimate_split
@@ -20,6 +27,7 @@ from tests.connections_factories import (
     reading,
     snapshot,
     stock_plan,
+    treasury_split,
 )
 
 DEC = date(2026, 12, 1)
@@ -366,3 +374,137 @@ async def test_a_split_by_shares_left_with_one_member_gives_no_figure(db, monkey
     assert espp.id not in rows
     assert (rows[awards.id].source, rows[awards.id].value) == ("carried", D("20.00"))
     assert "could not be split" in rows[awards.id].note
+
+
+# -- A split by a holding (§8.6) -----------------------------------------------------------
+
+UNSPLIT = "The Example Brokerage total could not be split across its accounts this month"
+HELD = [("ACMT", "120.5", "100.43"), ("ACME", "300", "20.00")]
+
+
+async def test_a_split_by_a_holding_gives_both_rows_from_one_reading(db, monkeypatch):
+    monkeypatch.setattr(clock, "product_today", lambda: date(2027, 1, 3))
+    savings, invested, row = await treasury_split(db)
+    await reading(db, row, date(2027, 1, 2), "50101.82", holdings=HELD, cash="-325.12")
+    await db.commit()
+    proposal = await load_month_proposal(db, JAN)
+    rows = by_id(proposal)
+    assert proposal.active is True
+    assert (rows[savings.id].source, rows[savings.id].value) == ("synced", D("12101.82"))
+    assert (rows[invested.id].source, rows[invested.id].value) == ("synced", D("38000.00"))
+    assert rows[savings.id].reading_date == rows[invested.id].reading_date == date(2027, 1, 2)
+    assert rows[savings.id].label == rows[invested.id].label == "Example Brokerage"
+    assert rows[savings.id].group == rows[invested.id].group == row.id
+    assert rows[savings.id].note is None and rows[invested.id].note is None
+    assert proposal.summary["synced"] == 2 and proposal.summary["estimated"] == 0
+
+
+async def test_the_loan_comes_out_of_the_holdings_row_when_the_split_says_so(db, monkeypatch):
+    monkeypatch.setattr(clock, "product_today", lambda: date(2027, 1, 3))
+    savings, invested, row = await treasury_split(db, less_loan=True)
+    await reading(db, row, date(2027, 1, 2), "50101.82", holdings=HELD, cash="-325.12")
+    await db.commit()
+    rows = by_id(await load_month_proposal(db, JAN))
+    assert (rows[savings.id].value, rows[invested.id].value) == (D("11776.70"), D("38325.12"))
+
+
+async def test_the_sign_is_applied_after_the_division(db, monkeypatch):
+    monkeypatch.setattr(clock, "product_today", lambda: date(2027, 1, 3))
+    savings, invested, row = await treasury_split(db, invert_sign=True)
+    await reading(db, row, date(2027, 1, 2), "50101.82", holdings=HELD)
+    await db.commit()
+    rows = by_id(await load_month_proposal(db, JAN))
+    assert (rows[savings.id].value, rows[invested.id].value) == (D("-12101.82"), D("-38000.00"))
+
+
+async def test_a_split_by_a_holding_uses_the_earliest_reading_it_can_divide(db, monkeypatch):
+    monkeypatch.setattr(clock, "product_today", lambda: date(2027, 1, 6))
+    savings, invested, row = await treasury_split(db, less_loan=True)
+    await reading(db, row, date(2027, 1, 1), "50000.00")  # read before the holdings were
+    await reading(db, row, date(2027, 1, 2), "50050.00", holdings=HELD)  # no cash figure
+    await reading(db, row, date(2027, 1, 3), "50101.82", holdings=HELD, cash="-325.12")
+    await reading(db, row, date(2027, 1, 4), "99999.00", holdings=HELD, cash="0")
+    await db.commit()
+    rows = by_id(await load_month_proposal(db, JAN))
+    assert (rows[savings.id].value, rows[savings.id].reading_date) == (
+        D("11776.70"),
+        date(2027, 1, 3),
+    )
+    assert rows[invested.id].value == D("38325.12")
+
+
+async def test_holdings_never_read_give_no_figures_and_say_so(db, monkeypatch):
+    monkeypatch.setattr(clock, "product_today", lambda: date(2027, 1, 3))
+    savings, invested, row = await treasury_split(db)
+    await snapshot(db, DEC, {savings.id: "10.00", invested.id: "20.00"})
+    await reading(db, row, date(2027, 1, 2), "50101.82")
+    await db.commit()
+    rows = by_id(await load_month_proposal(db, JAN))
+    assert (rows[savings.id].source, rows[savings.id].value, rows[savings.id].note) == (
+        "carried",
+        D("10.00"),
+        UNSPLIT,
+    )
+    assert (rows[invested.id].source, rows[invested.id].note) == ("carried", UNSPLIT)
+
+
+async def test_holdings_that_hold_none_of_the_symbol_say_so_on_its_row(db, monkeypatch):
+    monkeypatch.setattr(clock, "product_today", lambda: date(2027, 1, 3))
+    savings, invested, row = await treasury_split(db, symbol="ZZZZ")
+    await reading(db, row, date(2027, 1, 2), "50101.82", holdings=HELD)
+    await db.commit()
+    rows = by_id(await load_month_proposal(db, JAN))
+    assert (rows[savings.id].value, rows[savings.id].note) == (
+        D("0.00"),
+        "Example Brokerage holds no ZZZZ",
+    )
+    assert (rows[invested.id].value, rows[invested.id].note) == (D("50101.82"), None)
+
+
+async def test_a_split_by_a_holding_left_with_one_member_gives_no_figure(db, monkeypatch):
+    from sqlalchemy import delete
+
+    from app.models import Account
+
+    monkeypatch.setattr(clock, "product_today", lambda: date(2027, 1, 3))
+    savings, invested, row = await treasury_split(db)
+    await snapshot(db, DEC, {savings.id: "10.00", invested.id: "20.00"})
+    await reading(db, row, date(2027, 1, 2), "50101.82", holdings=HELD)
+    await db.execute(delete(Account).where(Account.id == savings.id))
+    await db.commit()
+    rows = by_id(await load_month_proposal(db, JAN))
+    assert savings.id not in rows
+    # Only `rest` is left, which alone would read as half a split by shares: the stored
+    # symbol keeps it a split by a holding, and either way no figure is made.
+    assert (rows[invested.id].source, rows[invested.id].value, rows[invested.id].note) == (
+        "carried",
+        D("20.00"),
+        UNSPLIT,
+    )
+
+
+async def test_a_split_by_a_holding_beside_an_espp_split_leaves_it_alone(db, monkeypatch):
+    monkeypatch.setattr(clock, "product_today", lambda: date(2027, 1, 3))
+    espp, awards, plan = await stock_plan(db, lots=[(date(2026, 2, 27), "200", None)])
+    await reading(db, plan, date(2027, 1, 2), "6150.00", shares=("ACME", "300", "20.00"))
+    savings = await account(db, "Treasury Savings", sort_order=3)
+    invested = await account(db, "Brokerage Investments", group="taxable", sort_order=4)
+    other = await external(
+        db,
+        await db.get(Connection, plan.connection_id),
+        "st-2",
+        kind="investment",
+        mode="split",
+        members=((savings, "holding"), (invested, "rest")),
+        name="Individual",
+        holding_symbol="ACMT",
+    )
+    await reading(db, other, date(2027, 1, 2), "50101.82", holdings=HELD)
+    await db.commit()
+    rows = by_id(await load_month_proposal(db, JAN))
+    assert [rows[i].value for i in (espp.id, awards.id, savings.id, invested.id)] == [
+        D("4000.00"),
+        D("2150.00"),
+        D("12101.82"),
+        D("38000.00"),
+    ]

@@ -196,7 +196,9 @@ async def _unmap_thin_splits(db: AsyncSession) -> int:
     await db.execute(
         update(ConnectionAccount)
         .where(ConnectionAccount.id.in_(thin))
-        .values(mapping_mode="unmapped", account_id=None)
+        .values(
+            mapping_mode="unmapped", account_id=None, holding_symbol=None, holding_less_loan=False
+        )
     )
     return len(thin) + removed.rowcount
 

@@ -223,6 +223,46 @@ async def test_prune_unmaps_a_split_left_with_fewer_than_two_members(db):
     assert await _members(db, ids["plan"]) == {}
 
 
+async def test_prune_unmaps_a_split_by_a_holding_that_lost_a_member_and_its_symbol(db):
+    await _accounts(db)
+    login = Connection(
+        provider="snaptrade",
+        environment="production",
+        external_id="auth-1",
+        institution_name="Example Brokerage",
+    )
+    db.add(login)
+    await db.flush()
+    row = await _external(
+        db,
+        login,
+        "st-1",
+        kind="investment",
+        mapping_mode="split",
+        holding_symbol="ACMT",
+        holding_less_loan=True,
+    )
+    db.add_all(
+        [
+            ConnectionSplitMember(connection_account_id=row.id, account_id=1, kind="holding"),
+            ConnectionSplitMember(connection_account_id=row.id, account_id=5, kind="rest"),
+        ]
+    )
+    await db.commit()
+    await db.delete(await db.get(Account, 1))
+    await db.commit()
+
+    await prune_dangling(db)
+    await db.commit()
+    stored = await db.get(ConnectionAccount, row.id, populate_existing=True)
+    assert (stored.mapping_mode, stored.holding_symbol, stored.holding_less_loan) == (
+        "unmapped",
+        None,
+        False,
+    )
+    assert await _members(db, row.id) == {}
+
+
 async def test_prune_does_not_commit(db):
     await _accounts(db)
     ids = await _links(db)

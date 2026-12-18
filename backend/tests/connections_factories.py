@@ -111,8 +111,14 @@ async def external(
     invert_sign: bool | None = None,
     name: str = "Everyday Checking",
     is_gone: bool = False,
+    holding_symbol: str | None = None,
+    holding_less_loan: bool = False,
 ) -> ConnectionAccount:
-    values: dict[str, Any] = {"is_gone": is_gone}
+    values: dict[str, Any] = {
+        "is_gone": is_gone,
+        "holding_symbol": holding_symbol,
+        "holding_less_loan": holding_less_loan,
+    }
     if invert_sign is not None:
         values["invert_sign"] = invert_sign
     row = ConnectionAccount(
@@ -144,12 +150,23 @@ async def reading(
     *,
     currency: str | None = "USD",
     shares: tuple[str, str, str | None] | None = None,
+    holdings: list[tuple[str, str | None, str | None]] | None = None,
+    cash: str | None = None,
 ) -> BalanceReading:
-    """`shares` is the reading's share count: (symbol, units, price)."""
-    counted = {}
+    """`shares` is the reading's share count: (symbol, units, price). `holdings` is what the
+    account held, each (symbol, units, price) as the sync stores them; `cash` its cash."""
+    counted: dict[str, Any] = {
+        "holdings": None
+        if holdings is None
+        else [
+            {"symbol": symbol, "name": None, "units": units, "price": price}
+            for symbol, units, price in holdings
+        ],
+        "cash": None if cash is None else D(cash),
+    }
     if shares is not None:
         symbol, units, price = shares
-        counted = {
+        counted |= {
             "stock_symbol": symbol,
             "stock_units": D(units),
             "stock_price": None if price is None else D(price),
@@ -198,6 +215,35 @@ async def stock_plan(db, *, ticker: str | None = "ACME", lots=()):
         )
     await db.commit()
     return espp, awards, row
+
+
+async def treasury_split(
+    db,
+    *,
+    symbol: str = "ACMT",
+    less_loan: bool = False,
+    invert_sign: bool | None = None,
+    institution: str = "Example Brokerage",
+):
+    """A brokerage login whose one account fills two rows by one of its holdings: a treasury
+    fund kept as savings, and everything else."""
+    savings = await account(db, "Treasury Savings", group="cash", sort_order=1)
+    invested = await account(db, "Brokerage Investments", group="taxable", sort_order=2)
+    brokerage = await login(db, "auth-1", provider="snaptrade", institution=institution)
+    row = await external(
+        db,
+        brokerage,
+        "st-1",
+        kind="investment",
+        mode="split",
+        members=((savings, "holding"), (invested, "rest")),
+        name="Individual",
+        holding_symbol=symbol,
+        holding_less_loan=less_loan,
+        invert_sign=invert_sign,
+    )
+    await db.commit()
+    return savings, invested, row
 
 
 def configure_plaid(monkeypatch, environment: str = "production") -> None:
@@ -320,8 +366,9 @@ class FakeProviders:
     access token (a dict is a 200 body, a Response is sent as is, a callable is called and may
     raise); `plaid_refreshed[token]` is when Plaid says it last refreshed that login (an ISO
     string; absent = Plaid does not say); `authorizations` and `snaptrade_accounts` answer
-    SnapTrade's two listing calls, and `positions[account id]` answers that account's
-    /positions/all (nothing set = an account that holds nothing).
+    SnapTrade's two listing calls, `positions[account id]` answers that account's
+    /positions/all (nothing set = an account that holds nothing), and `balances[account id]`
+    its /balances (nothing set = no balance rows, so no cash figure).
 
     /transactions/sync serves `transaction_pages[token]` in order, one answer per request, and
     keeps the cursor each request sent in `sync_cursors[token]` (None when it sent none). With
@@ -338,6 +385,7 @@ class FakeProviders:
         self.authorizations: list[dict] | httpx.Response = []
         self.snaptrade_accounts: list[dict] = []
         self.positions: dict[str, Answer] = {}
+        self.balances: dict[str, Answer] = {}
         self.requests: list[httpx.Request] = []
 
     def install(self, monkeypatch) -> None:
@@ -379,6 +427,8 @@ class FakeProviders:
         parts = request.url.path.split("/")
         if parts[1] == "accounts" and parts[3:] == ["positions", "all"]:
             return _respond(self.positions.get(parts[2], {"results": []}))
+        if parts[1] == "accounts" and parts[3:] == ["balances"]:
+            return _respond(self.balances.get(parts[2], []))
         return httpx.Response(404, json={"detail": "not found"})
 
 
@@ -419,3 +469,28 @@ def snaptrade_positions(*held: tuple[str, str, str | None]) -> dict:
             for symbol, units, price in held
         ]
     }
+
+
+def snaptrade_holding(
+    symbol: str | None,
+    units: object,
+    price: object,
+    *,
+    kind: str | None = "stock",
+    description: str | None = None,
+) -> dict:
+    """One entry of /positions/all's `results`, with the instrument's description."""
+    instrument: dict[str, Any] = {"symbol": symbol, "raw_symbol": symbol}
+    if kind is not None:
+        instrument["kind"] = kind
+    if description is not None:
+        instrument["description"] = description
+    return {"instrument": instrument, "units": units, "price": price, "currency": "USD"}
+
+
+def snaptrade_balances(*rows: tuple[str, object]) -> list[dict]:
+    """One /balances answer: each row is (currency code, cash)."""
+    return [
+        {"currency": {"code": code, "name": code}, "cash": cash, "buying_power": cash}
+        for code, cash in rows
+    ]

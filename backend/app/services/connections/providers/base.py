@@ -25,6 +25,29 @@ class StockPosition:
 
 
 @dataclass(frozen=True)
+class Holding:
+    """One symbol an account holds, as the provider reports it (spec §8.6): several entries of
+    one symbol already added together."""
+
+    symbol: str  # upper-cased
+    name: str | None  # the instrument's description, when it gives one
+    units: Decimal | None  # shares held; None when the provider's count could not be read
+    price: Decimal | None  # what the provider says one share is worth; None when it says none
+
+
+@dataclass(frozen=True)
+class AccountPositions:
+    """What one answer about an account's positions says (spec §8.5, §8.6): every symbol it
+    holds, and its holding of the one stock asked for. The stock's count is read by its own
+    stricter rules (a count that cannot be read is never zero), so it can fail while the
+    holdings are read: then `position` is None and `position_error` names why, by its code."""
+
+    holdings: tuple[Holding, ...]
+    position: StockPosition | None  # None when no stock was asked for, or its count failed
+    position_error: str | None = None
+
+
+@dataclass(frozen=True)
 class ProviderAccount:
     external_id: str
     name: str
@@ -38,6 +61,10 @@ class ProviderAccount:
     # The account's holding of the employer's stock, when the sync asked for it and was
     # answered (a brokerage account, with the ESPP ticker set); None otherwise.
     position: StockPosition | None = None
+    # What the account held and its cash, when the sync asked for them and was answered (a
+    # brokerage account); None otherwise. Cash is negative when money is borrowed on margin.
+    holdings: tuple[Holding, ...] | None = None
+    cash: Decimal | None = None
 
 
 @dataclass(frozen=True)

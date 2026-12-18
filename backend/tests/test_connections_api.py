@@ -229,6 +229,7 @@ ROUTES = [
     ("POST", "/sync", None),
     ("PUT", "/settings", {"auto_record": True}),
     ("PUT", "/accounts/1/mapping", {"mode": "ignored"}),
+    ("GET", "/accounts/1/holdings", None),
     ("PUT", "/rules/1", {"kind": "carry_forward"}),
     ("DELETE", "/rules/1", None),
 ]
@@ -269,6 +270,8 @@ async def test_the_overview_answers_the_contract_keys(auth_client, db, monkeypat
         "account_id",
         "invert_sign",
         "members",
+        "holding_symbol",
+        "holding_less_loan",
     }
     assert set(body["coverage"][0]) == {"account_id", "mechanism", "detail", "rule"}
     assert set(body["counts"]) == {"accounts", "synced", "estimated", "rule", "manual"}
@@ -1284,6 +1287,8 @@ async def test_the_mapping_route_answers_the_external_account(auth_client, db):
         "account_id": checking.id,
         "invert_sign": False,
         "members": [],
+        "holding_symbol": None,
+        "holding_less_loan": False,
     }
     assert (
         await auth_client.put(f"{BASE}/accounts/9999/mapping", json={"mode": "ignored"})
@@ -1351,6 +1356,8 @@ async def test_a_split_by_espp_shares_is_saved_and_answered_with_its_arithmetic(
             {"account_id": espp.id, "kind": "espp"},
             {"account_id": awards.id, "kind": "rest"},
         ],
+        "holding_symbol": None,
+        "holding_less_loan": False,
     }
     assert saved["shares"] == {
         "symbol": "ACME",
@@ -1390,6 +1397,263 @@ async def test_a_split_by_espp_shares_is_saved_and_answered_with_its_arithmetic(
         "A split by ESPP shares takes two accounts: one for the ESPP shares and one for "
         "everything else."
     )
+
+
+# --- a split by a holding (§8.6) -------------------------------------------------------------
+
+HOLDINGS_KEYS = {"read_on", "loan", "holdings", "unvalued"}
+HOLDING_KEYS = {
+    "symbol",
+    "name",
+    "units",
+    "price",
+    "value",
+    "rest",
+    "value_less_loan",
+    "rest_less_loan",
+}
+
+
+async def brokerage_account(db, *, invert_sign: bool | None = None):
+    savings = await account(db, "Treasury Savings", sort_order=1)
+    invested = await account(db, "Brokerage Investments", group="taxable", sort_order=2)
+    brokerage = await login(db, "auth-1", provider="snaptrade", institution="Example Brokerage")
+    row = await external(
+        db, brokerage, "st-1", kind="investment", name="Individual", invert_sign=invert_sign
+    )
+    await db.commit()
+    return savings, invested, row
+
+
+async def test_a_split_by_a_holding_is_saved_and_answered_with_its_symbol(auth_client, db):
+    savings, invested, row = await brokerage_account(db)
+    await reading(
+        db,
+        row,
+        date(2027, 1, 2),
+        "50101.82",
+        holdings=[("ACMT", "120.5", "100.43")],
+        cash="-325.12",
+    )
+    await db.commit()
+    body = {
+        "mode": "split",
+        "members": [
+            {"account_id": savings.id, "kind": "holding"},
+            {"account_id": invested.id, "kind": "rest"},
+        ],
+        "holding_symbol": "acmt",
+        "holding_less_loan": True,
+    }
+    resp = await auth_client.put(f"{BASE}/accounts/{row.id}/mapping", json=body)
+    assert resp.status_code == 200, resp.text
+    saved = resp.json()
+    assert set(saved) == ACCOUNT_KEYS
+    assert saved["mapping"] == {
+        "mode": "split",
+        "account_id": None,
+        "invert_sign": False,
+        "members": [
+            {"account_id": savings.id, "kind": "holding"},
+            {"account_id": invested.id, "kind": "rest"},
+        ],
+        "holding_symbol": "ACMT",
+        "holding_less_loan": True,
+    }
+
+    overview = (await auth_client.get(BASE)).json()
+    assert overview["connections"][0]["accounts"][0]["mapping"] == saved["mapping"]
+    assert [(row["mechanism"], row["detail"]) for row in overview["coverage"]] == [
+        ("synced", "Example Brokerage, split by ACMT"),
+        ("synced", "Example Brokerage, split by ACMT"),
+    ]
+
+    resp = await auth_client.get(f"{BASE}/months/2027-01-01")
+    assert resp.status_code == 200, resp.text
+    rows = {row["account_id"]: row for row in resp.json()["rows"]}
+    assert (rows[savings.id]["source"], rows[savings.id]["value"]) == ("synced", "11776.70")
+    assert (rows[invested.id]["source"], rows[invested.id]["value"]) == ("synced", "38325.12")
+
+    # Set back to nothing, the symbol and the loan choice go with it.
+    resp = await auth_client.put(f"{BASE}/accounts/{row.id}/mapping", json={"mode": "unmapped"})
+    assert resp.json()["mapping"]["holding_symbol"] is None
+    assert resp.json()["mapping"]["holding_less_loan"] is False
+
+
+@pytest.mark.parametrize(
+    ("body", "said"),
+    [
+        (
+            {"members": [{"kind": "holding"}], "holding_symbol": "ACMT"},
+            "A split by a holding takes two accounts: one for the holding and one for "
+            "everything else.",
+        ),
+        (
+            {"members": [{"kind": "holding"}, {"kind": "espp"}], "holding_symbol": "ACMT"},
+            "A split by a holding takes two accounts: one for the holding and one for "
+            "everything else.",
+        ),
+        ({"members": [{"kind": "holding"}, {"kind": "rest"}]}, "Choose the holding to split by."),
+        (
+            {"members": [{"kind": "holding"}, {"kind": "rest"}], "holding_symbol": "$$"},
+            "Choose the holding to split by.",
+        ),
+    ],
+)
+async def test_a_split_by_a_holding_is_refused_in_the_services_own_words(
+    auth_client, db, body, said
+):
+    savings, invested, row = await brokerage_account(db)
+    targets = iter([savings.id, invested.id])
+    members = [{"account_id": next(targets), **member} for member in body["members"]]
+    resp = await auth_client.put(
+        f"{BASE}/accounts/{row.id}/mapping", json={"mode": "split", **body, "members": members}
+    )
+    assert sentence(resp) == said
+
+
+async def test_a_split_by_a_holding_on_a_bank_login_is_refused(auth_client, db):
+    savings = await account(db, "Treasury Savings", sort_order=1)
+    invested = await account(db, "Brokerage Investments", group="taxable", sort_order=2)
+    row = await external(db, await login(db, "item-1"), "a-1", name="Everyday Checking")
+    await db.commit()
+    resp = await auth_client.put(
+        f"{BASE}/accounts/{row.id}/mapping",
+        json={
+            "mode": "split",
+            "members": [
+                {"account_id": savings.id, "kind": "holding"},
+                {"account_id": invested.id, "kind": "rest"},
+            ],
+            "holding_symbol": "ACMT",
+        },
+    )
+    assert sentence(resp) == (
+        "Only a brokerage login reports its holdings: Everyday Checking cannot be split by a "
+        "holding."
+    )
+
+
+async def test_the_holdings_route_divides_the_newest_reading_for_every_symbol(auth_client, db):
+    _, _, row = await brokerage_account(db)
+    await reading(db, row, date(2027, 1, 1), "1.00", holdings=[("ACMT", "1", "1.00")], cash="0")
+    await reading(
+        db,
+        row,
+        date(2027, 1, 2),
+        "50101.82",
+        holdings=[
+            ("ACMZ", "10", "5.00"),
+            ("ACMT", "120.5", "100.43"),
+            ("ACMA", "10", "5.00"),
+            ("ACMX", None, "5.00"),  # count not read: held, not valued
+            ("ACMN", "3", None),  # not priced: held, not valued
+            ("ACMG", "0", None),  # none held: in neither list
+            ("ACM T", "9", "5.00"),  # a symbol no split could be saved by: not offered
+        ],
+        cash="-325.12",
+    )
+    await reading(db, row, date(2027, 1, 3), "50200.00")  # newest, but carries no holdings
+    await db.commit()
+    resp = await auth_client.get(f"{BASE}/accounts/{row.id}/holdings")
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert set(body) == HOLDINGS_KEYS
+    assert all(set(held) == HOLDING_KEYS for held in body["holdings"])
+    assert (body["read_on"], body["loan"]) == ("2027-01-02", "325.12")
+    assert body["unvalued"] == ["ACMN", "ACMX"]
+    # Largest value first, then by symbol.
+    assert body["holdings"] == [
+        {
+            "symbol": "ACMT",
+            "name": None,
+            "units": "120.5",
+            "price": "100.43",
+            "value": "12101.82",
+            "rest": "38000.00",
+            "value_less_loan": "11776.70",
+            "rest_less_loan": "38325.12",
+        },
+        {
+            "symbol": "ACMA",
+            "name": None,
+            "units": "10",
+            "price": "5.00",
+            "value": "50.00",
+            "rest": "50051.82",
+            "value_less_loan": "0.00",
+            "rest_less_loan": "50101.82",
+        },
+        {
+            "symbol": "ACMZ",
+            "name": None,
+            "units": "10",
+            "price": "5.00",
+            "value": "50.00",
+            "rest": "50051.82",
+            "value_less_loan": "0.00",
+            "rest_less_loan": "50101.82",
+        },
+    ]
+
+
+async def test_the_holdings_route_without_a_cash_figure_has_no_loan(auth_client, db):
+    _, _, row = await brokerage_account(db)
+    await reading(db, row, date(2027, 1, 2), "500.00", holdings=[("ACMT", "4", "100.00")])
+    await db.commit()
+    body = (await auth_client.get(f"{BASE}/accounts/{row.id}/holdings")).json()
+    assert body["loan"] is None
+    (held,) = body["holdings"]
+    assert (held["value"], held["rest"]) == ("400.00", "100.00")
+    assert (held["value_less_loan"], held["rest_less_loan"]) == (None, None)
+
+
+async def test_the_holdings_route_carries_the_accounts_sign(auth_client, db):
+    _, _, row = await brokerage_account(db, invert_sign=True)
+    await reading(
+        db, row, date(2027, 1, 2), "500.00", holdings=[("ACMT", "4", "100.00")], cash="-50"
+    )
+    await db.commit()
+    body = (await auth_client.get(f"{BASE}/accounts/{row.id}/holdings")).json()
+    assert body["loan"] == "50.00"
+    (held,) = body["holdings"]
+    assert (held["value"], held["rest"]) == ("-400.00", "-100.00")
+    assert (held["value_less_loan"], held["rest_less_loan"]) == ("-350.00", "-150.00")
+
+
+async def test_the_holdings_route_with_nothing_read_yet(auth_client, db):
+    _, _, row = await brokerage_account(db)
+    await reading(db, row, date(2027, 1, 2), "500.00")
+    await db.commit()
+    body = (await auth_client.get(f"{BASE}/accounts/{row.id}/holdings")).json()
+    assert body == {"read_on": None, "loan": None, "holdings": [], "unvalued": []}
+
+
+async def test_the_holdings_route_passes_over_a_reading_in_another_currency(auth_client, db):
+    _, _, row = await brokerage_account(db)
+    await reading(db, row, date(2027, 1, 1), "500.00", holdings=[("ACMT", "4", "100.00")])
+    await reading(
+        db, row, date(2027, 1, 2), "700.00", currency="CAD", holdings=[("ACMT", "6", "100.00")]
+    )
+    await db.commit()
+    body = (await auth_client.get(f"{BASE}/accounts/{row.id}/holdings")).json()
+    assert body["read_on"] == "2027-01-01"
+    assert body["holdings"][0]["value"] == "400.00"
+
+
+async def test_the_holdings_route_answers_nothing_for_a_bank_account(auth_client, db):
+    row = await external(db, await login(db, "item-1"), "a-1")
+    await reading(db, row, date(2027, 1, 2), "500.00", holdings=[("ACMT", "4", "100.00")])
+    await db.commit()
+    body = (await auth_client.get(f"{BASE}/accounts/{row.id}/holdings")).json()
+    assert body == {"read_on": None, "loan": None, "holdings": [], "unvalued": []}
+
+
+async def test_the_holdings_route_for_an_unknown_account(auth_client):
+    assert sentence(await auth_client.get(f"{BASE}/accounts/9999/holdings"), 404) == (
+        "There is no such linked account."
+    )
+    assert (await auth_client.get(f"{BASE}/accounts/0/holdings")).status_code == 422
 
 
 async def test_the_rule_routes(auth_client, db):
