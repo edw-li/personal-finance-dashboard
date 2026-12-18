@@ -1,4 +1,5 @@
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { StrictMode, Suspense } from 'react'
 import { MemoryRouter } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ApiError } from '../api/client'
@@ -340,6 +341,71 @@ describe('ConnectionsPage — back from SnapTrade (§11.3)', () => {
     mount()
     await screen.findByRole('button', { name: 'Read balances now' })
     expect(reconcileSnaptrade).not.toHaveBeenCalled()
+  })
+
+  // The app lazy-loads its routes under one Suspense (Layout.tsx). When something in that boundary
+  // suspends in the same pass, the page's first render is thrown away before it commits, and the
+  // render that does commit starts the page from nothing: the return must survive that.
+  it('still asks what arrived when its first render is thrown away by a sibling that suspends', async () => {
+    vi.mocked(reconcileSnaptrade).mockResolvedValue({ added: 0, connections: [] })
+    let release: () => void = () => {}
+    let open = false
+    const gate = new Promise<void>((resolve) => { release = resolve }).then(() => { open = true })
+    function Later() {
+      if (!open) throw gate
+      return <p>Later is in</p>
+    }
+    markReturning()
+    render(
+      <MemoryRouter>
+        <ToastProvider>
+          <ConfirmProvider>
+            <DetailPanelProvider>
+              <Suspense fallback={<p>Loading…</p>}>
+                <ConnectionsPage />
+                <Later />
+              </Suspense>
+            </DetailPanelProvider>
+          </ConfirmProvider>
+        </ToastProvider>
+      </MemoryRouter>,
+    )
+    expect(await screen.findByText('Loading…')).toBeTruthy()
+    await act(async () => { release() })
+    expect(await screen.findByText('Later is in', undefined, { timeout: 3000 })).toBeTruthy()
+    await screen.findByRole('button', { name: 'Read balances now' })
+    await waitFor(() => expect(reconcileSnaptrade).toHaveBeenCalledTimes(1))
+    expect(sessionStorage.getItem('connections:returning')).toBeNull()
+  })
+
+  // Development runs every effect twice on mount: the second run must neither lose the return nor
+  // ask again.
+  it('asks once under StrictMode, and a reload asks nothing', async () => {
+    vi.mocked(reconcileSnaptrade).mockResolvedValue({ added: 0, connections: [] })
+    markReturning()
+    const first = render(
+      <StrictMode>
+        <MemoryRouter>
+          <ToastProvider>
+            <ConfirmProvider>
+              <DetailPanelProvider>
+                <ConnectionsPage />
+              </DetailPanelProvider>
+            </ConfirmProvider>
+          </ToastProvider>
+        </MemoryRouter>
+      </StrictMode>,
+    )
+    await screen.findByRole('button', { name: 'Read balances now' })
+    await waitFor(() => expect(reconcileSnaptrade).toHaveBeenCalledTimes(1))
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(reconcileSnaptrade).toHaveBeenCalledTimes(1)
+    expect(sessionStorage.getItem('connections:returning')).toBeNull()
+    first.unmount()
+    mount()
+    await screen.findByRole('button', { name: 'Read balances now' })
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(reconcileSnaptrade).toHaveBeenCalledTimes(1)
   })
 })
 

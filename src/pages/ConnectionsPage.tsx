@@ -85,7 +85,7 @@ function keepSavedSwitches(
  * The page computes no money — every figure on it is one the server sent — and nothing secret passes
  * through it. It mounts fresh on every visit, so the roster and the household it reads for its targets
  * and its owners are always the current ones. Back from SnapTrade's portal (a full-page redirect to
- * this address), it asks the server what arrived, once.
+ * this address), it asks the server what arrived, once, from the first render that commits.
  */
 export default function ConnectionsPage() {
   const [overview, setOverview] = useState<ConnectionsOverviewOut | null>(null)
@@ -104,10 +104,6 @@ export default function ConnectionsPage() {
   const addRef = useRef<HTMLButtonElement>(null)
   const reconciled = useRef(false)
   const toast = useToast()
-  // Back from SnapTrade's portal (spec §11.3): the session flag is taken (and cleared) as the page
-  // mounts. React keeps the first call's answer when StrictMode runs an initializer twice, and the
-  // second finds the flag gone.
-  const [returning] = useState(takeReturning)
 
   // A plain function over stable setters, called from the effect, Retry and every write (the house
   // idiom: a useCallback here trips preserve-manual-memoization). It RETURNS its promise, so a write
@@ -167,13 +163,19 @@ export default function ConnectionsPage() {
     // mount-only: a plain function over stable setters (house idiom)
   }, [])
 
-  // Back from SnapTrade's portal (spec §11.3): ask what arrived, once — the ref outlives StrictMode's
-  // second effect run and every later render (`reconcile` is a new function each time).
+  // Back from SnapTrade's portal (spec §11.3): the session flag is taken (and cleared) here, once the
+  // page has committed, never while it renders. A render can be thrown away before it commits (the
+  // routes share one Suspense, so a sibling that suspends discards the page's first render, and the
+  // render that commits starts from nothing); a commit cannot. Taken during render, the flag went with
+  // the discarded render and the return was never asked about. The ref outlives StrictMode's second
+  // effect run and every later render (`reconcile` is a new function each time), so the flag is taken
+  // and the server asked once; a reload finds the flag gone and asks nothing.
   useEffect(() => {
-    if (returning === null || reconciled.current) return
+    if (reconciled.current) return
     reconciled.current = true
-    reconcile(returning)
-  }, [returning, reconcile])
+    const returning = takeReturning()
+    if (returning !== null) reconcile(returning)
+  }, [reconcile])
 
   const readNow = () => {
     if (syncing) return
