@@ -16,6 +16,15 @@ MAX_ABS_BALANCE = Decimal("1e12")
 
 
 @dataclass(frozen=True)
+class StockPosition:
+    """An account's holding of one stock at the moment it was asked (spec §8.5)."""
+
+    symbol: str
+    units: Decimal  # shares held; zero when the account holds none
+    price: Decimal | None  # what the provider says one share is worth; None when it says none
+
+
+@dataclass(frozen=True)
 class ProviderAccount:
     external_id: str
     name: str
@@ -26,6 +35,9 @@ class ProviderAccount:
     currency: str | None
     balance: Decimal | None  # raw; None when the provider reports none
     as_of: datetime | None
+    # The account's holding of the employer's stock, when the sync asked for it and was
+    # answered (a brokerage account, with the ESPP ticker set); None otherwise.
+    position: StockPosition | None = None
 
 
 @dataclass(frozen=True)

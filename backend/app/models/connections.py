@@ -112,7 +112,8 @@ class ConnectionAccount(Base):
 
 
 class ConnectionSplitMember(Base):
-    """One dashboard account a plan total is split across (spec §8.3)."""
+    """One dashboard account a total is split across: a retirement plan's by contribution
+    source (spec §8.3), or a stock plan account's by ESPP shares (spec §8.5)."""
 
     __tablename__ = "connection_split_members"
     __table_args__ = (UniqueConstraint("connection_account_id", "account_id"),)
@@ -123,7 +124,8 @@ class ConnectionSplitMember(Base):
     )
     # A soft reference to accounts.id (no foreign key, see the module docstring).
     account_id: Mapped[int] = mapped_column()
-    kind: Mapped[str] = mapped_column(String(16))  # one of SPLIT_KINDS
+    # One of SPLIT_KINDS, or of services.connections.shares.SHARE_KINDS for a split by shares.
+    kind: Mapped[str] = mapped_column(String(16))
 
 
 class BalanceReading(Base):
@@ -143,6 +145,13 @@ class BalanceReading(Base):
         DateTime(timezone=True), default=_now, server_default=func.now()
     )
     provider_as_of: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # The account's holding of the employer's stock at this reading (spec §8.5), stored when
+    # the provider was asked for it: a brokerage account, with the ESPP ticker set. Which stock,
+    # how many shares, and what the provider says one is worth. All null = not asked or not
+    # answered; a symbol with zero units = asked, and the account holds none.
+    stock_symbol: Mapped[str | None] = mapped_column(String(20))
+    stock_units: Mapped[Decimal | None] = mapped_column(Numeric(18, 6))
+    stock_price: Mapped[Decimal | None] = mapped_column(Numeric(14, 4))
 
 
 class AccountRule(Base):

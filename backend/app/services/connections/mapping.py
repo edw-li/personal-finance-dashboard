@@ -7,6 +7,13 @@ there would be overwritten or, worse, disagree with them), an account is filled 
 or by one split and never both, and a split splits something only with two members or more.
 Several external accounts may fill one account directly: their readings are summed (§4.2).
 
+A split is one of two things, told apart by its members' kinds: a retirement plan's total by
+contribution source (§8.3), or a stock plan account's by ESPP shares (§8.5). The second is
+exactly two members, one `espp` and one `rest`, on a brokerage login (the only kind that
+reports a share count), with the ESPP ticker set (the stock whose shares are counted), and
+there is at most one of it: the reader's lots are one list, and two accounts dividing by it
+would each claim every lot.
+
 Every refusal is a `Refused` with a sentence the Settings card shows as is. Nothing here
 commits: the router owns the transaction.
 """
@@ -27,10 +34,19 @@ from app.models import (
 )
 from app.models.connections import MAPPING_MODES, RULE_KINDS, SPLIT_KINDS
 from app.services.connections.proposal import derived_parent_ids
+from app.services.connections.shares import SHARE_KINDS, is_share_split, names_shares
+from app.services.employer_ticker import read_employer_ticker
 
 CENT = Decimal("0.01")
 # account_rules.amount is Numeric(14,2): anything at or past 10^12 cannot be stored.
 MAX_ABS_AMOUNT = Decimal(10) ** 12
+SHARES_SHAPE = (
+    "A split by ESPP shares takes two accounts: one for the ESPP shares and one for "
+    "everything else."
+)
+NO_TICKER = "Set the ESPP ticker in Settings first: the split counts that stock's shares."
+# The one provider whose logins report a share count (providers/snaptrade.py).
+COUNTS_SHARES = "snaptrade"
 
 
 class Refused(Exception):
@@ -76,6 +92,24 @@ async def _split_member_ids(db: AsyncSession, *, other_than: int) -> set[int]:
     return set(rows.scalars())
 
 
+async def _other_share_split(db: AsyncSession, *, other_than: int) -> str | None:
+    """The name of another external account that is split by ESPP shares, if there is one."""
+    return await db.scalar(
+        select(ConnectionAccount.name)
+        .where(
+            ConnectionAccount.id != other_than,
+            ConnectionAccount.mapping_mode == "split",
+            ConnectionAccount.id.in_(
+                select(ConnectionSplitMember.connection_account_id).where(
+                    ConnectionSplitMember.kind.in_(SHARE_KINDS)
+                )
+            ),
+        )
+        .order_by(ConnectionAccount.id)
+        .limit(1)
+    )
+
+
 async def _direct_target_ids(db: AsyncSession, *, other_than: int) -> set[int]:
     rows = await db.execute(
         select(ConnectionAccount.account_id).where(
@@ -119,7 +153,7 @@ async def set_mapping(
                 "be filled directly."
             )
     elif mode == "split":
-        split = await _checked_members(db, row.id, members or [])
+        split = await _checked_members(db, row, connection, members or [])
 
     row.mapping_mode = mode
     row.account_id = account_id if mode == "direct" else None
@@ -135,15 +169,38 @@ async def set_mapping(
 
 
 async def _checked_members(
-    db: AsyncSession, row_id: int, members: Sequence[tuple[int, str]]
+    db: AsyncSession,
+    row: ConnectionAccount,
+    connection: Connection,
+    members: Sequence[tuple[int, str]],
 ) -> list[tuple[int, str]]:
-    if len(members) < 2:
+    kinds = [kind for _, kind in members]
+    if names_shares(kinds):
+        # A split by shares: its own shape, then where it can be made at all. Mixed with a
+        # contribution kind it is neither split, so it is refused rather than guessed at.
+        if not is_share_split(kinds):
+            raise Refused(SHARES_SHAPE)
+        if connection.provider != COUNTS_SHARES:
+            raise Refused(
+                f"Only a brokerage login reports its shares: {row.name} cannot be split by "
+                "ESPP shares."
+            )
+        if await read_employer_ticker(db) is None:
+            raise Refused(NO_TICKER)
+        # The lots are one list: counted against two accounts, each would claim them all.
+        other = await _other_share_split(db, other_than=row.id)
+        if other is not None:
+            raise Refused(
+                f"{other} is already split by ESPP shares: your lots can be counted against "
+                "one account only."
+            )
+    elif len(members) < 2:
         raise Refused("A split needs at least two accounts.")
-    direct = await _direct_target_ids(db, other_than=row_id)
-    elsewhere = await _split_member_ids(db, other_than=row_id)
+    direct = await _direct_target_ids(db, other_than=row.id)
+    elsewhere = await _split_member_ids(db, other_than=row.id)
     seen: set[int] = set()
     for member_id, kind in members:
-        if kind not in SPLIT_KINDS:
+        if kind not in SPLIT_KINDS and kind not in SHARE_KINDS:
             raise Refused(f"Unknown kind {kind!r}: choose {_or_list(SPLIT_KINDS)}.")
         target = await _target(db, member_id)
         if member_id in seen:

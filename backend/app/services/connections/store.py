@@ -7,6 +7,11 @@ each with the reading select_reading picks for the month, the rules, and the pay
 and 402(g) caps the split's contributions are priced from. The recorder and the month route
 both read it, so what the job writes and what the wizard offers cannot differ.
 
+For a split by ESPP shares (§8.5) it also gathers what that divides by: the reading's count of
+the employer's stock, used only when it is a count of the ticker set NOW (a reading from before
+the ticker was changed counted another stock), and the reader's unsold purchase lots as of the
+reading's day.
+
 A reference to an account that no longer exists is absent here (spec §4.7): prune_dangling
 clears such references at the start of every sync, and until then nothing is proposed for or
 from them. Read-only: nothing here writes or commits.
@@ -31,6 +36,7 @@ from app.models import (
     ConnectionAccount,
     ConnectionSplitMember,
     ContributionLimit,
+    EsppLot,
     NetWorthSnapshot,
     PaycheckProfile,
     SyncMonth,
@@ -48,6 +54,8 @@ from app.services.connections.proposal import (
     summarize,
     window_end,
 )
+from app.services.connections.shares import Lot, names_shares, unsold_units
+from app.services.employer_ticker import read_employer_ticker
 from app.services.money import require_first_of_month
 from app.services.month_review import month_shift
 
@@ -96,6 +104,28 @@ async def _snapshot(db: AsyncSession, month: date) -> tuple[NetWorthSnapshot | N
     return row, dict(balances.tuples().all())
 
 
+async def espp_lots(db: AsyncSession) -> list[Lot]:
+    """Every purchase lot, as far as counting its shares goes (shares.unsold_units)."""
+    rows = await db.execute(select(EsppLot.purchase_date, EsppLot.sold_date, EsppLot.shares))
+    return [Lot(bought, sold, shares) for bought, sold, shares in rows.tuples()]
+
+
+def counted_reading(
+    day: date,
+    balance: Decimal,
+    currency: str | None,
+    symbol: str | None,
+    units: Decimal | None,
+    price: Decimal | None,
+    ticker: str | None,
+) -> Reading:
+    """A stored reading as the proposal takes it: its share count kept only when it is a count
+    of `ticker`, the employer's stock as set now."""
+    if ticker is None or symbol != ticker:
+        units = price = None
+    return Reading(day, balance, currency, units, price)
+
+
 async def _feeds(db: AsyncSession, month: date, existing: set[int]) -> list[Feed]:
     fed = (
         await db.execute(
@@ -122,21 +152,36 @@ async def _feeds(db: AsyncSession, month: date, existing: set[int]) -> list[Feed
     ).tuples():
         if account_id in existing:
             members.setdefault(parent, []).append((account_id, kind))
+    ticker = await read_employer_ticker(db)
     readings: dict[int, list[Reading]] = {}
-    for owner, day, balance, currency in (
+    for owner, day, balance, currency, symbol, units, price in (
         await db.execute(
             select(
                 BalanceReading.connection_account_id,
                 BalanceReading.reading_date,
                 BalanceReading.balance,
                 BalanceReading.currency,
+                BalanceReading.stock_symbol,
+                BalanceReading.stock_units,
+                BalanceReading.stock_price,
             ).where(
                 BalanceReading.connection_account_id.in_(ids),
                 BalanceReading.reading_date.between(month, window_end(month)),
             )
         )
     ).tuples():
-        readings.setdefault(owner, []).append(Reading(day, balance, currency))
+        readings.setdefault(owner, []).append(
+            counted_reading(day, balance, currency, symbol, units, price, ticker)
+        )
+
+    # A split's kinds as stored, whichever of its accounts still exist: half a split by shares
+    # is still one that was meant as such, and the proposal says it cannot be made.
+    by_shares = {
+        row.id
+        for row, _, _ in fed
+        if row.mapping_mode == "split" and names_shares(kind for _, kind in members.get(row.id, ()))
+    }
+    lots = await espp_lots(db) if by_shares else []
 
     feeds = []
     for row, institution, person_id in fed:
@@ -144,6 +189,7 @@ async def _feeds(db: AsyncSession, month: date, existing: set[int]) -> list[Feed
             continue
         if row.mapping_mode == "split" and not members.get(row.id):
             continue
+        chosen = select_reading(readings.get(row.id, ()), month, counted=row.id in by_shares)
         feeds.append(
             Feed(
                 connection_account_id=row.id,
@@ -152,8 +198,11 @@ async def _feeds(db: AsyncSession, month: date, existing: set[int]) -> list[Feed
                 mode=row.mapping_mode,
                 account_id=row.account_id if row.mapping_mode == "direct" else None,
                 invert_sign=row.invert_sign,
-                reading=select_reading(readings.get(row.id, ()), month),
+                reading=chosen,
                 members=tuple(members.get(row.id, ())),
+                lot_units=unsold_units(lots, chosen.reading_date)
+                if row.id in by_shares and chosen is not None
+                else None,
             )
         )
     return feeds

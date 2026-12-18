@@ -511,11 +511,12 @@ def test_an_estimated_split_grows_old_money_and_places_new_money():
         ],
         contributions=contributions,
     )
-    # T = 4,540, C = 140, P = 4,000: g = 1.1.
+    # T = 4,540, C = 140, P = 4,000: g = 1.1. Each row names the split it is one part of.
+    day, plan = date(2027, 1, 4), "Example Plan"
     assert rows == [
-        ProposalRow(31, "estimated", D("1200.00"), date(2027, 1, 4), "Example Plan", None),
-        ProposalRow(32, "estimated", D("3300.00"), date(2027, 1, 4), "Example Plan", None),
-        ProposalRow(33, "estimated", D("40.00"), date(2027, 1, 4), "Example Plan", None),
+        ProposalRow(31, "estimated", D("1200.00"), day, plan, None, group=200),
+        ProposalRow(32, "estimated", D("3300.00"), day, plan, None, group=200),
+        ProposalRow(33, "estimated", D("40.00"), day, plan, None, group=200),
     ]
     # From last month's snapshot through the reading, once per person.
     assert calls == [(7, date(2026, 12, 3), date(2027, 1, 4))]
@@ -686,3 +687,219 @@ def test_summarize_counts_sources_and_the_rows_whose_stored_value_differs():
         "differs": 2,
     }
     assert summarize(rows, None)["differs"] == 0
+
+
+# -- A split by ESPP shares (§8.5) ---------------------------------------------------------
+
+
+def counted(day, balance, units, price, currency="USD"):
+    return Reading(
+        reading_date=day,
+        balance=D(balance),
+        currency=currency,
+        stock_units=None if units is None else D(units),
+        stock_price=None if price is None else D(price),
+    )
+
+
+def by_shares(cid, espp, rest, read, *, lots="0", institution="Example Brokerage", invert=False):
+    return Feed(
+        connection_account_id=cid,
+        institution_name=institution,
+        person_id=None,
+        mode="split",
+        account_id=None,
+        invert_sign=invert,
+        reading=read,
+        members=((espp, "espp"), (rest, "rest")),
+        lot_units=None if lots is None else D(lots),
+    )
+
+
+def test_a_split_by_shares_reads_both_rows_from_one_reading():
+    # 300 shares at 20.00 and 150.00 in cash; 200 of the shares are unsold lots.
+    read = counted(date(2027, 1, 2), "6150.00", "300", "20.00")
+    rows = by_id(propose([acct(1), acct(2)], feeds=[by_shares(9, 1, 2, read, lots="200")]))
+    # Both rows name the split they are the two parts of.
+    day, broker = date(2027, 1, 2), "Example Brokerage"
+    assert rows[1] == ProposalRow(1, "synced", D("4000.00"), day, broker, None, group=9)
+    assert rows[2] == ProposalRow(2, "synced", D("2150.00"), day, broker, None, group=9)
+
+
+def test_a_split_by_shares_needs_nothing_from_last_month():
+    # The 401(k) split grows last month's figures; this one follows from the reading alone.
+    read = counted(JAN, "6150.00", "300", "20.00")
+    rows = by_id(
+        propose([acct(1), acct(2)], prior=None, feeds=[by_shares(9, 1, 2, read, lots="200")])
+    )
+    assert (rows[1].source, rows[1].value) == ("synced", D("4000.00"))
+    assert (rows[2].source, rows[2].value) == ("synced", D("2150.00"))
+
+
+def test_a_split_by_shares_beats_a_rule_and_last_months_value():
+    read = counted(JAN, "6150.00", "300", "20.00")
+    rows = by_id(
+        propose(
+            [acct(1), acct(2)],
+            prior={1: D("1.00"), 2: D("2.00")},
+            feeds=[by_shares(9, 1, 2, read, lots="200")],
+            rules=[RuleFact(1, "carry_forward", None)],
+        )
+    )
+    assert [rows[1].source, rows[2].source] == ["synced", "synced"]
+
+
+def test_a_split_by_shares_flips_both_signs_when_stored_as_negative():
+    read = counted(JAN, "6150.00", "300", "20.00")
+    rows = by_id(
+        propose([acct(1), acct(2)], feeds=[by_shares(9, 1, 2, read, lots="200", invert=True)])
+    )
+    assert (rows[1].value, rows[2].value) == (D("-4000.00"), D("-2150.00"))
+
+
+def test_lots_the_account_cannot_cover_are_said_on_both_rows():
+    read = counted(JAN, "6150.00", "300", "20.00")
+    rows = by_id(propose([acct(1), acct(2)], feeds=[by_shares(9, 1, 2, read, lots="500")]))
+    said = (
+        "Example Brokerage holds fewer shares than your unsold ESPP lots; check the lots on "
+        "the ESPP page and mark any you sold"
+    )
+    assert (rows[1].source, rows[1].value, rows[1].note) == ("synced", D("6000.00"), said)
+    assert (rows[2].source, rows[2].value, rows[2].note) == ("synced", D("150.00"), said)
+
+
+def test_lots_that_were_not_gathered_are_not_no_lots():
+    # Dividing by nothing would put every share in the other row: no figure instead.
+    read = counted(JAN, "6150.00", "300", "20.00")
+    rows = by_id(propose([acct(1), acct(2)], feeds=[by_shares(9, 1, 2, read, lots=None)]))
+    said = "The Example Brokerage total could not be split across its accounts this month"
+    assert [(row.source, row.value, row.note) for row in rows.values()] == [
+        ("none", None, said),
+        ("none", None, said),
+    ]
+
+
+def test_a_reader_with_no_unsold_lots_has_everything_in_the_rest():
+    read = counted(JAN, "6150.00", "300", "20.00")
+    rows = by_id(propose([acct(1), acct(2)], feeds=[by_shares(9, 1, 2, read, lots="0")]))
+    assert (rows[1].value, rows[2].value) == (D("0.00"), D("6150.00"))
+
+
+def test_a_reading_without_a_share_count_cannot_be_split_and_says_so_whatever_the_day():
+    read = reading(JAN, "6150.00")
+    rows = by_id(
+        propose(
+            [acct(1), acct(2), acct(3)],
+            prior={1: D("10.00"), 2: D("20.00")},
+            feeds=[by_shares(9, 1, 2, read, lots="200"), by_shares(8, 3, 4, read, lots="200")],
+            rules=[RuleFact(2, "monthly_step", D("5.00"))],
+            awaiting=False,
+        )
+    )
+    said = "The Example Brokerage total could not be split across its accounts this month"
+    assert rows[1] == ProposalRow(1, "carried", D("10.00"), None, None, said)
+    assert rows[2] == ProposalRow(2, "rule", D("25.00"), None, "Changes by +5.00 each month", said)
+    assert rows[3] == ProposalRow(3, "none", None, None, None, said)
+
+
+def test_shares_with_no_price_cannot_be_split():
+    read = counted(JAN, "6150.00", "300", None)
+    rows = by_id(propose([acct(1), acct(2)], feeds=[by_shares(9, 1, 2, read, lots="200")]))
+    assert [rows[1].source, rows[2].source] == ["none", "none"]
+    assert rows[1].note == rows[2].note
+    assert rows[1].note is not None and "could not be split" in rows[1].note
+
+
+def test_a_split_by_shares_in_another_currency_is_not_split():
+    read = counted(JAN, "6150.00", "300", "20.00", currency="CAD")
+    rows = by_id(propose([acct(1), acct(2)], feeds=[by_shares(9, 1, 2, read, lots="200")]))
+    assert [rows[1].source, rows[2].source] == ["none", "none"]
+    assert rows[1].note == "Example Brokerage reports CAD, not US dollars"
+
+
+def test_a_split_by_shares_without_a_reading_says_so_only_while_one_may_arrive():
+    feeds = [by_shares(9, 1, 2, None, lots="200")]
+    waiting = by_id(propose([acct(1), acct(2)], feeds=feeds, awaiting=True))
+    assert waiting[1].note == waiting[2].note == "No reading yet from Example Brokerage"
+    shut = by_id(propose([acct(1), acct(2)], feeds=feeds, awaiting=False))
+    assert shut[1].note is None and shut[2].note is None
+
+
+def test_a_member_left_out_of_the_rows_still_holds_its_half():
+    read = counted(JAN, "6150.00", "300", "20.00")
+    rows = propose([acct(1), acct(2, active=False)], feeds=[by_shares(9, 1, 2, read, lots="200")])
+    assert [(row.account_id, row.value) for row in rows] == [(1, D("4000.00"))]
+
+
+def test_the_reading_for_a_split_by_shares_is_the_earliest_that_counted_the_shares():
+    plain = reading(date(2027, 1, 1), "6000.00")
+    first = counted(date(2027, 1, 3), "6150.00", "300", "20.00")
+    later = counted(date(2027, 1, 4), "6200.00", "300", "20.10")
+    assert select_reading([later, plain, first], JAN) == plain
+    assert select_reading([later, plain, first], JAN, counted=True) == first
+    # None of them counted the shares: the earliest reading, so the row can say why.
+    assert select_reading([plain], JAN, counted=True) == plain
+    assert select_reading([], JAN, counted=True) is None
+    # Outside the window a count does not help.
+    late = counted(date(2027, 1, 11), "6150.00", "300", "20.00")
+    assert select_reading([late], JAN, counted=True) is None
+
+
+def test_a_count_that_came_without_a_price_does_not_hold_the_month_to_its_day():
+    unpriced = counted(date(2027, 1, 1), "6100.00", "300", None)
+    priced = counted(date(2027, 1, 2), "6150.00", "300", "20.00")
+    assert select_reading([unpriced, priced], JAN, counted=True) == priced
+    # Alone, the unpriced day is still the month's reading, and says it cannot be split.
+    assert select_reading([unpriced], JAN, counted=True) == unpriced
+    # An account that holds none of the stock needs no price: its count is whole.
+    none_held = counted(date(2027, 1, 1), "6100.00", "0", None)
+    assert select_reading([none_held, priced], JAN, counted=True) == none_held
+    rows = by_id(
+        propose(
+            [acct(1), acct(2)],
+            feeds=[
+                by_shares(
+                    9, 1, 2, select_reading([unpriced, priced], JAN, counted=True), lots="200"
+                )
+            ],
+        )
+    )
+    assert (rows[1].value, rows[2].value) == (D("4000.00"), D("2150.00"))
+
+
+def test_rows_read_by_shares_count_as_synced_in_the_summary():
+    read = counted(JAN, "6150.00", "300", "20.00")
+    rows = propose([acct(1), acct(2)], feeds=[by_shares(9, 1, 2, read, lots="200")])
+    assert summarize(rows, {1: D("1.00"), 2: D("2150.00")}) == {
+        "synced": 2,
+        "estimated": 0,
+        "rule": 0,
+        "carried": 0,
+        "none": 0,
+        "differs": 1,
+    }
+
+
+def test_half_a_split_by_shares_gives_no_figure_and_never_an_estimate():
+    # One member's account was deleted: what is left names a share kind and is not a split.
+    read = counted(JAN, "6150.00", "300", "20.00")
+    half = Feed(
+        connection_account_id=9,
+        institution_name="Example Brokerage",
+        person_id=None,
+        mode="split",
+        account_id=None,
+        invert_sign=False,
+        reading=read,
+        members=((2, "rest"),),
+        lot_units=D("200"),
+    )
+    rows = by_id(propose([acct(2)], prior={2: D("20.00")}, feeds=[half]))
+    assert rows[2] == ProposalRow(
+        2,
+        "carried",
+        D("20.00"),
+        None,
+        None,
+        "The Example Brokerage total could not be split across its accounts this month",
+    )

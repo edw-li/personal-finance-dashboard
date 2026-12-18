@@ -416,3 +416,194 @@ async def test_deleting_a_rule_also_succeeds_when_none_exists(db, book):
     await mapping.delete_rule(db, book["card"].id)
     await db.commit()
     assert await db.get(AccountRule, book["card"].id, populate_existing=True) is None
+
+
+# -- A split by ESPP shares (§8.5) ---------------------------------------------------------
+
+
+@pytest.fixture
+async def stock_plan(db):
+    """A brokerage login listing one stock plan account, the two rows it fills, and the
+    employer's ticker."""
+    from app.models import AppSetting
+
+    espp = await account(db, "Purchase Plan Shares", group="taxable", sort_order=20)
+    awards = await account(db, "Award Shares", group="taxable", sort_order=21)
+    spare = await account(db, "Spare Brokerage", group="taxable", sort_order=22)
+    brokerage = await login(db, "auth-1", provider="snaptrade", institution="Example Brokerage")
+    ext = await external(db, brokerage, "st-1", kind="investment", name="Stock Plan")
+    db.add(AppSetting(key="espp_ticker", value={"value": "ACME"}))
+    await db.commit()
+    return {"espp": espp, "awards": awards, "spare": spare, "login": brokerage, "ext": ext}
+
+
+async def test_a_split_by_shares_stores_one_espp_member_and_one_rest_member(db, stock_plan):
+    b = stock_plan
+    row = await mapping.set_mapping(
+        db, b["ext"].id, mode="split", members=[(b["awards"].id, "rest"), (b["espp"].id, "espp")]
+    )
+    await db.commit()
+    assert (row.mapping_mode, row.account_id) == ("split", None)
+    assert await members_of(db, b["ext"].id) == sorted(
+        [(b["espp"].id, "espp"), (b["awards"].id, "rest")]
+    )
+
+
+@pytest.mark.parametrize(
+    "kinds",
+    [
+        ("espp", "espp"),
+        ("rest", "rest"),
+        ("espp", "none"),
+        ("rest", "pre_tax"),
+        ("espp", "rest", "rest"),
+        ("espp", "rest", "none"),
+    ],
+)
+async def test_a_split_by_shares_is_exactly_one_of_each_and_nothing_else(db, stock_plan, kinds):
+    b = stock_plan
+    targets = [b["espp"].id, b["awards"].id, b["spare"].id]
+    with pytest.raises(Refused) as caught:
+        await mapping.set_mapping(
+            db, b["ext"].id, mode="split", members=list(zip(targets, kinds, strict=False))
+        )
+    assert caught.value.message == (
+        "A split by ESPP shares takes two accounts: one for the ESPP shares and one for "
+        "everything else."
+    )
+    assert await members_of(db, b["ext"].id) == []
+
+
+async def test_only_a_brokerage_login_can_be_split_by_shares(db, book, stock_plan):
+    # A Plaid login reports a total and no share count.
+    with pytest.raises(Refused) as caught:
+        await mapping.set_mapping(
+            db,
+            book["ext_plan"].id,
+            mode="split",
+            members=[(stock_plan["espp"].id, "espp"), (stock_plan["awards"].id, "rest")],
+        )
+    assert caught.value.message == (
+        "Only a brokerage login reports its shares: Example Plan cannot be split by ESPP shares."
+    )
+
+
+async def test_only_one_account_can_be_split_by_shares(db, stock_plan):
+    # The lots are one list: two accounts dividing by it would each claim every lot.
+    b = stock_plan
+    second = await external(db, b["login"], "st-2", kind="investment", name="Second Plan")
+    other = await account(db, "Other Shares", group="taxable", sort_order=23)
+    await mapping.set_mapping(
+        db, b["ext"].id, mode="split", members=[(b["espp"].id, "espp"), (b["awards"].id, "rest")]
+    )
+    await db.commit()
+    with pytest.raises(Refused) as caught:
+        await mapping.set_mapping(
+            db, second.id, mode="split", members=[(b["spare"].id, "espp"), (other.id, "rest")]
+        )
+    assert caught.value.message == (
+        "Stock Plan is already split by ESPP shares: your lots can be counted against one "
+        "account only."
+    )
+    assert await members_of(db, second.id) == []
+    # Saving the first one again is not a second split, and once it is let go the other may be.
+    await mapping.set_mapping(
+        db, b["ext"].id, mode="split", members=[(b["awards"].id, "espp"), (b["espp"].id, "rest")]
+    )
+    await mapping.set_mapping(db, b["ext"].id, mode="unmapped")
+    await db.commit()
+    await mapping.set_mapping(
+        db, second.id, mode="split", members=[(b["spare"].id, "espp"), (other.id, "rest")]
+    )
+    assert await members_of(db, second.id) == sorted([(b["spare"].id, "espp"), (other.id, "rest")])
+
+
+@pytest.mark.parametrize("stored", [None, "", "  "])
+async def test_a_split_by_shares_needs_the_espp_ticker(db, stock_plan, stored):
+    from app.models import AppSetting
+
+    b = stock_plan
+    setting = await db.get(AppSetting, "espp_ticker")
+    if stored is None:
+        await db.delete(setting)
+    else:
+        setting.value = {"value": stored}
+    await db.commit()
+    with pytest.raises(Refused) as caught:
+        await mapping.set_mapping(
+            db,
+            b["ext"].id,
+            mode="split",
+            members=[(b["espp"].id, "espp"), (b["awards"].id, "rest")],
+        )
+    assert caught.value.message == (
+        "Set the ESPP ticker in Settings first: the split counts that stock's shares."
+    )
+
+
+async def test_the_members_of_a_split_by_shares_are_checked_like_any_split_members(
+    db, book, stock_plan
+):
+    b = stock_plan
+    # Already filled directly by another linked account.
+    await mapping.set_mapping(db, book["ext_checking"].id, mode="direct", account_id=b["espp"].id)
+    await db.commit()
+    with pytest.raises(Refused) as caught:
+        await mapping.set_mapping(
+            db,
+            b["ext"].id,
+            mode="split",
+            members=[(b["espp"].id, "espp"), (b["awards"].id, "rest")],
+        )
+    assert "already filled directly" in caught.value.message
+    # The same account for both halves.
+    with pytest.raises(Refused) as caught:
+        await mapping.set_mapping(
+            db,
+            b["ext"].id,
+            mode="split",
+            members=[(b["awards"].id, "espp"), (b["awards"].id, "rest")],
+        )
+    assert caught.value.message == "Award Shares is named twice in the split."
+    # A derived parent.
+    with pytest.raises(Refused) as caught:
+        await mapping.set_mapping(
+            db,
+            b["ext"].id,
+            mode="split",
+            members=[(book["plan"].id, "espp"), (b["awards"].id, "rest")],
+        )
+    assert "sum of its components" in caught.value.message
+
+
+async def test_a_split_by_shares_and_a_contribution_split_replace_each_other(db, stock_plan):
+    b = stock_plan
+    await mapping.set_mapping(
+        db, b["ext"].id, mode="split", members=[(b["espp"].id, "espp"), (b["awards"].id, "rest")]
+    )
+    await mapping.set_mapping(
+        db, b["ext"].id, mode="split", members=[(b["espp"].id, "none"), (b["spare"].id, "none")]
+    )
+    await db.commit()
+    assert await members_of(db, b["ext"].id) == sorted(
+        [(b["espp"].id, "none"), (b["spare"].id, "none")]
+    )
+    await mapping.set_mapping(
+        db, b["ext"].id, mode="split", members=[(b["spare"].id, "espp"), (b["awards"].id, "rest")]
+    )
+    await db.commit()
+    assert await members_of(db, b["ext"].id) == sorted(
+        [(b["spare"].id, "espp"), (b["awards"].id, "rest")]
+    )
+
+
+async def test_the_sign_flip_of_a_split_by_shares_can_be_saved_with_it(db, stock_plan):
+    b = stock_plan
+    row = await mapping.set_mapping(
+        db,
+        b["ext"].id,
+        mode="split",
+        invert_sign=True,
+        members=[(b["espp"].id, "espp"), (b["awards"].id, "rest")],
+    )
+    assert row.invert_sign is True

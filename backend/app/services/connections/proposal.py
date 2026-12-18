@@ -10,6 +10,11 @@ this module only decides.
 Every row is a proposal the reader reviews. Where an input cannot support a figure (no reading,
 another currency, an impossible split) the row falls through to a lower source and says why in
 its `note`, rather than inventing a number.
+
+A split is one of two things, told apart by its members' kinds (shares.is_share_split): a
+retirement plan's total estimated by contribution source (§8.3, `estimated`), or a stock plan
+account's total divided by the reader's ESPP shares (§8.5), which follows from the reading alone
+and so counts as `synced`.
 """
 
 from collections.abc import Callable, Iterable, Mapping, Sequence
@@ -17,6 +22,12 @@ from dataclasses import dataclass
 from datetime import date, timedelta
 from decimal import ROUND_HALF_UP, Decimal
 
+from app.services.connections.shares import (
+    ESPP,
+    divide_by_shares,
+    is_share_split,
+    names_shares,
+)
 from app.services.connections.split import SplitInput, estimate_split
 
 READING_WINDOW_DAYS = 10
@@ -28,6 +39,10 @@ USD = "USD"
 # The split kinds that receive no new money of their own (a rollover bucket, §4.3).
 NO_CONTRIBUTION = "none"
 UNSPLIT = "The {institution} total could not be split across its accounts this month"
+SHORT = (
+    "{institution} holds fewer shares than your unsold ESPP lots; check the lots on the ESPP "
+    "page and mark any you sold"
+)
 
 
 @dataclass(frozen=True)
@@ -35,6 +50,10 @@ class Reading:
     reading_date: date
     balance: Decimal  # raw provider value
     currency: str | None
+    # The account's holding of the employer's stock at this reading, when the provider was
+    # asked for it: how many shares, and what it says one is worth. No units = not counted.
+    stock_units: Decimal | None = None
+    stock_price: Decimal | None = None
 
 
 @dataclass(frozen=True)
@@ -57,6 +76,8 @@ class Feed:  # one external account on a login that is not removed
     invert_sign: bool
     reading: Reading | None  # already selected for the month (select_reading)
     members: tuple[tuple[int, str], ...] = ()  # (account_id, kind) for a split
+    # For a split by shares: the reader's unsold ESPP lot shares as of the reading's day.
+    lot_units: Decimal | None = None
 
 
 @dataclass(frozen=True)
@@ -74,6 +95,9 @@ class ProposalRow:
     reading_date: date | None
     label: str | None
     note: str | None
+    # The split this row is one part of (its external account's id), for a row a split
+    # produced: its rows are one reading and are written together or not at all (recorder).
+    group: int | None = None
 
 
 def _first(month: date) -> date:
@@ -85,13 +109,32 @@ def window_end(month: date) -> date:
     return _first(month) + timedelta(days=READING_WINDOW_DAYS - 1)
 
 
-def select_reading(readings: Iterable[Reading], month: date) -> Reading | None:
+def _countable(reading: Reading) -> bool:
+    """Whether the reading's share count can be divided at all: counted, and priced unless
+    the account holds none."""
+    units, price = reading.stock_units, reading.stock_price
+    if units is None:
+        return False
+    return units == ZERO or (price is not None and price > ZERO)
+
+
+def select_reading(
+    readings: Iterable[Reading], month: date, *, counted: bool = False
+) -> Reading | None:
     """The earliest reading dated the 1st through the 10th of `month`, or None.
 
     The earliest, because the books record the balance AS OF the 1st: a reading from the 2nd is
-    nearer that than one from the 9th. Ten days matches how the books have been kept."""
+    nearer that than one from the 9th. Ten days matches how the books have been kept.
+
+    `counted` is for a split by shares, which can only use a reading whose share count can
+    be divided (the shares were counted and, when there are any, priced): the earliest of
+    those, and when there is none, the earliest reading all the same, so the rows can say
+    the total was read and could not be split. A day whose count came without a price does
+    not hold the month to that day when the next day's came whole."""
     start, end = _first(month), window_end(month)
     inside = [r for r in readings if start <= r.reading_date <= end]
+    if counted:
+        inside = [r for r in inside if _countable(r)] or inside
     return min(inside, key=lambda r: r.reading_date) if inside else None
 
 
@@ -147,6 +190,31 @@ def _said(feed: Feed, problem: str, awaiting: bool) -> bool:
 def _signed(feed: Feed) -> Decimal:
     assert feed.reading is not None
     return -feed.reading.balance if feed.invert_sign else feed.reading.balance
+
+
+def _by_shares(feed: Feed) -> tuple[dict[int, Decimal], bool] | None:
+    """One split by shares for the month (§8.5): each member's value, sign applied, and whether
+    the lots say more shares than the account holds. None when the reading cannot be divided,
+    or the split is not whole (a member's account was deleted): half of it is not a split."""
+    assert feed.reading is not None
+    # Lots that were not gathered are not "no lots": dividing by nothing would put every
+    # share in the other row.
+    if feed.lot_units is None or not is_share_split(kind for _, kind in feed.members):
+        return None
+    division = divide_by_shares(
+        feed.reading.balance,
+        feed.reading.stock_units,
+        feed.reading.stock_price,
+        feed.lot_units,
+    )
+    if division is None:
+        return None
+    sign = -1 if feed.invert_sign else 1
+    values = {
+        account_id: _cents(sign * (division.espp if kind == ESPP else division.rest))
+        for account_id, kind in feed.members
+    }
+    return values, division.short
 
 
 def _unique(items: Iterable[str]) -> list[str]:
@@ -223,6 +291,10 @@ def build_proposal(
     members carry the same notes when the split's reading is missing or unusable, and one of
     their own when the reading is usable but gives no estimate (UNSPLIT).
 
+    A split by shares (§8.5) is read, not estimated: its two members are synced rows from the
+    one reading, needing nothing from last month. Lots the account cannot cover are said on
+    both (SHORT), and a reading that did not count the shares gives no figures (UNSPLIT).
+
     `awaiting` says the month's reading window is open today (the caller knows the day; this
     module does not): only then is a missing reading named in a note.
     """
@@ -234,17 +306,31 @@ def build_proposal(
 
     direct: dict[int, list[Feed]] = {}
     splits: dict[int, list[Feed]] = {}
+    shared: dict[int, list[Feed]] = {}
+    by_shares = {
+        feed.connection_account_id
+        for feed in feeds
+        if feed.mode == "split" and names_shares(kind for _, kind in feed.members)
+    }
     for feed in feeds:
         if feed.mode == "direct" and feed.account_id is not None:
             direct.setdefault(feed.account_id, []).append(feed)
         elif feed.mode == "split":
+            into = shared if feed.connection_account_id in by_shares else splits
             for account_id, _kind in feed.members:
-                splits.setdefault(account_id, []).append(feed)
+                into.setdefault(account_id, []).append(feed)
+
+    # Each split by shares is divided once, for both its members; None when it cannot be.
+    divisions: dict[int, tuple[dict[int, Decimal], bool] | None] = {
+        feed.connection_account_id: _by_shares(feed) if _problem(feed) is None else None
+        for feed in feeds
+        if feed.connection_account_id in by_shares
+    }
 
     # Each split is estimated once, for all its members; None when it has no estimate.
     estimates: dict[int, dict[int, Decimal] | None] = {}
     for feed in feeds:
-        if feed.mode != "split":
+        if feed.mode != "split" or feed.connection_account_id in by_shares:
             continue
         usable = prior is not None and _problem(feed) is None
         estimates[feed.connection_account_id] = (
@@ -275,6 +361,37 @@ def build_proposal(
             continue
         notes.extend(p for feed, p in problems if _said(feed, p, awaiting))
 
+        read = None
+        for feed in shared.get(account.id, []):
+            division = divisions.get(feed.connection_account_id)
+            if division is not None:
+                read = (feed, *division)
+                break
+            problem = _problem(feed)
+            if problem is None:
+                # The total was read and could not be divided: the shares were not counted,
+                # or have no price. Said whatever the day, as for a split with no estimate.
+                notes.append(UNSPLIT.format(institution=feed.institution_name))
+            elif _said(feed, problem, awaiting):
+                notes.append(problem)
+        if read is not None:
+            feed, values, short = read
+            assert feed.reading is not None
+            if short:
+                notes.append(SHORT.format(institution=feed.institution_name))
+            rows.append(
+                ProposalRow(
+                    account_id=account.id,
+                    source="synced",
+                    value=values[account.id],
+                    reading_date=feed.reading.reading_date,
+                    label=feed.institution_name,
+                    note="; ".join(_unique(notes)) or None,
+                    group=feed.connection_account_id,
+                )
+            )
+            continue
+
         estimated = None
         for feed in splits.get(account.id, []):
             estimate = estimates.get(feed.connection_account_id)
@@ -301,6 +418,7 @@ def build_proposal(
                     reading_date=feed.reading.reading_date,
                     label=feed.institution_name,
                     note=note,
+                    group=feed.connection_account_id,
                 )
             )
             continue

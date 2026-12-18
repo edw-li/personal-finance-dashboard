@@ -16,6 +16,7 @@ from app.models import (
     AccountBalance,
     AccountRule,
     ChangeLog,
+    EsppLot,
     MonthReview,
     NetWorthSnapshot,
     SyncMonth,
@@ -37,6 +38,7 @@ from tests.connections_factories import (
     plaid_answer,
     reading,
     snapshot,
+    stock_plan,
 )
 
 NOV = date(2026, 11, 1)
@@ -501,6 +503,128 @@ async def test_a_late_fill_writes_only_rows_still_at_last_months_value(db, monke
     assert month["detail"] == "Filled 1 late balance for Jan 2027 from linked accounts"
     values = await stored(db, JAN)
     assert (values[loan.id], values[brokerage.id]) == (D("-8750.00"), D("1100.00"))
+
+
+# --- a split by ESPP shares (§8.5): its two rows are one reading, written together or not ---
+
+
+async def test_a_split_by_shares_is_recorded_as_two_read_rows(db, monkeypatch):
+    on(monkeypatch, JAN)
+    espp, awards, row = await stock_plan(db, lots=[(date(2026, 8, 31), "200", None)])
+    await snapshot(db, DEC, {espp.id: "3800.00", awards.id: "2100.00"})
+    await reading(db, row, JAN, "6150.00", shares=("ACME", "300", "20.00"))
+    await db.commit()
+    month = await record_month(db, today=JAN, actor=None)
+    assert month["action"] == "recorded"
+    # 200 lot shares at 20.00; the other 100 shares and the cash are the rest.
+    assert await stored(db, JAN) == {espp.id: D("4000.00"), awards.id: D("2150.00")}
+
+
+async def test_a_share_count_that_arrives_late_fills_both_rows_together(db, monkeypatch):
+    on(monkeypatch, JAN)
+    espp, awards, row = await stock_plan(db, lots=[(date(2026, 8, 31), "200", None)])
+    checking = await account(db, "Everyday Checking", sort_order=3)
+    bank = await login(db, "item-1")
+    feed = await external(db, bank, "a-1", mode="direct", target=checking)
+    await snapshot(db, DEC, {espp.id: "3800.00", awards.id: "2100.00", checking.id: "100.00"})
+    await reading(db, feed, JAN, "150.00")
+    await reading(db, row, JAN, "6150.00")  # read, with no share count: carried
+    await db.commit()
+    first = await record_month(db, today=JAN, actor=None)
+    assert first["action"] == "recorded"
+    assert await stored(db, JAN) == {
+        espp.id: D("3800.00"),
+        awards.id: D("2100.00"),
+        checking.id: D("150.00"),
+    }
+
+    day = date(2027, 1, 2)
+    on(monkeypatch, day)
+    await reading(db, row, day, "6200.00", shares=("ACME", "300", "20.00"))
+    await db.commit()
+    late = await record_month(db, today=day, actor=None)
+    assert late["detail"] == "Filled 2 late balances for Jan 2027 from linked accounts"
+    values = await stored(db, JAN)
+    assert (values[espp.id], values[awards.id]) == (D("4000.00"), D("2200.00"))
+    assert values[espp.id] + values[awards.id] == D("6200.00")
+
+
+async def test_a_late_fill_never_writes_one_half_of_a_split_by_shares(db, monkeypatch):
+    on(monkeypatch, JAN)
+    espp, awards, row = await stock_plan(db)
+    await snapshot(db, DEC, {espp.id: "0.00", awards.id: "30000.00"})
+    await reading(db, row, JAN, "31000.00", shares=("ACME", "300", "100.00"))
+    await db.commit()
+    first = await record_month(db, today=JAN, actor=None)
+    assert first["action"] == "recorded"
+    assert await stored(db, JAN) == {espp.id: D("0.00"), awards.id: D("31000.00")}
+
+    # A lot entered after the record moves what the reading divides into. The ESPP row still
+    # holds last month's value and the other row does not: filling the one alone would leave
+    # the two adding up to more than was read.
+    db.add(
+        EsppLot(
+            purchase_date=date(2026, 12, 28),
+            qualifying_date=date(2028, 12, 28),
+            shares=D("50"),
+            subscription_price=D("10"),
+            purchase_fmv=D("12"),
+            purchase_price=D("8.5"),
+        )
+    )
+    await db.commit()
+    day = date(2027, 1, 4)
+    on(monkeypatch, day)
+    late = await record_month(db, today=day, actor=None)
+    assert late["action"] == "none"
+    values = await stored(db, JAN)
+    assert (values[espp.id], values[awards.id]) == (D("0.00"), D("31000.00"))
+    assert values[espp.id] + values[awards.id] == D("31000.00")
+
+
+async def test_a_late_fill_never_writes_part_of_a_plan_split(db, monkeypatch):
+    on(monkeypatch, JAN)
+    stepped = await account(db, "Plan Source One", group="pre_tax", sort_order=1)
+    carried = await account(db, "Plan Source Two", group="pre_tax", sort_order=2)
+    checking = await account(db, "Everyday Checking", sort_order=3)
+    plan = await login(db, "auth-9", provider="snaptrade", institution="Example Plan")
+    row = await external(
+        db,
+        plan,
+        "p-1",
+        kind="investment",
+        mode="split",
+        members=((stepped, "none"), (carried, "none")),
+        name="Retirement Plan",
+    )
+    bank = await login(db, "item-1")
+    feed = await external(db, bank, "a-1", mode="direct", target=checking)
+    db.add(AccountRule(account_id=stepped.id, kind="monthly_step", amount=D("50.00")))
+    await snapshot(db, DEC, {stepped.id: "1000.00", carried.id: "500.00", checking.id: "100.00"})
+    await reading(db, feed, JAN, "150.00")
+    await db.commit()
+    first = await record_month(db, today=JAN, actor=None)
+    assert first["action"] == "recorded"
+    # No plan reading yet: one source follows its rule, the other is carried.
+    assert await stored(db, JAN) == {
+        stepped.id: D("1050.00"),
+        carried.id: D("500.00"),
+        checking.id: D("150.00"),
+    }
+
+    # The plan's total arrives. The carried source alone still holds last month's value; its
+    # estimate written beside the other's rule figure would add up to a total nobody read.
+    day = date(2027, 1, 3)
+    on(monkeypatch, day)
+    await reading(db, row, day, "1650.00")
+    await db.commit()
+    late = await record_month(db, today=day, actor=None)
+    assert late["action"] == "none"
+    assert await stored(db, JAN) == {
+        stepped.id: D("1050.00"),
+        carried.id: D("500.00"),
+        checking.id: D("150.00"),
+    }
 
 
 async def _record_then_read_late(db, monkeypatch):

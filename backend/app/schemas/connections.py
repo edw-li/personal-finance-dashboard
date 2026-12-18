@@ -55,6 +55,22 @@ class SplitMemberOut(BaseModel):
     kind: str
 
 
+class SharesPreviewOut(BaseModel):
+    """What a split by ESPP shares makes of an account as it was last read (spec §8.5): every
+    figure the dialog shows, so the page works none out. The share counts are plain decimal
+    strings ("300", "12.5")."""
+
+    symbol: str  # the employer's ticker the count is of
+    read_on: date
+    units: str  # shares of it the account held
+    price: str | None  # per share; None when it held none
+    lot_units: str  # the reader's unsold ESPP lot shares as of `read_on`
+    espp_units: str  # the shares counted as ESPP: the smaller of the two
+    espp_value: Money  # what the ESPP account would be given, sign applied
+    rest_value: Money  # what the other account would be given, sign applied
+    short: bool  # the lots say more shares than the account holds
+
+
 class AccountMappingOut(BaseModel):
     mode: str
     account_id: int | None
@@ -74,6 +90,10 @@ class ConnectionAccountOut(BaseModel):
     last_balance: Money | None  # the raw provider value, before any sign flip
     last_balance_at: datetime | None
     mapping: AccountMappingOut
+    # Null unless this is a brokerage account whose newest reading counted the employer's
+    # stock: present whether or not the account is split yet, so the dialog can show the
+    # arithmetic before anything is saved.
+    shares: SharesPreviewOut | None = None
 
 
 class ConnectionOut(BaseModel):
@@ -178,6 +198,9 @@ class ConnectionsOverviewOut(BaseModel):
     scheduler_running: bool
     # What needs the reader, one sentence each (attention.py): the page's notice.
     attention: list[str]
+    # The employer's ticker (the ESPP ticker in Settings), or null when it is not set: a split
+    # by ESPP shares counts that stock's shares and cannot be made without it.
+    employer_ticker: str | None = None
 
 
 class ConnectionsAttentionOut(BaseModel):
@@ -252,7 +275,7 @@ class ConnectionSettingsOut(BaseModel):
 
 class SplitMemberIn(BaseModel):
     account_id: int
-    kind: str  # checked against SPLIT_KINDS by the service, so the refusal has its sentence
+    kind: str  # a contribution kind or a share kind: checked by the service, for its sentence
 
 
 class AccountMappingIn(BaseModel):

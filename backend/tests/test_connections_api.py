@@ -69,6 +69,7 @@ OVERVIEW_KEYS = {
     "next_run_at",
     "scheduler_running",
     "attention",
+    "employer_ticker",
 }
 LOGIN_KEYS = {
     "id",
@@ -95,6 +96,7 @@ ACCOUNT_KEYS = {
     "last_balance",
     "last_balance_at",
     "mapping",
+    "shares",
 }
 RUN_KEYS = {"at", "trigger", "ok", "duration_ms", "connections", "month", "spending", "error"}
 RUN_LOGIN_KEYS = {
@@ -1295,6 +1297,99 @@ async def test_the_mapping_route_answers_the_external_account(auth_client, db):
         json={"mode": "split", "members": [{"account_id": checking.id, "kind": "roth"}]},
     )
     assert sentence(refused) == "A split needs at least two accounts."
+
+
+async def test_a_split_by_espp_shares_is_saved_and_answered_with_its_arithmetic(auth_client, db):
+    from datetime import timedelta
+    from decimal import Decimal
+
+    from app.models import AppSetting, EsppLot
+    from tests.connections_factories import reading
+
+    espp = await account(db, "Purchase Plan Shares", group="taxable", sort_order=1)
+    awards = await account(db, "Award Shares", group="taxable", sort_order=2)
+    brokerage = await login(db, "auth-1", provider="snaptrade", institution="Example Brokerage")
+    row = await external(db, brokerage, "st-1", kind="investment", name="Stock Plan")
+    await reading(db, row, date(2027, 1, 2), "6150.00", shares=("ACME", "300", "20.00"))
+    bought = date(2026, 2, 27)
+    db.add(
+        EsppLot(
+            purchase_date=bought,
+            qualifying_date=bought + timedelta(days=730),
+            shares=Decimal("200"),
+            subscription_price=Decimal("10"),
+            purchase_fmv=Decimal("12"),
+            purchase_price=Decimal("8.5"),
+        )
+    )
+    await db.commit()
+    body = {
+        "mode": "split",
+        "members": [
+            {"account_id": espp.id, "kind": "espp"},
+            {"account_id": awards.id, "kind": "rest"},
+        ],
+    }
+
+    # Without the ticker there is no stock to count: refused, and nothing stored.
+    refused = await auth_client.put(f"{BASE}/accounts/{row.id}/mapping", json=body)
+    assert sentence(refused) == (
+        "Set the ESPP ticker in Settings first: the split counts that stock's shares."
+    )
+    db.add(AppSetting(key="espp_ticker", value={"value": "ACME"}))
+    await db.commit()
+
+    resp = await auth_client.put(f"{BASE}/accounts/{row.id}/mapping", json=body)
+    assert resp.status_code == 200, resp.text
+    saved = resp.json()
+    assert set(saved) == ACCOUNT_KEYS
+    assert saved["mapping"] == {
+        "mode": "split",
+        "account_id": None,
+        "invert_sign": False,
+        "members": [
+            {"account_id": espp.id, "kind": "espp"},
+            {"account_id": awards.id, "kind": "rest"},
+        ],
+    }
+    assert saved["shares"] == {
+        "symbol": "ACME",
+        "read_on": "2027-01-02",
+        "units": "300",
+        "price": "20.00",
+        "lot_units": "200",
+        "espp_units": "200",
+        "espp_value": "4000.00",
+        "rest_value": "2150.00",
+        "short": False,
+    }
+
+    # The page's read says the same, covers both rows as read, and carries the ticker.
+    overview = (await auth_client.get(BASE)).json()
+    assert set(overview) == OVERVIEW_KEYS
+    assert overview["employer_ticker"] == "ACME"
+    assert overview["connections"][0]["accounts"][0]["shares"] == saved["shares"]
+    assert [(row["mechanism"], row["detail"]) for row in overview["coverage"]] == [
+        ("synced", "Example Brokerage, split by ESPP shares"),
+        ("synced", "Example Brokerage, split by ESPP shares"),
+    ]
+
+    # And the month proposal offers the two figures as read.
+    resp = await auth_client.get(f"{BASE}/months/2027-01-01")
+    assert resp.status_code == 200, resp.text
+    rows = {row["account_id"]: row for row in resp.json()["rows"]}
+    assert (rows[espp.id]["source"], rows[espp.id]["value"]) == ("synced", "4000.00")
+    assert (rows[awards.id]["source"], rows[awards.id]["value"]) == ("synced", "2150.00")
+
+    # One half alone is refused in the service's own words.
+    refused = await auth_client.put(
+        f"{BASE}/accounts/{row.id}/mapping",
+        json={"mode": "split", "members": [{"account_id": espp.id, "kind": "espp"}]},
+    )
+    assert sentence(refused) == (
+        "A split by ESPP shares takes two accounts: one for the ESPP shares and one for "
+        "everything else."
+    )
 
 
 async def test_the_rule_routes(auth_client, db):

@@ -7,6 +7,11 @@ signed with the consumer key alone. The signing below was verified against the l
 The documentation of /accounts/all leaves some shapes open (whether `currency` is a code or an
 object, what `sync_status.balances` holds), so parsing takes every field as optional, and the
 first live account's key names are logged once so a field named differently can be found.
+
+An account's positions (GET /accounts/{id}/positions/all) were read from the live service on
+2026-12-17: `results` is a list of {instrument: {kind, symbol, raw_symbol, …}, units, price,
+currency}, the figures as strings. The older /positions and /holdings answer 410. The reference
+gives the call no paging parameter, so the list is taken as the whole of the account.
 """
 
 import base64
@@ -17,6 +22,7 @@ import logging
 import time
 from collections.abc import Callable, Iterator
 from datetime import datetime
+from decimal import Decimal, InvalidOperation
 from typing import Any
 from urllib.parse import quote
 
@@ -27,6 +33,7 @@ from app.services.connections.providers.base import (
     ProviderError,
     ProviderLogin,
     ProviderUnavailable,
+    StockPosition,
     optional_str,
     parse_money,
     parse_timestamp,
@@ -40,6 +47,16 @@ HOST = "api.snaptrade.com"
 REFUSED_KEY = "SnapTrade refused the API key."
 UNREACHABLE = "SnapTrade could not be reached; the next read will try again."
 DISABLED = "SnapTrade disabled this connection; reconnect it to keep it updating."
+
+# Instrument kinds that are a contract on a stock, or not a security at all, never shares of
+# it: an option on the employer's stock must not be counted as the stock.
+NOT_SHARES = frozenset(
+    {"option", "future", "future_option", "cfd", "cash", "index", "tokenized_asset"}
+)
+# balance_readings.stock_units is Numeric(18,6) and stock_price Numeric(14,4): a figure at or
+# past these cannot be stored, and none is a real holding or a real price.
+UNITS_PLACES, MAX_UNITS = Decimal("0.000001"), Decimal("1e12")
+PRICE_PLACES, MAX_PRICE = Decimal("0.0001"), Decimal("1e10")
 
 # The key names of the first account object, logged once per process (names, never values).
 _account_keys_logged = False
@@ -160,6 +177,17 @@ class SnapTradeClient:
             )
         return logins
 
+    async def position(self, account_id: str, symbol: str) -> StockPosition:
+        """How many shares of `symbol` the account holds now, and what SnapTrade says one is
+        worth. An account that does not hold it holds zero, at no price. A holding whose count
+        cannot be read is an error, never zero: zero would be recorded as "holds none"."""
+        path = f"/accounts/{quote(account_id, safe='')}/positions/all"
+        answer = await self._request("GET", path)
+        results = answer.get("results") if isinstance(answer, dict) else None
+        if not isinstance(results, list):
+            raise _bad_answer()
+        return _holding(results, symbol.strip().upper())
+
     async def remove(self, connection_id: str) -> None:
         await self._request("DELETE", f"/connection/{quote(connection_id, safe='')}")
 
@@ -234,6 +262,55 @@ def _parse_account(raw: dict[str, Any]) -> ProviderAccount | None:
         balance=parse_money(net_value.get("amount")),
         as_of=max(_timestamps(balances_sync), default=None),
     )
+
+
+def _figure(value: object, places: Decimal, ceiling: Decimal) -> Decimal | None:
+    """A share count or a price as an exact decimal at its stored precision, or None when it is
+    not a usable number. Not parse_money: that rounds to cents, and shares come in fractions."""
+    if isinstance(value, bool) or not isinstance(value, int | float | str | Decimal):
+        return None
+    try:
+        figure = Decimal(str(value).strip())
+    except InvalidOperation:
+        return None
+    if not figure.is_finite() or abs(figure) >= ceiling:
+        return None
+    rounded = figure.quantize(places)
+    if abs(rounded) >= ceiling:  # rounding can carry a figure just under the ceiling onto it
+        return None
+    # Kept as written where it already fits ("300" stays 300, not 300.000000).
+    return figure if rounded == figure else rounded
+
+
+def _holding(results: list, symbol: str) -> StockPosition:
+    """The account's shares of `symbol` among its positions. An entry that cannot be told apart
+    from the stock (no instrument, or one with no name that is not a contract or cash) makes
+    the whole count unreadable: passed over, it would be recorded as "holds none"."""
+    units = Decimal("0")
+    price: Decimal | None = None
+    for raw in results:
+        instrument = raw.get("instrument") if isinstance(raw, dict) else None
+        if not isinstance(instrument, dict):
+            raise _bad_answer()
+        kind = optional_str(instrument.get("kind"))
+        if kind is not None and kind.lower() in NOT_SHARES:
+            continue
+        names = (optional_str(instrument.get("symbol")), optional_str(instrument.get("raw_symbol")))
+        known = {name.upper() for name in names if name is not None}
+        if not known:
+            raise _bad_answer()
+        if symbol not in known:
+            continue
+        held = _figure(raw.get("units"), UNITS_PLACES, MAX_UNITS)
+        if held is None or held < 0:
+            raise _bad_answer()
+        units += held
+        if price is None:
+            quoted = _figure(raw.get("price"), PRICE_PLACES, MAX_PRICE)
+            price = quoted if quoted is not None and quoted > 0 else None
+    if units >= MAX_UNITS:  # several entries can add up past what the column holds
+        raise _bad_answer()
+    return StockPosition(symbol=symbol, units=units, price=price)
 
 
 def _timestamps(value: object) -> Iterator[datetime]:

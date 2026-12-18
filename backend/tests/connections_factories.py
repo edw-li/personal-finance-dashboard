@@ -7,7 +7,7 @@ test can reach a real host. Invented names, ids and figures only; the keys are o
 
 import json
 from collections.abc import Callable
-from datetime import date
+from datetime import date, timedelta
 from decimal import Decimal
 from typing import Any
 
@@ -17,10 +17,12 @@ from app.config import settings
 from app.models import (
     Account,
     AccountBalance,
+    AppSetting,
     BalanceReading,
     Connection,
     ConnectionAccount,
     ConnectionSplitMember,
+    EsppLot,
     NetWorthSnapshot,
 )
 from app.services.connections import factory
@@ -135,14 +137,67 @@ async def external(
 
 
 async def reading(
-    db, row: ConnectionAccount, day: date, balance: str, *, currency: str | None = "USD"
+    db,
+    row: ConnectionAccount,
+    day: date,
+    balance: str,
+    *,
+    currency: str | None = "USD",
+    shares: tuple[str, str, str | None] | None = None,
 ) -> BalanceReading:
+    """`shares` is the reading's share count: (symbol, units, price)."""
+    counted = {}
+    if shares is not None:
+        symbol, units, price = shares
+        counted = {
+            "stock_symbol": symbol,
+            "stock_units": D(units),
+            "stock_price": None if price is None else D(price),
+        }
     item = BalanceReading(
-        connection_account_id=row.id, reading_date=day, balance=D(balance), currency=currency
+        connection_account_id=row.id,
+        reading_date=day,
+        balance=D(balance),
+        currency=currency,
+        **counted,
     )
     db.add(item)
     await db.flush()
     return item
+
+
+async def stock_plan(db, *, ticker: str | None = "ACME", lots=()):
+    """A brokerage login whose one stock plan account fills two rows by shares; `lots` are
+    (purchase day, shares, sold day or None)."""
+    espp = await account(db, "Purchase Plan Shares", group="taxable", sort_order=1)
+    awards = await account(db, "Award Shares", group="taxable", sort_order=2)
+    brokerage = await login(db, "auth-1", provider="snaptrade", institution="Example Brokerage")
+    row = await external(
+        db,
+        brokerage,
+        "st-1",
+        kind="investment",
+        mode="split",
+        members=((espp, "espp"), (awards, "rest")),
+        name="Stock Plan",
+    )
+    if ticker is not None:
+        db.add(AppSetting(key="espp_ticker", value={"value": ticker}))
+    for bought, shares, sold in lots:
+        db.add(
+            EsppLot(
+                purchase_date=bought,
+                qualifying_date=bought + timedelta(days=730),
+                shares=D(shares),
+                subscription_price=D("10"),
+                purchase_fmv=D("12"),
+                purchase_price=D("8.5"),
+                sold_date=sold,
+                sold_price=None if sold is None else D("15"),
+            )
+        )
+    await db.commit()
+    return espp, awards, row
 
 
 def configure_plaid(monkeypatch, environment: str = "production") -> None:
@@ -265,7 +320,8 @@ class FakeProviders:
     access token (a dict is a 200 body, a Response is sent as is, a callable is called and may
     raise); `plaid_refreshed[token]` is when Plaid says it last refreshed that login (an ISO
     string; absent = Plaid does not say); `authorizations` and `snaptrade_accounts` answer
-    SnapTrade's two listing calls.
+    SnapTrade's two listing calls, and `positions[account id]` answers that account's
+    /positions/all (nothing set = an account that holds nothing).
 
     /transactions/sync serves `transaction_pages[token]` in order, one answer per request, and
     keeps the cursor each request sent in `sync_cursors[token]` (None when it sent none). With
@@ -281,6 +337,7 @@ class FakeProviders:
         self.created_transactions: dict[str, list[list[dict]]] = {}
         self.authorizations: list[dict] | httpx.Response = []
         self.snaptrade_accounts: list[dict] = []
+        self.positions: dict[str, Answer] = {}
         self.requests: list[httpx.Request] = []
 
     def install(self, monkeypatch) -> None:
@@ -319,6 +376,9 @@ class FakeProviders:
             return _respond(self.authorizations)
         if request.url.path == "/accounts/all":
             return httpx.Response(200, json={"results": self.snaptrade_accounts})
+        parts = request.url.path.split("/")
+        if parts[1] == "accounts" and parts[3:] == ["positions", "all"]:
+            return _respond(self.positions.get(parts[2], {"results": []}))
         return httpx.Response(404, json={"detail": "not found"})
 
 
@@ -343,4 +403,19 @@ def snaptrade_account(account_id: str, login_id: str, amount: float | None, **ex
         "raw_type": "Individual",
         "net_value": {"amount": amount, "currency": "USD"},
         **extra,
+    }
+
+
+def snaptrade_positions(*held: tuple[str, str, str | None]) -> dict:
+    """One /positions/all answer: each holding is (symbol, units, price), as strings."""
+    return {
+        "results": [
+            {
+                "instrument": {"kind": "stock", "symbol": symbol, "raw_symbol": symbol},
+                "units": units,
+                "price": price,
+                "currency": "USD",
+            }
+            for symbol, units, price in held
+        ]
     }

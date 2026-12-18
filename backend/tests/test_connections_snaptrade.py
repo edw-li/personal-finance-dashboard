@@ -9,7 +9,11 @@ import httpx
 import pytest
 
 from app.services.connections.providers import snaptrade
-from app.services.connections.providers.base import ProviderError, ProviderUnavailable
+from app.services.connections.providers.base import (
+    ProviderError,
+    ProviderUnavailable,
+    StockPosition,
+)
 from app.services.connections.providers.snaptrade import SnapTradeClient, signature
 
 CLIENT_ID = "test-client"
@@ -529,3 +533,211 @@ async def test_no_log_line_carries_a_query_a_signature_a_key_or_a_value(caplog):
         assert secret not in logged
     for secret in ("Example Individual", "****1234", "detail quoting"):
         assert secret not in logged
+
+
+# --- an account's holding of one stock (spec §8.5) ------------------------------------------------
+
+POSITIONS = "/accounts/acct-1/positions/all"
+
+
+def held(symbol: str = "ACME", units: object = "300", price: object = "20.00", **instrument):
+    """One entry of /positions/all's `results`, in the shape the live service answered with on
+    2026-12-17: the figures arrive as strings."""
+    return {
+        "instrument": {
+            "kind": "stock",
+            "id": "instrument-1",
+            "symbol": symbol,
+            "raw_symbol": symbol,
+            "description": "Acme Corp",
+            "currency": "USD",
+            "exchange": "XNYS",
+            "figi_instrument": None,
+            **instrument,
+        },
+        "units": units,
+        "price": price,
+        "currency": "USD",
+    }
+
+
+def positions(results: object) -> Recorder:
+    body = results if isinstance(results, dict) else {"results": results}
+    return Recorder({("GET", POSITIONS): httpx.Response(200, json=body)})
+
+
+async def test_the_holding_is_asked_of_the_accounts_positions_signed_like_every_request():
+    recorder = positions({"results": [held()], "data_freshness": {"as_of": "2026-12-17T03:00Z"}})
+    assert await client(recorder).position("acct-1", "ACME") == StockPosition(
+        symbol="ACME", units=Decimal("300"), price=Decimal("20.00")
+    )
+    (request,) = recorder.requests
+    assert (request.method, request.url.path) == ("GET", POSITIONS)
+    assert request.url.query == QUERY.encode()
+    assert request.headers["Signature"] == signature(CONSUMER_KEY, POSITIONS, QUERY, None)
+
+
+async def test_the_account_id_is_quoted_into_the_path():
+    path = "/accounts/a%2Fb%3Fc/positions/all"
+    recorder = Recorder()
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        recorder.requests.append(request)
+        return httpx.Response(200, json={"results": []})
+
+    snap = SnapTradeClient(
+        CLIENT_ID, CONSUMER_KEY, transport=httpx.MockTransport(answer), clock=lambda: NOW
+    )
+    await snap.position("a/b?c", "ACME")
+    (request,) = recorder.requests
+    assert request.url.raw_path.split(b"?")[0] == path.encode()
+    assert request.headers["Signature"] == signature(CONSUMER_KEY, path, QUERY, None)
+
+
+@pytest.mark.parametrize(
+    ("units", "price", "expected"),
+    [
+        ("300", "20.00", (Decimal("300"), Decimal("20.00"))),
+        (300, 20.5, (Decimal("300"), Decimal("20.5"))),  # numbers, should it send those
+        ("12.345678", "61.2345", (Decimal("12.345678"), Decimal("61.2345"))),
+        ("12.3456789", "61.23456", (Decimal("12.345679"), Decimal("61.2346"))),  # stored places
+        (" 300 ", "20", (Decimal("300"), Decimal("20"))),
+    ],
+)
+async def test_the_figures_parse_as_strings_or_numbers(units, price, expected):
+    position = await client(positions([held(units=units, price=price)])).position("acct-1", "ACME")
+    assert (position.units, position.price) == expected
+
+
+@pytest.mark.parametrize("asked", ["ACME", "acme", " Acme "])
+async def test_the_symbol_is_matched_whatever_its_case(asked):
+    position = await client(positions([held(symbol="ACME")])).position("acct-1", asked)
+    assert position == StockPosition("ACME", Decimal("300"), Decimal("20.00"))
+
+
+async def test_the_raw_symbol_counts_when_the_symbol_differs():
+    entry = held(symbol="ACME.X", raw_symbol="ACME")
+    position = await client(positions([entry])).position("acct-1", "ACME")
+    assert position.units == Decimal("300")
+
+
+async def test_an_account_that_does_not_hold_the_stock_holds_zero_of_it():
+    others = [held(symbol="OTHER", units="5", price="1.00")]
+    assert await client(positions(others)).position("acct-1", "ACME") == StockPosition(
+        "ACME", Decimal("0"), None
+    )
+    assert await client(positions([])).position("acct-1", "ACME") == StockPosition(
+        "ACME", Decimal("0"), None
+    )
+
+
+async def test_several_entries_of_the_stock_are_added_together():
+    entries = [held(units="100", price="20.00"), held(units="50.5", price="20.00")]
+    position = await client(positions(entries)).position("acct-1", "ACME")
+    assert position == StockPosition("ACME", Decimal("150.5"), Decimal("20.00"))
+
+
+@pytest.mark.parametrize("kind", ["option", "future", "future_option", "cfd", "cash", "index"])
+async def test_a_contract_on_the_stock_is_not_shares_of_it(kind):
+    entries = [held(units="100"), held(units="7", kind=kind)]
+    position = await client(positions(entries)).position("acct-1", "ACME")
+    assert position.units == Decimal("100")
+
+
+async def test_an_entry_without_a_kind_counts_as_shares():
+    entry = held()
+    del entry["instrument"]["kind"]
+    position = await client(positions([entry])).position("acct-1", "ACME")
+    assert position.units == Decimal("300")
+
+
+@pytest.mark.parametrize("price", [None, "", "abc", "0", "-1", "NaN", True, "1e12"])
+async def test_shares_without_a_usable_price_keep_their_count_and_have_no_price(price):
+    position = await client(positions([held(price=price)])).position("acct-1", "ACME")
+    assert position == StockPosition("ACME", Decimal("300"), None)
+
+
+async def test_the_price_is_the_first_usable_one():
+    entries = [held(units="1", price=None), held(units="2", price="20.00")]
+    position = await client(positions(entries)).position("acct-1", "ACME")
+    assert position == StockPosition("ACME", Decimal("3"), Decimal("20.00"))
+
+
+@pytest.mark.parametrize("units", [None, "", "abc", "-5", "NaN", "Infinity", True, "1e13"])
+async def test_a_holding_whose_count_cannot_be_read_is_a_provider_error(units):
+    # Never zero: a count that cannot be read is not "holds none".
+    with pytest.raises(ProviderError) as caught:
+        await client(positions([held(units=units)])).position("acct-1", "ACME")
+    assert caught.value.code == "bad_response"
+
+
+@pytest.mark.parametrize("body", [[], {"results": None}, {"results": {}}, {"positions": []}, "x"])
+async def test_a_positions_answer_of_the_wrong_shape_is_a_provider_error(body):
+    recorder = Recorder({("GET", POSITIONS): httpx.Response(200, json=body)})
+    with pytest.raises(ProviderError) as caught:
+        await client(recorder).position("acct-1", "ACME")
+    assert caught.value.code == "bad_response"
+
+
+@pytest.mark.parametrize(
+    "entry",
+    [
+        "x",
+        None,
+        {"instrument": "ACME", "units": "9"},
+        {"units": "9"},
+        {"instrument": {"kind": "stock"}, "units": "9"},
+        {"instrument": {"symbol": None, "raw_symbol": ""}, "units": "9"},
+    ],
+)
+async def test_an_entry_that_cannot_be_told_from_the_stock_makes_the_count_unreadable(entry):
+    # Passed over, it would be recorded as "holds none" of whatever it is: never zero.
+    for entries in ([entry], [held(), entry]):
+        with pytest.raises(ProviderError) as caught:
+            await client(positions(entries)).position("acct-1", "ACME")
+        assert caught.value.code == "bad_response"
+
+
+async def test_cash_and_contracts_need_no_name_to_be_passed_over():
+    entries = [
+        {"instrument": {"kind": "cash"}, "units": "582.08"},
+        {"instrument": {"kind": "OPTION", "symbol": None}, "units": "2"},
+        held(),
+    ]
+    position = await client(positions(entries)).position("acct-1", "ACME")
+    assert position.units == Decimal("300")
+
+
+@pytest.mark.parametrize(
+    "entries",
+    [
+        [held(units="999999999999.9999999")],  # rounds up onto the ceiling
+        [held(units="600000000000"), held(units="600000000000")],  # adds up past it
+    ],
+)
+async def test_a_count_the_column_cannot_hold_is_unreadable_not_stored(entries):
+    with pytest.raises(ProviderError) as caught:
+        await client(positions(entries)).position("acct-1", "ACME")
+    assert caught.value.code == "bad_response"
+
+
+async def test_a_price_the_column_cannot_hold_is_no_price():
+    position = await client(positions([held(price="9999999999.99999")])).position("acct-1", "ACME")
+    assert (position.units, position.price) == (Decimal("300"), None)
+
+
+async def test_a_refused_or_unavailable_positions_call_raises_like_any_other():
+    gone = Recorder({("GET", POSITIONS): snap_error(410)})
+    with pytest.raises(ProviderError) as caught:
+        await client(gone).position("acct-1", "ACME")
+    assert not isinstance(caught.value, ProviderUnavailable)
+    busy = Recorder({("GET", POSITIONS): snap_error(429)})
+    with pytest.raises(ProviderUnavailable):
+        await client(busy).position("acct-1", "ACME")
+
+
+async def test_the_positions_call_logs_no_holding(caplog):
+    caplog.set_level(logging.DEBUG)
+    await client(positions([held(units="317", price="20.19")])).position("acct-1", "ACME")
+    for value in ("317", "20.19", CONSUMER_KEY, f"clientId={CLIENT_ID}"):
+        assert value not in caplog.text

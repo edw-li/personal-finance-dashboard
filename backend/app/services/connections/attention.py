@@ -21,20 +21,35 @@ and that its (working) login has stopped listing, so the row has quietly gone ba
 carried; and a newest read that did not finish, which leaves every login looking as it did the
 day before.
 
+And for an account split by ESPP shares (spec §8.5) on a working login, the three things only
+the reader can mend: the ESPP ticker is not set (nothing says which stock to count), no
+reading of the last three days counted the shares (the two rows are then carried, not read;
+one day's count that failed is not yet worth saying), or the reader's unsold lots hold more
+shares than the account does (usually a lot sold and not marked sold).
+
 With no logins there is nothing to say, whatever the last run recorded.
 """
 
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import settings
-from app.models import BankTransactionFeed, Connection, ConnectionAccount
+from app.models import (
+    BankTransactionFeed,
+    Connection,
+    ConnectionAccount,
+    ConnectionSplitMember,
+)
 from app.services.clock import PRODUCT_TIMEZONE
 from app.services.connections.feed_accounts import counting_by_account
+from app.services.connections.proposal import SHORT
 from app.services.connections.runs import read_last_run
+from app.services.connections.share_counts import newest_share_counts
+from app.services.connections.shares import SHARE_KINDS
+from app.services.employer_ticker import read_employer_ticker
 
 # The job reads daily, so three days without a read is two missed runs and a third under way;
 # consent is said two weeks out.
@@ -42,6 +57,8 @@ CONNECTION_STALE_HOURS = 72
 CONSENT_WARN_DAYS = 14
 # The same three days for a login's transactions, counted from their last stored read.
 FEED_STALE_HOURS = 72
+# A split by shares with no counted reading for this many days is said (today is the first).
+SHARE_COUNT_GRACE_DAYS = 3
 
 
 async def attention_sentences(db: AsyncSession, *, now: datetime) -> list[str]:
@@ -94,9 +111,56 @@ async def attention_sentences(db: AsyncSession, *, now: datetime) -> list[str]:
         f"{institution} no longer lists {name}, which fills a dashboard account"
         for institution, name in gone
     ]
+    sentences += await _share_split_sentences(db, today=now.astimezone(zone).date())
     last_run = await read_last_run(db)
     if last_run is not None and last_run.get("error"):
         sentences.append("The last read did not finish")
+    return sentences
+
+
+async def _share_split_sentences(db: AsyncSession, *, today: date) -> list[str]:
+    """What only the reader can mend about each account split by ESPP shares, on a login that
+    is working and still lists it (one that is not has its own sentence above)."""
+    rows = (
+        await db.execute(
+            select(ConnectionAccount.id, ConnectionAccount.name, Connection.institution_name)
+            .join(Connection, Connection.id == ConnectionAccount.connection_id)
+            .where(
+                Connection.status == "active",
+                ConnectionAccount.is_gone.is_(False),
+                ConnectionAccount.mapping_mode == "split",
+                ConnectionAccount.id.in_(
+                    select(ConnectionSplitMember.connection_account_id).where(
+                        ConnectionSplitMember.kind.in_(SHARE_KINDS)
+                    )
+                ),
+            )
+            .order_by(Connection.id, ConnectionAccount.id)
+        )
+    ).all()
+    if not rows:
+        return []
+    ticker = await read_employer_ticker(db)
+    if ticker is None:
+        return [
+            f"Set the ESPP ticker in Settings: {name} at {institution} is split by that "
+            "stock's shares"
+            for _, name, institution in rows
+        ]
+    # The newest counted reading of the last few days: the job reads daily, so one count the
+    # provider failed to answer is tomorrow's to fix, not the reader's.
+    since = today - timedelta(days=SHARE_COUNT_GRACE_DAYS - 1)
+    counts = await newest_share_counts(db, [row_id for row_id, _, _ in rows], ticker, since=since)
+    sentences = []
+    for row_id, name, institution in rows:
+        count = counts.get(row_id)
+        if count is None:
+            sentences.append(
+                f"{institution} has not reported the shares in {name}, so its total cannot "
+                "be split by ESPP shares"
+            )
+        elif count.division.short:
+            sentences.append(SHORT.format(institution=institution))
     return sentences
 
 

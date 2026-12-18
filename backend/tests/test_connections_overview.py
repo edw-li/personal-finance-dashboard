@@ -2,13 +2,13 @@
 logins and their accounts, how every dashboard account updates, the counts and the runs.
 Invented names and figures only."""
 
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
-from app.models import AccountRule, AppSetting, ConnectionAccount
+from app.models import AccountRule, AppSetting, ConnectionAccount, EsppLot
 from app.services.connections.keys import LAST_SYNC_KEY, SYNC_RUNS_KEY
 from app.services.connections.overview import load_overview
 from app.services.connections.runs import (
@@ -23,6 +23,7 @@ from tests.connections_factories import (
     configure_snaptrade,
     external,
     login,
+    reading,
 )
 
 
@@ -140,7 +141,9 @@ async def test_the_logins_leave_out_removed_ones_and_carry_their_accounts(db):
         "last_balance",
         "last_balance_at",
         "mapping",
+        "shares",
     }
+    assert first["shares"] is None and second["shares"] is None  # a bank login counts none
     assert (first["id"], first["mask"], first["last_balance"]) == (mapped.id, "1234", "1500.25")
     assert first["mapping"] == {
         "mode": "direct",
@@ -419,3 +422,286 @@ async def test_attention_is_empty_with_no_logins_whatever_the_last_run_says(db):
     await record_run(db, {**run("2027-01-02T14:00:00+00:00"), "ok": False, "error": "It stopped."})
     await db.commit()
     assert (await load_overview(db)).attention == []
+
+
+# -- A split by ESPP shares (§8.5) ---------------------------------------------------------
+
+JAN_2 = date(2027, 1, 2)
+
+
+async def stock_plan(db, *, ticker: str | None = "ACME", lots=("200",), mapped: bool = True):
+    """A brokerage login whose one stock plan account fills two rows by shares (or, not
+    `mapped`, nothing yet), the employer's ticker, and one unsold lot per entry of `lots`."""
+    espp = await account(db, "Purchase Plan Shares", group="taxable", sort_order=1)
+    awards = await account(db, "Award Shares", group="taxable", sort_order=2)
+    brokerage = await login(db, "auth-1", provider="snaptrade", institution="Example Brokerage")
+    row = await external(
+        db,
+        brokerage,
+        "st-1",
+        kind="investment",
+        name="Stock Plan",
+        mode="split" if mapped else "unmapped",
+        members=((espp, "espp"), (awards, "rest")) if mapped else (),
+    )
+    if ticker is not None:
+        db.add(AppSetting(key="espp_ticker", value={"value": ticker}))
+    for index, shares in enumerate(lots):
+        bought = date(2026, 2, 27) + timedelta(days=index)
+        db.add(
+            EsppLot(
+                purchase_date=bought,
+                qualifying_date=bought + timedelta(days=730),
+                shares=Decimal(shares),
+                subscription_price=Decimal("10"),
+                purchase_fmv=Decimal("12"),
+                purchase_price=Decimal("8.5"),
+            )
+        )
+    await db.commit()
+    return espp, awards, brokerage, row
+
+
+def shares_of(overview) -> dict | None:
+    (connection,) = overview.connections
+    (listed,) = connection.accounts
+    return None if listed.shares is None else listed.shares.model_dump(mode="json")
+
+
+async def test_a_split_by_shares_is_covered_as_read_and_says_how(db):
+    espp, awards, _, _ = await stock_plan(db)
+    overview = await load_overview(db)
+    assert [row.model_dump() for row in overview.coverage] == [
+        {
+            "account_id": espp.id,
+            "mechanism": "synced",
+            "detail": "Example Brokerage, split by ESPP shares",
+            "rule": None,
+        },
+        {
+            "account_id": awards.id,
+            "mechanism": "synced",
+            "detail": "Example Brokerage, split by ESPP shares",
+            "rule": None,
+        },
+    ]
+    assert overview.counts.model_dump() == {
+        "accounts": 2,
+        "synced": 2,
+        "estimated": 0,
+        "rule": 0,
+        "manual": 0,
+    }
+
+
+async def test_the_overview_carries_the_employers_ticker(db):
+    assert (await load_overview(db)).employer_ticker is None
+    db.add(AppSetting(key="espp_ticker", value={"value": " acme "}))
+    await db.commit()
+    assert (await load_overview(db)).employer_ticker == "ACME"
+
+
+async def test_a_brokerage_account_carries_its_newest_readings_share_arithmetic(db):
+    # Shown before anything is split: the account is not mapped yet.
+    _, _, _, row = await stock_plan(db, mapped=False, lots=("120.5", "79.5"))
+    await reading(db, row, date(2027, 1, 1), "1.00", shares=("ACME", "1", "1.00"))
+    await reading(db, row, JAN_2, "6150.00", shares=("ACME", "300", "20.00"))
+    await db.commit()
+    assert shares_of(await load_overview(db)) == {
+        "symbol": "ACME",
+        "read_on": "2027-01-02",
+        "units": "300",
+        "price": "20.00",
+        "lot_units": "200",
+        "espp_units": "200",
+        "espp_value": "4000.00",
+        "rest_value": "2150.00",
+        "short": False,
+    }
+
+
+async def test_fractional_shares_and_a_finer_price_are_written_as_they_are(db):
+    _, _, _, row = await stock_plan(db, lots=("9.25",))
+    await reading(db, row, JAN_2, "1234.56", shares=("ACME", "17.3333", "61.2345"))
+    await db.commit()
+    shares = shares_of(await load_overview(db))
+    assert (shares["units"], shares["price"], shares["lot_units"], shares["espp_units"]) == (
+        "17.3333",
+        "61.2345",
+        "9.25",
+        "9.25",
+    )
+    assert (shares["espp_value"], shares["rest_value"]) == ("566.42", "668.14")
+
+
+async def test_lots_the_account_cannot_cover_are_flagged_and_counted_to_what_it_holds(db):
+    _, _, _, row = await stock_plan(db, lots=("500",))
+    await reading(db, row, JAN_2, "6150.00", shares=("ACME", "300", "20.00"))
+    await db.commit()
+    shares = shares_of(await load_overview(db))
+    assert (shares["lot_units"], shares["espp_units"], shares["short"]) == ("500", "300", True)
+    assert (shares["espp_value"], shares["rest_value"]) == ("6000.00", "150.00")
+
+
+async def test_an_account_holding_none_of_the_stock_shows_everything_as_the_rest(db):
+    _, _, _, row = await stock_plan(db, lots=())
+    await reading(db, row, JAN_2, "150.00", shares=("ACME", "0", None))
+    await db.commit()
+    assert shares_of(await load_overview(db)) == {
+        "symbol": "ACME",
+        "read_on": "2027-01-02",
+        "units": "0",
+        "price": None,
+        "lot_units": "0",
+        "espp_units": "0",
+        "espp_value": "0.00",
+        "rest_value": "150.00",
+        "short": False,
+    }
+
+
+async def test_the_figures_carry_the_stored_sign(db):
+    _, _, _, row = await stock_plan(db)
+    row.invert_sign = True
+    await reading(db, row, JAN_2, "6150.00", shares=("ACME", "300", "20.00"))
+    await db.commit()
+    shares = shares_of(await load_overview(db))
+    assert (shares["espp_value"], shares["rest_value"]) == ("-4000.00", "-2150.00")
+
+
+async def test_no_share_arithmetic_without_a_count_of_the_employers_stock(db):
+    _, _, _, row = await stock_plan(db)
+    assert shares_of(await load_overview(db)) is None  # never read
+    await reading(db, row, date(2027, 1, 1), "6150.00", shares=("ACME", "300", "20.00"))
+    await reading(db, row, JAN_2, "6200.00")  # the newest reading did not count the shares
+    await db.commit()
+    assert shares_of(await load_overview(db)) is None
+    # A count of another stock (the ticker was changed since) is no count of this one.
+    await reading(db, row, date(2027, 1, 3), "6200.00", shares=("OTHER", "300", "20.00"))
+    await db.commit()
+    assert shares_of(await load_overview(db)) is None
+    # Shares with no price, and a total in another currency, cannot be divided.
+    await reading(db, row, date(2027, 1, 4), "6200.00", shares=("ACME", "300", None))
+    await db.commit()
+    assert shares_of(await load_overview(db)) is None
+    await reading(
+        db, row, date(2027, 1, 5), "6200.00", currency="CAD", shares=("ACME", "300", "20.00")
+    )
+    await db.commit()
+    assert shares_of(await load_overview(db)) is None
+
+
+async def test_no_share_arithmetic_without_the_espp_ticker(db):
+    _, _, _, row = await stock_plan(db, ticker=None)
+    await reading(db, row, JAN_2, "6150.00", shares=("ACME", "300", "20.00"))
+    await db.commit()
+    assert shares_of(await load_overview(db)) is None
+
+
+async def test_a_split_by_shares_that_reads_cleanly_needs_nothing(db):
+    _, _, brokerage, row = await stock_plan(db)
+    now = datetime(2027, 1, 2, 18, 0, tzinfo=UTC)
+    brokerage.last_synced_at = now - timedelta(hours=2)
+    await reading(db, row, JAN_2, "6150.00", shares=("ACME", "300", "20.00"))
+    await db.commit()
+    assert (await load_overview(db, now=now)).attention == []
+
+
+async def test_attention_says_what_only_the_reader_can_mend_about_a_split_by_shares(db):
+    now = datetime(2027, 1, 2, 18, 0, tzinfo=UTC)
+    _, _, brokerage, row = await stock_plan(db, lots=("500",))
+    brokerage.last_synced_at = now - timedelta(hours=2)
+    await db.commit()
+
+    # The newest reading did not count the shares (here: there is none at all).
+    not_counted = (
+        "Example Brokerage has not reported the shares in Stock Plan, so its total cannot be "
+        "split by ESPP shares"
+    )
+    assert (await load_overview(db, now=now)).attention == [not_counted]
+    await reading(db, row, date(2027, 1, 1), "6150.00")
+    await db.commit()
+    assert (await load_overview(db, now=now)).attention == [not_counted]
+
+    # Counted, and the lots say more shares than the account holds.
+    await reading(db, row, JAN_2, "6150.00", shares=("ACME", "300", "20.00"))
+    await db.commit()
+    overview = await load_overview(db, now=now)
+    assert overview.attention == [
+        "Example Brokerage holds fewer shares than your unsold ESPP lots; check the lots on "
+        "the ESPP page and mark any you sold"
+    ]
+    check = await check_connections(db, now=now)
+    assert check.count == 1
+
+    # Without the ticker nothing says which stock to count.
+    await db.execute(delete(AppSetting).where(AppSetting.key == "espp_ticker"))
+    await db.commit()
+    assert (await load_overview(db, now=now)).attention == [
+        "Set the ESPP ticker in Settings: Stock Plan at Example Brokerage is split by that "
+        "stock's shares"
+    ]
+
+
+async def test_one_days_count_that_failed_is_not_yet_the_readers_to_mend(db):
+    now = datetime(2027, 1, 5, 18, 0, tzinfo=UTC)
+    _, _, brokerage, row = await stock_plan(db, lots=("200",))
+    brokerage.last_synced_at = now - timedelta(hours=2)
+    # Counted two days ago; yesterday's and today's counts were not answered.
+    await reading(db, row, date(2027, 1, 3), "6150.00", shares=("ACME", "300", "20.00"))
+    await reading(db, row, date(2027, 1, 4), "6160.00")
+    await reading(db, row, date(2027, 1, 5), "6170.00")
+    await db.commit()
+    overview = await load_overview(db, now=now)
+    assert overview.attention == []
+    # The page still shows the account as it was LAST read: no arithmetic for today.
+    assert shares_of(overview) is None
+
+    # A third day without one, and it is said.
+    later = now + timedelta(days=1)
+    await reading(db, row, date(2027, 1, 6), "6180.00")
+    brokerage.last_synced_at = later - timedelta(hours=2)
+    await db.commit()
+    assert (await load_overview(db, now=later)).attention == [
+        "Example Brokerage has not reported the shares in Stock Plan, so its total cannot be "
+        "split by ESPP shares"
+    ]
+
+
+async def test_lots_short_two_days_ago_are_still_said_while_no_newer_count_exists(db):
+    now = datetime(2027, 1, 4, 18, 0, tzinfo=UTC)
+    _, _, brokerage, row = await stock_plan(db, lots=("500",))
+    brokerage.last_synced_at = now - timedelta(hours=2)
+    await reading(db, row, date(2027, 1, 3), "6150.00", shares=("ACME", "300", "20.00"))
+    await reading(db, row, date(2027, 1, 4), "6160.00")
+    await db.commit()
+    assert (await load_overview(db, now=now)).attention == [
+        "Example Brokerage holds fewer shares than your unsold ESPP lots; check the lots on "
+        "the ESPP page and mark any you sold"
+    ]
+
+
+async def test_a_login_with_its_own_problem_says_only_that(db):
+    now = datetime(2027, 1, 2, 18, 0, tzinfo=UTC)
+    _, _, brokerage, row = await stock_plan(db, lots=("500",))
+    brokerage.status = "needs_reconnect"
+    await db.commit()
+    assert (await load_overview(db, now=now)).attention == [
+        "Example Brokerage needs you to sign in again"
+    ]
+    # And an account the login stopped listing has the sentence for that, not a second one.
+    brokerage.status = "active"
+    brokerage.last_synced_at = now - timedelta(hours=2)
+    row.is_gone = True
+    await db.commit()
+    assert (await load_overview(db, now=now)).attention == [
+        "Example Brokerage no longer lists Stock Plan, which fills a dashboard account"
+    ]
+
+
+async def test_an_unsplit_brokerage_account_needs_nothing_said(db):
+    now = datetime(2027, 1, 2, 18, 0, tzinfo=UTC)
+    _, _, brokerage, _ = await stock_plan(db, mapped=False, lots=("500",))
+    brokerage.last_synced_at = now - timedelta(hours=2)
+    await db.commit()
+    assert (await load_overview(db, now=now)).attention == []

@@ -19,6 +19,7 @@ from tests.connections_factories import (
     login,
     reading,
     snapshot,
+    stock_plan,
 )
 
 DEC = date(2026, 12, 1)
@@ -251,3 +252,117 @@ async def test_a_missing_reading_is_named_only_while_the_window_is_open(db, monk
     assert await note_on(date(2027, 1, 11)) is None  # the window has shut
     assert await note_on(date(2027, 1, 5), month=DEC) is None  # a month already past
     assert await note_on(date(2027, 1, 5), month=date(2027, 2, 1)) is None  # one to come
+
+
+# -- A split by ESPP shares (§8.5) ---------------------------------------------------------
+
+
+async def test_a_split_by_shares_values_the_unsold_lots_at_the_readings_price(db, monkeypatch):
+    monkeypatch.setattr(clock, "product_today", lambda: date(2027, 1, 3))
+    espp, awards, row = await stock_plan(
+        db,
+        lots=[
+            (date(2026, 2, 27), "120.5", None),
+            (date(2026, 8, 31), "79.5", None),
+            (date(2025, 8, 29), "50", date(2026, 3, 2)),  # sold long before: not held
+        ],
+    )
+    await reading(db, row, date(2027, 1, 2), "6150.00", shares=("ACME", "300", "20.00"))
+    await db.commit()
+    proposal = await load_month_proposal(db, JAN)
+    rows = by_id(proposal)
+    assert proposal.active is True
+    # 200 unsold lot shares x 20.00; the other 100 shares and 150.00 of cash are the rest.
+    assert (rows[espp.id].source, rows[espp.id].value) == ("synced", D("4000.00"))
+    assert (rows[awards.id].source, rows[awards.id].value) == ("synced", D("2150.00"))
+    assert rows[espp.id].reading_date == rows[awards.id].reading_date == date(2027, 1, 2)
+    assert rows[espp.id].label == "Example Brokerage"
+    assert rows[espp.id].note is None and rows[awards.id].note is None
+    assert proposal.summary["synced"] == 2 and proposal.summary["estimated"] == 0
+
+
+async def test_the_lots_counted_are_those_held_on_the_readings_day(db, monkeypatch):
+    monkeypatch.setattr(clock, "product_today", lambda: date(2027, 1, 3))
+    espp, awards, row = await stock_plan(
+        db,
+        lots=[
+            (date(2026, 2, 27), "100", None),
+            (date(2026, 8, 31), "40", date(2027, 1, 2)),  # sold on the reading's day: held
+            (date(2025, 8, 29), "30", date(2027, 1, 1)),  # sold the day before: gone
+            (date(2027, 1, 2), "20", None),  # bought on the reading's day: held
+            (date(2027, 1, 3), "10", None),  # bought after it: not yet
+        ],
+    )
+    await reading(db, row, date(2027, 1, 2), "6150.00", shares=("ACME", "300", "20.00"))
+    await db.commit()
+    rows = by_id(await load_month_proposal(db, JAN))
+    assert rows[espp.id].value == D("3200.00")  # 160 shares
+    assert rows[awards.id].value == D("2950.00")
+
+
+async def test_a_split_by_shares_uses_the_earliest_reading_that_counted_the_shares(db, monkeypatch):
+    monkeypatch.setattr(clock, "product_today", lambda: date(2027, 1, 5))
+    espp, awards, row = await stock_plan(db, lots=[(date(2026, 2, 27), "200", None)])
+    await reading(db, row, date(2027, 1, 1), "6000.00")  # read before the count was stored
+    await reading(db, row, date(2027, 1, 3), "6150.00", shares=("ACME", "300", "20.00"))
+    await reading(db, row, date(2027, 1, 4), "9999.00", shares=("ACME", "400", "21.00"))
+    await db.commit()
+    rows = by_id(await load_month_proposal(db, JAN))
+    assert (rows[espp.id].value, rows[espp.id].reading_date) == (D("4000.00"), date(2027, 1, 3))
+    assert rows[awards.id].value == D("2150.00")
+
+
+async def test_a_count_of_another_stock_is_no_count(db, monkeypatch):
+    # The ESPP ticker was changed after the reading was stored: its count is of the old one.
+    monkeypatch.setattr(clock, "product_today", lambda: date(2027, 1, 3))
+    espp, awards, row = await stock_plan(db, lots=[(date(2026, 2, 27), "200", None)])
+    await snapshot(db, DEC, {espp.id: "10.00", awards.id: "20.00"})
+    await reading(db, row, date(2027, 1, 2), "6150.00", shares=("OTHER", "300", "20.00"))
+    await db.commit()
+    rows = by_id(await load_month_proposal(db, JAN))
+    said = "The Example Brokerage total could not be split across its accounts this month"
+    assert (rows[espp.id].source, rows[espp.id].value, rows[espp.id].note) == (
+        "carried",
+        D("10.00"),
+        said,
+    )
+    assert (rows[awards.id].source, rows[awards.id].note) == ("carried", said)
+
+
+async def test_without_the_espp_ticker_a_split_by_shares_has_no_count(db, monkeypatch):
+    monkeypatch.setattr(clock, "product_today", lambda: date(2027, 1, 3))
+    espp, awards, row = await stock_plan(db, ticker=None, lots=[(date(2026, 2, 27), "200", None)])
+    await reading(db, row, date(2027, 1, 2), "6150.00", shares=("ACME", "300", "20.00"))
+    await db.commit()
+    rows = by_id(await load_month_proposal(db, JAN))
+    assert [rows[espp.id].source, rows[awards.id].source] == ["none", "none"]
+    assert "could not be split" in rows[espp.id].note
+
+
+async def test_lots_the_account_cannot_cover_are_said(db, monkeypatch):
+    monkeypatch.setattr(clock, "product_today", lambda: date(2027, 1, 3))
+    espp, awards, row = await stock_plan(db, lots=[(date(2026, 2, 27), "500", None)])
+    await reading(db, row, date(2027, 1, 2), "6150.00", shares=("ACME", "300", "20.00"))
+    await db.commit()
+    rows = by_id(await load_month_proposal(db, JAN))
+    assert (rows[espp.id].value, rows[awards.id].value) == (D("6000.00"), D("150.00"))
+    assert "fewer shares than your unsold ESPP lots" in rows[espp.id].note
+
+
+async def test_a_split_by_shares_left_with_one_member_gives_no_figure(db, monkeypatch):
+    # Its other account was deleted and the prune has not run yet: half a split by shares
+    # is not a split, and never an estimate of the whole total into the row that is left.
+    from sqlalchemy import delete
+
+    from app.models import Account
+
+    monkeypatch.setattr(clock, "product_today", lambda: date(2027, 1, 3))
+    espp, awards, row = await stock_plan(db, lots=[(date(2026, 2, 27), "200", None)])
+    await snapshot(db, DEC, {espp.id: "10.00", awards.id: "20.00"})
+    await reading(db, row, date(2027, 1, 2), "6150.00", shares=("ACME", "300", "20.00"))
+    await db.execute(delete(Account).where(Account.id == espp.id))
+    await db.commit()
+    rows = by_id(await load_month_proposal(db, JAN))
+    assert espp.id not in rows
+    assert (rows[awards.id].source, rows[awards.id].value) == ("carried", D("20.00"))
+    assert "could not be split" in rows[awards.id].note

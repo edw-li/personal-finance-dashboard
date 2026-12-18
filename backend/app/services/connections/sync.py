@@ -8,7 +8,10 @@ run_sync reads every linked login once, one login at a time, and records what ha
 3. Plaid, when configured: every login of the server's environment that is not removed is
    decrypted, fetched and applied. A login of the other environment is skipped and reported.
 4. SnapTrade, when configured: one listing. A login not seen before is created; a known one
-   the listing no longer has needs a reconnect; a removed one stays removed.
+   the listing no longer has needs a reconnect; a removed one stays removed. While the ESPP
+   ticker is set, each account read is also asked how many shares of that stock it holds
+   (spec §8.5), and the answer is stored on the day's reading. A count that cannot be read
+   costs the reading nothing: the balance is stored without one.
 5. Each login commits on its own, so a failure loses nothing already read. A Plaid login read
    and left `active` then has its transactions pulled (transactions.py, 2026-12-17
    spending-from-transactions spec §5.3), in a transaction of their own: a pull that fails
@@ -32,6 +35,7 @@ import logging
 import time
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
+from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
 
 from sqlalchemy import delete, select
@@ -56,6 +60,7 @@ from app.services.connections.recorder import record_month
 from app.services.connections.runs import record_run
 from app.services.connections.spending_recorder import record_spending
 from app.services.connections.transactions import pull_transactions
+from app.services.employer_ticker import read_employer_ticker
 
 logger = logging.getLogger(__name__)
 
@@ -226,11 +231,17 @@ async def apply_login(
             stale.append(refreshed)
             continue  # an old figure dated today would pass for a reading of today
         row = rows[provided.external_id]
+        held = provided.position
         values = {
             "balance": provided.balance,
             "currency": row.currency,
             "fetched_at": now,
             "provider_as_of": provided.as_of,
+            # The share count goes with the balance it was read beside, or not at all: a
+            # later read whose count failed leaves none, never an earlier moment's.
+            "stock_symbol": None if held is None else held.symbol[:20],
+            "stock_units": None if held is None else held.units,
+            "stock_price": None if held is None else held.price,
         }
         # One reading per account per product day: a later read the same day replaces it.
         await db.execute(
@@ -358,19 +369,50 @@ def _plaid_reader(client: PlaidClient, connection: Connection):
     return read
 
 
-def _snaptrade_reader(client: SnapTradeClient, connection: Connection):
+async def _counted(
+    client: SnapTradeClient, login: ProviderLogin, ticker: str | None
+) -> ProviderLogin:
+    """`login` with each account that will be read asked how many shares of `ticker` (the
+    employer's stock) it holds (spec §8.5). Nothing is asked without a ticker, or of a login
+    that is listed but not read. A count that cannot be read is logged by its code alone and
+    left out: the balance is still a reading, and only a split by shares needs the count.
+    Once the service does not answer (a timeout, a 5xx, a rate limit) the login's remaining
+    accounts are not asked: each would wait out the same timeout while the run holds its
+    lock, and the browser's wait for the read is shorter than a few of those."""
+    if ticker is None or login.needs_reconnect or login.broken:
+        return login
+    accounts = []
+    answering = True
+    for account in login.accounts:
+        if answering and account.balance is not None:
+            try:
+                held = await client.position(account.external_id, ticker)
+                account = replace(account, position=held)
+            except ProviderUnavailable as exc:
+                answering = False
+                logger.warning("SnapTrade share counts not read (%s)", exc.code)
+            except ProviderError as exc:
+                logger.warning("SnapTrade share count not read (%s)", exc.code)
+            except Exception as exc:
+                # The class name only, as for a login's read: the text can quote a request.
+                logger.error("SnapTrade share count failed (%s)", type(exc).__name__)
+        accounts.append(account)
+    return replace(login, accounts=tuple(accounts))
+
+
+def _snaptrade_reader(client: SnapTradeClient, connection: Connection, ticker: str | None):
     async def read() -> ProviderLogin:
         for login in await client.logins():
             if login.external_id == connection.external_id:
-                return login
+                return await _counted(client, login, ticker)
         raise ReconnectRequired("not_listed", NOT_LISTED)
 
     return read
 
 
-def _given(login: ProviderLogin):
+def _given(client: SnapTradeClient, login: ProviderLogin, ticker: str | None):
     async def read() -> ProviderLogin:
-        return login
+        return await _counted(client, login, ticker)
 
     return read
 
@@ -398,8 +440,9 @@ async def sync_one(db: AsyncSession, connection: Connection, *, today: date, now
         return _entry(
             connection.id, provider, connection.institution_name, error=NOT_SET_UP[provider]
         )
+    ticker = await read_employer_ticker(db)
     return await _attempt(
-        db, connection, _snaptrade_reader(snaptrade, connection), today=today, now=now
+        db, connection, _snaptrade_reader(snaptrade, connection, ticker), today=today, now=now
     )
 
 
@@ -476,6 +519,7 @@ async def sync_snaptrade(
         external_id: (connection_id, row_status)
         for connection_id, external_id, row_status, _ in known
     }
+    ticker = await read_employer_ticker(db)
     entries = []
     applied: set[str] = set()
     for login in listed:
@@ -503,7 +547,8 @@ async def sync_snaptrade(
             connection_id = seen[0]
         connection = await db.get(Connection, connection_id, populate_existing=True)
         assert connection is not None
-        entries.append(await _attempt(db, connection, _given(login), today=today, now=now))
+        read = _given(client, login, ticker)
+        entries.append(await _attempt(db, connection, read, today=today, now=now))
     listed_ids = {login.external_id for login in listed}
     for connection_id, external_id, row_status, name in known:
         if row_status != "removed" and external_id not in listed_ids:

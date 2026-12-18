@@ -155,13 +155,21 @@ async def _fill(
     proposal = await load_month_proposal(db, month)
     stored = proposal.stored or {}
     prior = proposal.prior or {}
+
+    def untouched(row: ProposalRow) -> bool:
+        # Still what the first record carried: nothing stored, or last month's value.
+        return row.account_id not in stored or stored[row.account_id] == prior.get(row.account_id)
+
+    read = [row for row in proposal.rows if row.source in READ and row.value is not None]
+    # A split's rows are one reading divided: filled together or not at all. One row of it
+    # that no longer holds last month's value (it was read on the day of the record, or a
+    # rule moved it) keeps the others from being written, since they would then add up to
+    # something that was never read.
+    held = {row.group for row in read if row.group is not None and not untouched(row)}
     late = [
         row
-        for row in proposal.rows
-        if row.source in READ
-        and row.value is not None
-        and (row.account_id not in stored or stored[row.account_id] == prior.get(row.account_id))
-        and stored.get(row.account_id) != row.value
+        for row in read
+        if untouched(row) and row.group not in held and stored.get(row.account_id) != row.value
     ]
     if not late:
         await _release(db)
