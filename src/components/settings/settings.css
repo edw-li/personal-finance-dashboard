@@ -957,6 +957,10 @@
    Lots that say more shares than the account holds wear the stale amber. */
 .connections-shares .field-input { text-align: left; }
 .connections-shares-short { color: var(--warn); }
+/* Split by a holding: its boxes read from the left for the same reason, and its one checkbox sits on
+   the line of its sentence. */
+.connections-holding .field-input { text-align: left; }
+.connections-holding-loan { display: flex; align-items: center; gap: 0.4rem; }
 .connections-rule { display: grid; gap: 0.75rem; }
 
 /* --- Spending from transactions: the Connections page's Spending card (2026-12-17 spec §10) --- */

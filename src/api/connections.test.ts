@@ -4,6 +4,7 @@ import {
   createPlaidLinkToken,
   deleteAccountRule,
   exchangePlaidToken,
+  fetchAccountHoldings,
   fetchConnections,
   patchConnection,
   putAccountMapping,
@@ -160,6 +161,24 @@ describe('the account connections client', () => {
           { account_id: 34, kind: 'employer_match' },
         ],
       },
+      {
+        mode: 'split',
+        invert_sign: false,
+        members: [
+          { account_id: 21, kind: 'espp' },
+          { account_id: 22, kind: 'rest' },
+        ],
+      },
+      {
+        mode: 'split',
+        invert_sign: false,
+        members: [
+          { account_id: 27, kind: 'holding' },
+          { account_id: 53, kind: 'rest' },
+        ],
+        holding_symbol: 'ACME',
+        holding_less_loan: true,
+      },
       { mode: 'ignored' },
       { mode: 'unmapped' },
     ] as const
@@ -169,6 +188,33 @@ describe('the account connections client', () => {
       expect(call(spy)).toEqual({ url: '/api/v1/connections/accounts/7/mapping', method: 'PUT', body })
       vi.unstubAllGlobals()
     }
+  })
+
+  it('reads an account’s holdings, divided by the server, with the client’s own timeout', async () => {
+    const answer = {
+      read_on: '2027-01-02',
+      loan: '325.12',
+      holdings: [{
+        symbol: 'ACME', name: 'Acme Treasury Fund', units: '120.5', price: '100.43',
+        value: '12101.82', rest: '38000.00', value_less_loan: '11776.70', rest_less_loan: '38325.12',
+      }],
+      unvalued: ['XMPL'],
+    }
+    const timeout = vi.spyOn(AbortSignal, 'timeout')
+    const spy = stubFetch(200, answer)
+    expect(await fetchAccountHoldings(11)).toEqual(answer)
+    expect(call(spy)).toEqual({ url: '/api/v1/connections/accounts/11/holdings', method: 'GET', body: undefined })
+    // A read of what is stored, not of a provider: the client's 15 s.
+    expect(timeout).not.toHaveBeenCalledWith(120_000)
+    timeout.mockRestore()
+  })
+
+  it('hands an unknown account’s holdings back as the server’s refusal', async () => {
+    stubFetch(404, { detail: 'No such external account.' })
+    const error = (await fetchAccountHoldings(99).catch((e: unknown) => e)) as ApiError
+    expect(error).toBeInstanceOf(ApiError)
+    expect(error.status).toBe(404)
+    expect(error.message).toBe('No such external account.')
   })
 
   it('gives the five calls that wait on a provider two minutes, not the client’s 15 s', async () => {

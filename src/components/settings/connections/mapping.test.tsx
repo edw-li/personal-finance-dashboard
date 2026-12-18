@@ -111,7 +111,7 @@ describe('Fills (§11.2)', () => {
     vi.mocked(fetchConnections).mockResolvedValue(overview({
       connections: [login({ accounts: [
         external(7),
-        { ...plan, mapping: { mode: 'split', account_id: null, invert_sign: false, members: [
+        { ...plan, mapping: { mode: 'split', account_id: null, invert_sign: false, holding_symbol: null, holding_less_loan: false, members: [
           { account_id: 33, kind: 'pre_tax' }, { account_id: 34, kind: 'employer_match' },
         ] } },
       ] })],
@@ -127,7 +127,7 @@ describe('Fills (§11.2)', () => {
   })
 
   it('saves a direct target on change, keeping the stored sign flag', async () => {
-    const saved = external(7, { mapping: { mode: 'direct', account_id: 12, invert_sign: false, members: [] } })
+    const saved = external(7, { mapping: { mode: 'direct', account_id: 12, invert_sign: false, holding_symbol: null, holding_less_loan: false, members: [] } })
     vi.mocked(putAccountMapping).mockResolvedValue(saved)
     mount()
     await fills('Everyday Checking ··1234')
@@ -141,7 +141,7 @@ describe('Fills (§11.2)', () => {
 
   it('ignores and unmaps', async () => {
     followSaves()
-    vi.mocked(putAccountMapping).mockResolvedValue(external(7, { mapping: { mode: 'ignored', account_id: null, invert_sign: false, members: [] } }))
+    vi.mocked(putAccountMapping).mockResolvedValue(external(7, { mapping: { mode: 'ignored', account_id: null, invert_sign: false, holding_symbol: null, holding_less_loan: false, members: [] } }))
     mount()
     fireEvent.change(await fills('Everyday Checking ··1234'), { target: { value: 'ignored' } })
     await waitFor(() => expect(putAccountMapping).toHaveBeenCalledWith(7, { mode: 'ignored' }))
@@ -171,7 +171,7 @@ describe('Fills (§11.2)', () => {
     vi.mocked(putAccountMapping)
       .mockImplementationOnce(() => new Promise((resolve) => { answer = resolve }))
       .mockImplementationOnce(async (_id, body) => external(7, {
-        mapping: { mode: 'direct', account_id: (body as { account_id: number }).account_id, invert_sign: false, members: [] },
+        mapping: { mode: 'direct', account_id: (body as { account_id: number }).account_id, invert_sign: false, holding_symbol: null, holding_less_loan: false, members: [] },
       }))
     mount()
     const select = await fills('Everyday Checking ··1234')
@@ -184,7 +184,7 @@ describe('Fills (§11.2)', () => {
     expect(select.value).toBe('21')
     expect(putAccountMapping).toHaveBeenCalledTimes(1)
     expect(putAccountMapping).toHaveBeenCalledWith(7, { mode: 'direct', account_id: 12 })
-    answer(external(7, { mapping: { mode: 'direct', account_id: 12, invert_sign: false, members: [] } }))
+    answer(external(7, { mapping: { mode: 'direct', account_id: 12, invert_sign: false, holding_symbol: null, holding_less_loan: false, members: [] } }))
     await waitFor(() => expect(putAccountMapping).toHaveBeenCalledTimes(2))
     expect(vi.mocked(putAccountMapping).mock.calls[1]).toEqual([7, { mode: 'direct', account_id: 21 }])
     await waitFor(() => expect(select.value).toBe('21'))
@@ -200,7 +200,7 @@ describe('Fills (§11.2)', () => {
     fireEvent.change(select, { target: { value: '12' } })
     fireEvent.change(select, { target: { value: '13' } })
     fireEvent.change(select, { target: { value: '12' } })
-    answer(external(7, { mapping: { mode: 'direct', account_id: 12, invert_sign: false, members: [] } }))
+    answer(external(7, { mapping: { mode: 'direct', account_id: 12, invert_sign: false, holding_symbol: null, holding_less_loan: false, members: [] } }))
     await waitFor(() => expect(select.value).toBe('12'))
     expect(putAccountMapping).toHaveBeenCalledTimes(1)
   })
@@ -215,7 +215,7 @@ describe('Fills (§11.2)', () => {
     const select = await fills('Everyday Checking ··1234')
     fireEvent.change(select, { target: { value: '12' } })
     fireEvent.change(select, { target: { value: '40' } })
-    answer(external(7, { mapping: { mode: 'direct', account_id: 12, invert_sign: false, members: [] } }))
+    answer(external(7, { mapping: { mode: 'direct', account_id: 12, invert_sign: false, holding_symbol: null, holding_less_loan: false, members: [] } }))
     const refusal = await screen.findByText('Example Loan cannot be filled from a checking account.')
     await waitFor(() => expect(select.value).toBe('12'))
     expect(refusal.id).not.toBe('')
@@ -226,7 +226,7 @@ describe('Fills (§11.2)', () => {
   it('names the account in the sign box and in Edit split', async () => {
     vi.mocked(fetchConnections).mockResolvedValue(overview({
       connections: [login({ accounts: [
-        { ...plan, mapping: { mode: 'split', account_id: null, invert_sign: false, members: [
+        { ...plan, mapping: { mode: 'split', account_id: null, invert_sign: false, holding_symbol: null, holding_less_loan: false, members: [
           { account_id: 33, kind: 'pre_tax' }, { account_id: 34, kind: 'employer_match' },
         ] } },
       ] })],
@@ -238,9 +238,9 @@ describe('Fills (§11.2)', () => {
 
   it('flips the stored sign of a linked account', async () => {
     vi.mocked(fetchConnections).mockResolvedValue(overview({
-      connections: [login({ accounts: [external(7, { mapping: { mode: 'direct', account_id: 12, invert_sign: false, members: [] } })] })],
+      connections: [login({ accounts: [external(7, { mapping: { mode: 'direct', account_id: 12, invert_sign: false, holding_symbol: null, holding_less_loan: false, members: [] } })] })],
     }))
-    const saved = external(7, { mapping: { mode: 'direct', account_id: 12, invert_sign: true, members: [] } })
+    const saved = external(7, { mapping: { mode: 'direct', account_id: 12, invert_sign: true, holding_symbol: null, holding_less_loan: false, members: [] } })
     vi.mocked(putAccountMapping).mockResolvedValue(saved)
     mount()
     const box = await screen.findByRole('checkbox', { name: 'Everyday Checking ··1234 stored as negative' }) as HTMLInputElement
@@ -300,7 +300,7 @@ describe('Split across accounts (§11.2)', () => {
   })
 
   it('sends the members and closes; a server refusal stays in the dialog', async () => {
-    const saved = { ...plan, mapping: { mode: 'split' as const, account_id: null, invert_sign: false, members: [
+    const saved = { ...plan, mapping: { mode: 'split' as const, account_id: null, invert_sign: false, holding_symbol: null, holding_less_loan: false, members: [
       { account_id: 33, kind: 'pre_tax' as const }, { account_id: 34, kind: 'employer_match' as const },
     ] } }
     vi.mocked(putAccountMapping)
@@ -332,7 +332,7 @@ describe('Split across accounts (§11.2)', () => {
 
   const storedSplit = (members: { account_id: number; kind: 'pre_tax' | 'employer_match' }[]) => {
     vi.mocked(fetchConnections).mockResolvedValue(overview({
-      connections: [login({ accounts: [external(7), { ...plan, mapping: { mode: 'split', account_id: null, invert_sign: false, members } }] })],
+      connections: [login({ accounts: [external(7), { ...plan, mapping: { mode: 'split', account_id: null, invert_sign: false, holding_symbol: null, holding_less_loan: false, members } }] })],
     }))
   }
 
@@ -377,7 +377,7 @@ describe('Split across accounts (§11.2)', () => {
 
   it('asks before one account replaces a split, and puts the select back on no', async () => {
     storedSplit([{ account_id: 33, kind: 'pre_tax' }, { account_id: 34, kind: 'employer_match' }])
-    vi.mocked(putAccountMapping).mockResolvedValue({ ...plan, mapping: { mode: 'direct', account_id: 21, invert_sign: false, members: [] } })
+    vi.mocked(putAccountMapping).mockResolvedValue({ ...plan, mapping: { mode: 'direct', account_id: 21, invert_sign: false, holding_symbol: null, holding_less_loan: false, members: [] } })
     mount()
     const select = await fills('Example Plan Total')
     expect(select.value).toBe('split')
@@ -394,7 +394,7 @@ describe('Split across accounts (§11.2)', () => {
 
   it('offers only accounts a split may name', async () => {
     vi.mocked(fetchConnections).mockResolvedValue(overview({
-      connections: [login({ accounts: [external(7, { mapping: { mode: 'direct', account_id: 12, invert_sign: false, members: [] } }), plan] })],
+      connections: [login({ accounts: [external(7, { mapping: { mode: 'direct', account_id: 12, invert_sign: false, holding_symbol: null, holding_less_loan: false, members: [] } }), plan] })],
     }))
     mount()
     await openSplit()
@@ -414,7 +414,7 @@ describe('Split by ESPP shares', () => {
     name: 'Example Stock Plan', mask: null, kind: 'investment', subtype: 'brokerage', last_balance: '90000.00', shares: SHARES,
   })
   const shareMembers = [{ account_id: 21, kind: 'espp' as const }, { account_id: 13, kind: 'rest' as const }]
-  const shareSplit = (invert = false) => ({ mode: 'split' as const, account_id: null, invert_sign: invert, members: shareMembers })
+  const shareSplit = (invert = false) => ({ mode: 'split' as const, account_id: null, invert_sign: invert, holding_symbol: null, holding_less_loan: false, members: shareMembers })
   /** A bank login and a brokerage login, the brokerage's stock-plan account as given. */
   const brokerage = (account = stock, extra: Partial<ReturnType<typeof overview>> = {}) =>
     overview({
@@ -438,7 +438,7 @@ describe('Split by ESPP shares', () => {
     vi.mocked(fetchConnections).mockResolvedValue(brokerage())
     mount()
     const stockOptions = [...(await fills('Example Stock Plan')).options].map((option) => option.textContent)
-    expect(stockOptions.slice(-2)).toEqual(['Split across accounts…', 'Split by ESPP shares…'])
+    expect(stockOptions.slice(-3)).toEqual(['Split across accounts…', 'Split by ESPP shares…', 'Split by a holding…'])
     const bankOptions = [...(await fills('Everyday Checking ··1234')).options].map((option) => option.textContent)
     expect(bankOptions).not.toContain('Split by ESPP shares…')
     expect(bankOptions.at(-1)).toBe('Split across accounts…')
@@ -475,7 +475,7 @@ describe('Split by ESPP shares', () => {
   })
 
   it('sends the two members with the stored sign and closes', async () => {
-    const directed = { ...stock, mapping: { mode: 'direct' as const, account_id: 21, invert_sign: true, members: [] } }
+    const directed = { ...stock, mapping: { mode: 'direct' as const, account_id: 21, invert_sign: true, holding_symbol: null, holding_less_loan: false, members: [] } }
     vi.mocked(fetchConnections).mockResolvedValue(brokerage(directed))
     const saved = { ...stock, mapping: shareSplit(true) }
     vi.mocked(putAccountMapping).mockResolvedValue(saved)
@@ -634,7 +634,7 @@ describe('Split by ESPP shares', () => {
 
   it('asks before one account replaces a share split, in its own words', async () => {
     vi.mocked(fetchConnections).mockResolvedValue(brokerage({ ...stock, mapping: shareSplit() }))
-    vi.mocked(putAccountMapping).mockResolvedValue({ ...stock, mapping: { mode: 'direct', account_id: 21, invert_sign: false, members: [] } })
+    vi.mocked(putAccountMapping).mockResolvedValue({ ...stock, mapping: { mode: 'direct', account_id: 21, invert_sign: false, holding_symbol: null, holding_less_loan: false, members: [] } })
     mount()
     const select = await fills('Example Stock Plan')
     fireEvent.change(select, { target: { value: '21' } })

@@ -51,7 +51,7 @@ export function external(id: number, overrides: Partial<ConnectionAccountOut> = 
     is_gone: false,
     last_balance: '1500.25',
     last_balance_at: '2027-01-01T14:00:03+00:00',
-    mapping: { mode: 'unmapped', account_id: null, invert_sign: false, members: [] },
+    mapping: { mode: 'unmapped', account_id: null, invert_sign: false, holding_symbol: null, holding_less_loan: false, members: [] },
     shares: null,
     ...overrides,
   }
@@ -69,7 +69,7 @@ export function login(overrides: Partial<ConnectionOut> = {}): ConnectionOut {
     consent_expires_at: null,
     last_synced_at: '2027-01-01T14:00:03+00:00',
     created_at: '2026-12-18T02:11:00+00:00',
-    accounts: [external(7, { mapping: { mode: 'direct', account_id: 12, invert_sign: false, members: [] } })],
+    accounts: [external(7, { mapping: { mode: 'direct', account_id: 12, invert_sign: false, holding_symbol: null, holding_less_loan: false, members: [] } })],
     ...overrides,
   }
 }

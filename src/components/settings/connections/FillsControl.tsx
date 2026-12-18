@@ -10,9 +10,10 @@ import type { AccountOut } from '../../../types/api'
 import BusyButton from '../../feedback/BusyButton'
 import { useConfirm } from '../../feedback/confirm'
 import { useLatest } from '../../reorder/useLatest'
+import HoldingDialog from './HoldingDialog'
 import SharesDialog from './SharesDialog'
 import SplitDialog from './SplitDialog'
-import { isShareSplit, splitKindLabel } from './split'
+import { isHoldingSplit, isShareSplit, splitKindLabel } from './split'
 import type { TargetGroup } from './targets'
 
 /** The select's value for a stored mapping. */
@@ -20,13 +21,14 @@ function valueOf(mapping: ConnectionAccountOut['mapping']): string {
   if (mapping.mode === 'direct' && mapping.account_id !== null) return String(mapping.account_id)
   if (mapping.mode === 'direct') return 'unmapped'
   if (mapping.mode === 'split' && isShareSplit(mapping.members)) return 'shares'
+  if (mapping.mode === 'split' && isHoldingSplit(mapping.members)) return 'holding'
   return mapping.mode
 }
 
 /**
  * "Fills" (2026-12-17 account connections spec §11.2): which dashboard account an external account
  * fills — nothing yet, ignored, one account, a split across accounts by contribution source, or (for a
- * brokerage account) a split by ESPP shares. Saved on change, one save at a time with the
+ * brokerage account) a split by ESPP shares or by a holding (§8.5, §8.6). Saved on change, one save at a time with the
  * latest choice winning. A refusal is the server's own sentence, said beside the control and tied to
  * it, and the control goes back to the last value the server accepted.
  */
@@ -40,7 +42,8 @@ export default function FillsControl({
   onSaved,
 }: {
   external: ConnectionAccountOut
-  /** The login's provider: only a brokerage login reports the share count a split by ESPP shares needs. */
+  /** The login's provider: only a brokerage login reports the share count a split by ESPP shares needs,
+   *  and the holdings a split by a holding needs. */
   provider: ConnectionProvider
   /** The ESPP ticker from Settings, or null when it is not set. */
   employerTicker: string | null
@@ -55,6 +58,7 @@ export default function FillsControl({
   const [refusal, setRefusal] = useState<string | null>(null)
   const [splitOpen, setSplitOpen] = useState(false)
   const [sharesOpen, setSharesOpen] = useState(false)
+  const [holdingOpen, setHoldingOpen] = useState(false)
   const selectRef = useRef<HTMLSelectElement>(null)
   const refusalId = useId()
   const ask = useConfirm()
@@ -69,6 +73,9 @@ export default function FillsControl({
   const busy = shown !== null || pendingInvert !== null
   const name = `${external.name}${external.mask ? ` ··${external.mask}` : ''}`
   const storedShares = stored === 'shares'
+  const storedHolding = stored === 'holding'
+  // The symbol a stored split by a holding divides by, as the select and the members summary name it.
+  const holdingSymbol = storedHolding ? (mapping.holding_symbol ?? 'a holding') : null
 
   const save = (body: AccountMappingIn): Promise<ConnectionAccountOut | null> => {
     setRefusal(null)
@@ -112,6 +119,10 @@ export default function FillsControl({
       setSharesOpen(true)
       return
     }
+    if (value === 'holding') {
+      setHoldingOpen(true)
+      return
+    }
     // One account in place of a stored split drops every member: asked first, beside the select. A no
     // puts the select back on the split.
     if (mapping.mode === 'split' && !inFlight.current && selectRef.current !== null) {
@@ -122,7 +133,9 @@ export default function FillsControl({
         anchor,
         title: storedShares
           ? 'Replace the split by ESPP shares?'
-          : `Replace the split across ${mapping.members.length} accounts?`,
+          : holdingSymbol !== null
+            ? `Replace the split by ${holdingSymbol}?`
+            : `Replace the split across ${mapping.members.length} accounts?`,
         body: 'Its accounts stop being filled from this one.',
         confirmLabel: 'Replace the split',
       }).then((replace) => {
@@ -151,9 +164,18 @@ export default function FillsControl({
   const invert = (checked: boolean) => {
     if (busy) return
     setPendingInvert(checked)
+    // A split by a holding is sent whole: without its symbol the server would refuse it.
     const body: AccountMappingIn =
       mapping.mode === 'split'
-        ? { mode: 'split', invert_sign: checked, members: mapping.members }
+        ? storedHolding
+          ? {
+              mode: 'split',
+              invert_sign: checked,
+              members: mapping.members,
+              holding_symbol: mapping.holding_symbol ?? '',
+              holding_less_loan: mapping.holding_less_loan,
+            }
+          : { mode: 'split', invert_sign: checked, members: mapping.members }
         : { mode: 'direct', account_id: mapping.account_id as number, invert_sign: checked }
     void save(body).then(() => setPendingInvert(null))
   }
@@ -198,6 +220,11 @@ export default function FillsControl({
         {(provider === 'snaptrade' || storedShares) && (
           <option value="shares">{storedShares ? 'Split by ESPP shares' : 'Split by ESPP shares…'}</option>
         )}
+        {/* Only a brokerage login reports its holdings; a stored split by a holding is always shown, for
+            the same reason. */}
+        {(provider === 'snaptrade' || storedHolding) && (
+          <option value="holding">{holdingSymbol !== null ? `Split by ${holdingSymbol}` : 'Split by a holding…'}</option>
+        )}
       </select>
       {mapping.mode === 'split' && (
         <BusyButton
@@ -206,7 +233,7 @@ export default function FillsControl({
           aria-haspopup="dialog"
           aria-label={`Edit split for ${name}`}
           inert={busy}
-          onClick={() => (storedShares ? setSharesOpen(true) : setSplitOpen(true))}
+          onClick={() => (storedShares ? setSharesOpen(true) : storedHolding ? setHoldingOpen(true) : setSplitOpen(true))}
         >
           Edit split…
         </BusyButton>
@@ -230,7 +257,12 @@ export default function FillsControl({
       {mapping.mode === 'split' && (
         <span className="settings-note connections-members">
           {mapping.members
-            .map((member) => `${accountsById.get(member.account_id)?.name ?? 'An account no longer listed'} (${splitKindLabel(member.kind)})`)
+            .map((member) => {
+              const named = accountsById.get(member.account_id)?.name ?? 'An account no longer listed'
+              // The holding's half is named by its symbol.
+              const kind = member.kind === 'holding' && holdingSymbol !== null ? holdingSymbol : splitKindLabel(member.kind)
+              return `${named} (${kind})`
+            })
             .join(', ')}
         </span>
       )}
@@ -254,6 +286,15 @@ export default function FillsControl({
         employerTicker={employerTicker}
         returnTo={selectRef}
         onClose={() => setSharesOpen(false)}
+        onSaved={onSaved}
+      />
+      <HoldingDialog
+        open={holdingOpen}
+        external={external}
+        targets={splitTargets}
+        accountsById={accountsById}
+        returnTo={selectRef}
+        onClose={() => setHoldingOpen(false)}
         onSaved={onSaved}
       />
     </div>

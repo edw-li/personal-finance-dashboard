@@ -17,8 +17,9 @@ export type ConnectionEnvironment = 'production' | 'sandbox'
 export type ConnectionStatus = 'active' | 'needs_reconnect' | 'error' | 'removed'
 export type MappingMode = 'unmapped' | 'direct' | 'split' | 'ignored'
 /** What goes into a split member. The first five divide a retirement plan's total by contribution
- *  source; `espp` and `rest` are the two halves of a split by ESPP shares. */
-export type SplitKind = 'pre_tax' | 'roth' | 'after_tax' | 'employer_match' | 'none' | 'espp' | 'rest'
+ *  source; `espp` and `rest` are the two halves of a split by ESPP shares, and `holding` and `rest` the
+ *  two halves of a split by a holding. */
+export type SplitKind = 'pre_tax' | 'roth' | 'after_tax' | 'employer_match' | 'none' | 'espp' | 'holding' | 'rest'
 export type CoverageMechanism = 'synced' | 'estimated' | 'rule' | 'manual' | 'derived'
 export type RuleKind = 'carry_forward' | 'monthly_step'
 
@@ -46,6 +47,41 @@ export interface AccountMappingOut {
   account_id: number | null
   invert_sign: boolean
   members: SplitMember[]
+  /** The symbol a split by a holding divides by; null for every other mapping. */
+  holding_symbol: string | null
+  /** A split by a holding takes what is borrowed on margin out of the holding's row; false for every
+   *  other mapping. */
+  holding_less_loan: boolean
+}
+
+/** One symbol of the newest reading that carries holdings, divided as a split by a holding would
+ *  divide it: every figure is the server's, with the account's sign applied. */
+export interface HoldingOut {
+  symbol: string
+  name: string | null
+  /** Shares held, a plain decimal string. */
+  units: string
+  /** Per share, a decimal string. */
+  price: string
+  /** Money, two places: what the holding's account would be given. */
+  value: string
+  /** Money, two places: what the other account would be given. */
+  rest: string
+  /** The two figures with what is borrowed on margin taken out of the holding; null when the reading
+   *  has no cash figure. */
+  value_less_loan: string | null
+  rest_less_loan: string | null
+}
+
+/** What a split by a holding's dialog shows (spec §8.6). `read_on` is null and `holdings` empty when no
+ *  reading carries holdings yet; `loan` is null when the reading has no cash figure. Only symbols that
+ *  divide are listed, largest value first; `unvalued` names the symbols the reading holds that could
+ *  not be divided (no count, or no usable price), so "held, not valued" is told from "not held". */
+export interface AccountHoldingsOut {
+  read_on: string | null
+  loan: string | null
+  holdings: HoldingOut[]
+  unvalued: string[]
 }
 
 /** The last reading's arithmetic for a split by ESPP shares: every figure is the server's. */
@@ -202,7 +238,14 @@ export interface PlaidExchangeIn {
 
 export type AccountMappingIn =
   | { mode: 'direct'; account_id: number; invert_sign?: boolean }
-  | { mode: 'split'; invert_sign?: boolean; members: readonly SplitMember[] }
+  | {
+      mode: 'split'
+      invert_sign?: boolean
+      members: readonly SplitMember[]
+      /** A split by a holding only: the symbol it divides by, and whether the loan comes out of it. */
+      holding_symbol?: string
+      holding_less_loan?: boolean
+    }
   | { mode: 'ignored' }
   | { mode: 'unmapped' }
 
@@ -278,6 +321,12 @@ export function putAccountMapping(externalAccountId: number, body: AccountMappin
     method: 'PUT',
     body: JSON.stringify(body),
   })
+}
+
+/** The newest reading's holdings, each divided as a split by a holding would divide it; 404 for an
+ *  unknown account. Read each time the dialog opens: nothing keeps it. */
+export function fetchAccountHoldings(externalAccountId: number): Promise<AccountHoldingsOut> {
+  return api<AccountHoldingsOut>(`/connections/accounts/${externalAccountId}/holdings`)
 }
 
 export function putAccountRule(

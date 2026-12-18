@@ -56,6 +56,7 @@ export const CONNECTIONS_PAGE_CARD: GuideCard = {
         'Pick **Ignore this account** for one you do not track.',
         'For a plan total held by source, pick **Split across accounts…** and name each account and what goes in.',
         'For one brokerage stock-plan account that fills two rows, pick **Split by ESPP shares…** and name the ESPP account and the other one.',
+        'For a brokerage account with one holding kept in its own row, pick **Split by a holding…**, choose the holding and name both accounts.',
         'Tick **Stored as negative** for a card or loan the provider reports as a positive amount owed.',
       ],
       to: TO,
@@ -63,7 +64,7 @@ export const CONNECTIONS_PAGE_CARD: GuideCard = {
         'Nothing is chosen for you, even when names match: a wrong guess writes money into the wrong row.',
         'A split by ESPP shares needs the ESPP ticker set in Settings and your ESPP lots kept current: mark a lot sold when you sell it.',
       ],
-      keywords: ['map account', 'split 401k', 'match account', 'split by espp shares', 'stock plan account'],
+      keywords: ['map account', 'split 401k', 'match account', 'split by espp shares', 'stock plan account', 'split by a holding', 'treasury fund', 'margin'],
     },
     {
       id: 'connections-rules',
@@ -148,6 +149,13 @@ export const CONNECTIONS_PAGE_CARD: GuideCard = {
         your unsold ESPP lots’ shares at the share price the brokerage reports; the other row gets the rest, cash
         included, so the two add up to the total. It is a reading, not an estimate. It needs the ESPP ticker set in
         Settings and your lots kept current, and the share count is read with the daily balances.
+      </p>
+      <p className="guide-body">
+        A brokerage account can also hold one position you keep in a row of its own, such as a treasury fund you
+        use as savings. Split by a holding fills that row with the holding’s value at the price the brokerage
+        reports, and another row with the rest of the account, so the two add up to the total. Tick the box to take
+        what is borrowed on margin out of the holding’s row. Pick it from what the account fills on its login’s
+        row; the holdings are read with the daily balances.
       </p>
       <p className="guide-body">
         In the Monthly update, a quiet mark beside an account says where its value came from: read from a linked
