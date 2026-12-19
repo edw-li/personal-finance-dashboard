@@ -1,11 +1,14 @@
 """The shared provider types (spec §6.1): money parsing and the error family."""
 
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from decimal import Decimal
 
 import pytest
 
 from app.services.connections.providers.base import (
+    Deposit,
+    Holding,
+    ProviderAccount,
     ProviderError,
     ProviderUnavailable,
     ReconnectRequired,
@@ -107,3 +110,30 @@ def test_parse_timestamp_answers_aware_utc_or_none(raw, expected):
     assert parsed == expected
     if parsed is not None:
         assert parsed.utcoffset().total_seconds() == 0
+
+
+def test_a_holding_built_from_its_first_four_fields_reports_no_cost_kind_or_exchange():
+    # Every holding built before the portfolio positions change still builds, and says nothing
+    # of what it did not read.
+    held = Holding("ACMT", "Acme Total Market", Decimal("12"), Decimal("20.50"))
+    assert (held.cost, held.cash_equivalent, held.kind, held.exchange) == (None, False, None, None)
+
+
+def test_a_deposit_is_a_day_a_count_and_whether_it_was_an_award():
+    deposit = Deposit(on=date(2026, 12, 9), units=Decimal("42"), award=True)
+    assert (deposit.on, deposit.units, deposit.award) == (date(2026, 12, 9), Decimal("42"), True)
+
+
+def test_an_account_carries_no_deposits_unless_they_were_read():
+    account = ProviderAccount(
+        external_id="acct-1",
+        name="Individual",
+        official_name=None,
+        mask=None,
+        kind="investment",
+        subtype=None,
+        currency="USD",
+        balance=Decimal("10.00"),
+        as_of=None,
+    )
+    assert account.deposits is None

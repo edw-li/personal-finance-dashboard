@@ -33,6 +33,23 @@ class Holding:
     name: str | None  # the instrument's description, when it gives one
     units: Decimal | None  # shares held; None when the provider's count could not be read
     price: Decimal | None  # what the provider says one share is worth; None when it says none
+    # The average cost of one share (positions spec §3), not a total; None when the provider
+    # reports none, as a workplace plan or an awards account does.
+    cost: Decimal | None = None
+    # A money-market core position: the account's uninvested cash, never a position.
+    cash_equivalent: bool = False
+    kind: str | None = None  # the instrument's kind, lower-cased ("stock", "etf", …)
+    exchange: str | None = None  # a market code; None for a plan fund, crypto, a private company
+
+
+@dataclass(frozen=True)
+class Deposit:
+    """Shares the provider lists as deposited into an account (positions spec §4.4): a vest of
+    an award, or a purchase through the stock purchase plan."""
+
+    on: date
+    units: Decimal  # always positive
+    award: bool  # False when the description names the purchase plan
 
 
 @dataclass(frozen=True)
@@ -65,6 +82,9 @@ class ProviderAccount:
     # brokerage account); None otherwise. Cash is negative when money is borrowed on margin.
     holdings: tuple[Holding, ...] | None = None
     cash: Decimal | None = None
+    # The employer's stock deposited into the account, newest first, when the sync asked (an
+    # account holding that stock with no reported cost) and was answered; None otherwise.
+    deposits: tuple[Deposit, ...] | None = None
 
 
 @dataclass(frozen=True)
