@@ -59,6 +59,7 @@ from app.schemas.connections import (
     ReconcileOut,
     SnaptradePortalIn,
     SnaptradePortalOut,
+    SnaptradeReconcileIn,
     SyncRunOut,
 )
 from app.services import clock
@@ -465,10 +466,16 @@ async def snaptrade_portal(
 
 
 @router.post("/snaptrade/reconcile", response_model=ReconcileOut)
-async def snaptrade_reconcile(db: AsyncSession = Depends(get_db)) -> ReconcileOut:
+async def snaptrade_reconcile(
+    body: SnaptradeReconcileIn | None = None, db: AsyncSession = Depends(get_db)
+) -> ReconcileOut:
     """Read SnapTrade's logins now and apply them, the daily read's own SnapTrade step. It
     holds the read lock: run beside a daily read, the two would each create the same new
-    login."""
+    login.
+
+    Back from the portal, the page hands over the connection the portal named. A sign-in with
+    credentials SnapTrade already holds ends at that login again and makes no new one, so
+    nothing arrives: `already_linked` says which of the reader's logins it was."""
     client = _snaptrade()
     known_query = select(Connection.id).where(Connection.provider == "snaptrade")
     before = set((await db.execute(known_query)).scalars())
@@ -484,8 +491,19 @@ async def snaptrade_reconcile(db: AsyncSession = Depends(get_db)) -> ReconcileOu
         code = "provider_unavailable" if error == SNAPTRADE_UNREACHABLE else "provider_error"
         raise _coded(502, code, error)
     after = set((await db.execute(known_query)).scalars())
+    named = None
+    if body is not None and body.connection_id:
+        named = await db.scalar(
+            select(Connection.id).where(
+                Connection.provider == "snaptrade",
+                Connection.external_id == body.connection_id,
+                Connection.status != "removed",
+            )
+        )
     return ReconcileOut(
         added=len(after - before),
+        # One this read added is new to the reader, not a login they already had.
+        already_linked=named if named in before else None,
         connections=await listed_connections(db, provider="snaptrade"),
     )
 

@@ -5,6 +5,8 @@ import { resetServerTodayForTests, setServerToday } from '../../../utils/product
 import {
   consentWords,
   failureWords,
+  portalErrorWords,
+  signedInAgainWords,
   automaticCount,
   mechanismWords,
   ruleWords,
@@ -162,5 +164,31 @@ describe('failureWords', () => {
     expect(failureWords(new ApiError('Request failed', 0))).toBe("you're offline or the server is unreachable")
     expect(failureWords(new ApiError('That account is unknown.', 422))).toBe('That account is unknown.')
     expect(failureWords(new ApiError('', 502, 'provider_unavailable'))).toBe('the server had a problem (HTTP 502)')
+  })
+})
+
+describe('what a trip to SnapTrade’s portal ended on', () => {
+  it('words the codes a sign-in ends on, each with its code', () => {
+    expect(portalErrorWords('1012')).toBe('SnapTrade came back without signing in: it did not accept the sign-in link (code 1012). Try again.')
+    expect(portalErrorWords('1066')).toBe('SnapTrade came back without signing in: the brokerage did not accept the sign-in (code 1066). Try again.')
+    expect(portalErrorWords('3000')).toBe('SnapTrade came back without signing in: it could not reach the brokerage (code 3000). Try again.')
+    expect(portalErrorWords('1006')).toBe('SnapTrade came back without signing in: the sign-in had expired or was already finished (code 1006). Try again.')
+    expect(portalErrorWords('1086')).toBe('SnapTrade came back without signing in: the verification code was not accepted (code 1086). Try again.')
+    expect(portalErrorWords('1023')).toBe(
+      'SnapTrade came back without signing in: the sign-in was for a different account than the login being reconnected (code 1023). Try again.',
+    )
+  })
+
+  it('gives a code it does not know as it is, and says so plainly with none', () => {
+    expect(portalErrorWords('4242')).toBe('SnapTrade came back without signing in (code 4242). Try again.')
+    expect(portalErrorWords(null)).toBe('SnapTrade came back without signing in. Try again.')
+    // A code is looked up as a key of its own, never as a property every object has.
+    expect(portalErrorWords('constructor')).toBe('SnapTrade came back without signing in (code constructor). Try again.')
+  })
+
+  it('says which login was signed in to again, and how to add a different one there', () => {
+    expect(signedInAgainWords('Example Brokerage')).toBe(
+      'SnapTrade signed in to the Example Brokerage login you already have, so nothing new was added. To add a different Example Brokerage login, sign out of Example Brokerage in this browser first, then add the login again.',
+    )
   })
 })

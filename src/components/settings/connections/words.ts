@@ -170,3 +170,31 @@ export function failureWords(err: unknown): string {
   if (err instanceof ApiError && err.code !== undefined && err.message !== '') return err.message
   return errorDetail(err)
 }
+
+// SnapTrade's own codes for a sign-in that failed (its connection portal's Common Error Codes), in
+// words for the reader.
+const PORTAL_REASONS = new Map([
+  ['1006', 'the sign-in had expired or was already finished'],
+  ['1012', 'it did not accept the sign-in link'],
+  ['1023', 'the sign-in was for a different account than the login being reconnected'],
+  ['1066', 'the brokerage did not accept the sign-in'],
+  ['1086', 'the verification code was not accepted'],
+  ['3000', 'it could not reach the brokerage'],
+])
+
+/** A trip to SnapTrade's portal that ended on an error: why, where the code is one of those above,
+ *  and the code itself either way, so it can be looked up. */
+export function portalErrorWords(code: string | null): string {
+  const reason = code === null ? undefined : PORTAL_REASONS.get(code)
+  const coded = code === null ? '' : ` (code ${code})`
+  return reason === undefined
+    ? `SnapTrade came back without signing in${coded}. Try again.`
+    : `SnapTrade came back without signing in: ${reason}${coded}. Try again.`
+}
+
+/** A new sign-in that ended at a login the dashboard already had. SnapTrade keeps one connection for
+ *  each set of credentials, and a brokerage the browser is still signed in to approves as that
+ *  person without asking who is there: signing out of it first is what lets another person in. */
+export function signedInAgainWords(institution: string): string {
+  return `SnapTrade signed in to the ${institution} login you already have, so nothing new was added. To add a different ${institution} login, sign out of ${institution} in this browser first, then add the login again.`
+}

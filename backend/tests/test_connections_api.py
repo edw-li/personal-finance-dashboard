@@ -936,7 +936,8 @@ async def test_reconcile_adds_the_logins_the_portal_made(auth_client, db, snaptr
     resp = await auth_client.post(f"{BASE}/snaptrade/reconcile")
     assert resp.status_code == 200, resp.text
     body = resp.json()
-    assert set(body) == {"added", "connections"}
+    assert set(body) == {"added", "already_linked", "connections"}
+    assert body["already_linked"] is None
     assert body["added"] == 1
     assert [c["institution_name"] for c in body["connections"]] == [
         "Example Brokerage",
@@ -948,6 +949,39 @@ async def test_reconcile_adds_the_logins_the_portal_made(auth_client, db, snaptr
 
     again = await auth_client.post(f"{BASE}/snaptrade/reconcile")
     assert again.json()["added"] == 0
+
+
+async def test_reconcile_says_which_login_the_portal_signed_in_to_again(auth_client, db, snaptrade):
+    known = await login(db, "auth-1", provider="snaptrade", institution="Example Brokerage")
+    await login(db, "auth-9", provider="snaptrade", status="removed")
+    await db.commit()
+    snaptrade.answers["/authorizations"] = [
+        snaptrade_login("auth-1"),
+        snaptrade_login("auth-2", name="Sample Brokerage"),
+    ]
+    snaptrade.answers["/accounts/all"] = {"results": []}
+
+    async def named(connection_id: str | None) -> dict:
+        resp = await auth_client.post(
+            f"{BASE}/snaptrade/reconcile", json={"connection_id": connection_id}
+        )
+        assert resp.status_code == 200, resp.text
+        return resp.json()
+
+    # The portal named a login this read is the first to see: it arrived, it was not held already.
+    first = await named("auth-2")
+    assert (first["added"], first["already_linked"]) == (1, None)
+    # It named one the dashboard had before the read: SnapTrade signed in to that one again.
+    again = await named("auth-1")
+    assert (again["added"], again["already_linked"]) == (0, known.id)
+    # A login removed here, one nobody has, and no name at all are none of the reader's logins.
+    for other in ("auth-9", "auth-404", "", None):
+        assert (await named(other))["already_linked"] is None
+    # A name longer than any id SnapTrade gives is refused before anything is asked.
+    asked = len(snaptrade.requests)
+    resp = await auth_client.post(f"{BASE}/snaptrade/reconcile", json={"connection_id": "x" * 65})
+    assert resp.status_code == 422, resp.text
+    assert len(snaptrade.requests) == asked
 
 
 async def test_reconcile_waits_for_no_one_while_a_read_runs(auth_client, snaptrade):

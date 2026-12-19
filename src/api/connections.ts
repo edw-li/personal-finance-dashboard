@@ -466,8 +466,17 @@ export function snaptradePortal(body: { return_url: string; connection_id?: numb
   return api('/connections/snaptrade/portal', { method: 'POST', body: JSON.stringify(body) })
 }
 
-export function reconcileSnaptrade(): Promise<{ added: number; connections: ConnectionOut[] }> {
-  return api('/connections/snaptrade/reconcile', { method: 'POST', ...providerCall() })
+/** Read SnapTrade's logins now. `named` is the connection its portal named in the return address,
+ *  when the page has just come back: `already_linked` then says which of the reader's logins that
+ *  was, when it is one they had before (SnapTrade signs in to it again instead of making a new one). */
+export function reconcileSnaptrade(
+  named?: string | null,
+): Promise<{ added: number; already_linked: number | null; connections: ConnectionOut[] }> {
+  return api('/connections/snaptrade/reconcile', {
+    method: 'POST',
+    ...(named == null ? {} : { body: JSON.stringify({ connection_id: named }) }),
+    ...providerCall(),
+  })
 }
 
 export function refreshConnection(id: number): Promise<ConnectionOut> {

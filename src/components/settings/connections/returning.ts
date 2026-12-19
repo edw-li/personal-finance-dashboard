@@ -58,3 +58,36 @@ export function takeReturning(): Returning | null {
 export function snaptradeReturnUrl(): string {
   return `${window.location.origin}/connections`
 }
+
+/** What SnapTrade's portal says in the address it sends the reader back to: `status`, with
+ *  `connection_id` after a sign-in that finished, or `error_code` after one that failed. */
+export type PortalAnswer =
+  | { status: 'success'; connection: string | null }
+  | { status: 'error'; code: string | null }
+
+/** The parameters the portal adds to the return address. */
+export const PORTAL_PARAMS = ['status', 'connection_id', 'error_code', 'status_code'] as const
+
+const PORTAL_STATUSES = ['SUCCESS', 'ERROR', 'ABANDONED']
+
+/** Whether the address carries one of the portal's three words: only then are those parameters the
+ *  portal's, to be read once and dropped from the address. */
+export function fromPortal(params: URLSearchParams): boolean {
+  return PORTAL_STATUSES.includes(params.get('status') ?? '')
+}
+
+/** The portal's answer, or null when the address carries none the page acts on (a portal left
+ *  part-way says only that). A connection or a code of a shape SnapTrade does not give is not passed
+ *  on: the address is whatever the browser was sent to. */
+export function portalAnswer(params: URLSearchParams): PortalAnswer | null {
+  const status = params.get('status')
+  if (status === 'SUCCESS') {
+    const connection = params.get('connection_id') ?? ''
+    return { status: 'success', connection: /^[A-Za-z0-9-]{1,64}$/.test(connection) ? connection : null }
+  }
+  if (status === 'ERROR') {
+    const code = params.get('error_code') ?? ''
+    return { status: 'error', code: /^\d{1,6}$/.test(code) ? code : null }
+  }
+  return null
+}

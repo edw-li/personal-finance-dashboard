@@ -847,7 +847,7 @@ one small read on every page instead of the whole overview.
 | `POST /connections/plaid/link-token` | `{"mode": "bank" \| "investment" \| "update", "connection_id": int?}` | `{"link_token", "expiration"}`. 409 `plaid_not_configured`; 409 `plaid_limit_reached` for a new login at the limit; `update` needs a `connection_id` (422 without one) that names a Plaid login (404 otherwise) |
 | `POST /connections/plaid/exchange` | `{"public_token", "institution_id": str?, "institution_name": str?, "person_id": int?, "confirm_duplicate": false}` | 201, the login as in §10.1. 409 `duplicate_institution` (with `connection_id`) when a login at that institution exists and `confirm_duplicate` is false |
 | `POST /connections/snaptrade/portal` | `{"return_url", "connection_id": int?}` | `{"redirect_uri"}`. 409 `snaptrade_not_configured`; 422 when `return_url` is not an http(s) URL on one of the server's own origins (`CORS_ORIGINS`, `PUBLIC_URL`) |
-| `POST /connections/snaptrade/reconcile` | none | `{"added": 1, "connections": [...]}`: reads SnapTrade's logins now and applies them |
+| `POST /connections/snaptrade/reconcile` | none, or `{"connection_id": "<the connection the portal named>"}` | `{"added": 1, "already_linked": null, "connections": [...]}`: reads SnapTrade's logins now and applies them. `already_linked` is the id of the reader's login the portal named, when the dashboard had it before this read |
 | `POST /connections/{id}/refresh` | none | The login, re-read now. Used after a reconnect |
 | `PATCH /connections/{id}` | `{"person_id": int \| null}` | The login. 422 for an unknown person |
 | `DELETE /connections/{id}` | none | 204. Tells the provider to drop the login, then keeps the row as `removed` with its mappings cleared. If the provider cannot be reached the login is kept and the answer is 502. A SnapTrade 404 is believed only after its listing is read again: still listed, the login is kept and the answer is 502 `provider_error` |
@@ -1085,6 +1085,27 @@ initializer and so never asked: against the production bundle in a real browser,
 the server before the change and 12 of 12 after, once each, with a reload asking nothing. A ref keeps the
 effect to one run under StrictMode. **Check for new logins** in the title row's kebab does the same by hand, for a portal closed
 without returning.
+
+**What the portal says on the way back (added 2026-12-19).** The portal ends the return address with how the
+trip went: `?status=SUCCESS&connection_id=…`, `?status=ERROR&status_code=…&error_code=…` or
+`?status=ABANDONED`. The page reads that in the same mount effect, once, and drops those four parameters
+from the address, so a reload or Back says nothing twice (an address whose `status` is not one of the three
+words is not the portal's and is left alone).
+
+- `ERROR`: nothing was linked, so nothing is asked of SnapTrade. The page says why, in words for the codes
+  a sign-in ends on (1006, 1012, 1023, 1066, 1086, 3000) and with the code itself either way.
+- `SUCCESS`: the reconcile is asked with the connection the portal named, flag or no flag (a sign-in that
+  outlasted the flag, or came back in another tab, still made its login). SnapTrade keeps one connection
+  for each set of credentials: a second sign-in with credentials it already holds ends at the login the
+  reader already has, and nothing arrives. That is the case when a brokerage the browser is still signed
+  in to approves as that person without asking who is there. The server answers `already_linked` and the
+  page says which login it was, and that signing out of the brokerage in that browser first is what lets
+  a different login in. Back from a reconnect the login is said as it now stands, as before.
+- `ABANDONED`, or no answer at all: as before.
+
+Both sentences are said on the page, in the Logins card, and stay until dismissed or the next link starts.
+A toast lasts six seconds, and the read that comes before it takes about half a minute with a dozen
+accounts: the first reader to meet this case saw nothing either time.
 
 Reconnect: Plaid → a link token in `update` mode, Link, then `POST /connections/{id}/refresh`; SnapTrade → the
 portal with `connection_id`, then reconcile. "{name} is reading again" is said only when the read after the

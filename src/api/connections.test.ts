@@ -118,9 +118,16 @@ describe('the account connections client', () => {
   })
 
   it('reconciles SnapTrade, refreshes, re-owns and removes a login', async () => {
-    let spy = stubFetch(200, { added: 1, connections: [] })
-    expect(await reconcileSnaptrade()).toEqual({ added: 1, connections: [] })
+    let spy = stubFetch(200, { added: 1, already_linked: null, connections: [] })
+    expect(await reconcileSnaptrade()).toEqual({ added: 1, already_linked: null, connections: [] })
     expect(call(spy)).toEqual({ url: '/api/v1/connections/snaptrade/reconcile', method: 'POST', body: undefined })
+    // Back from the portal: the connection it named goes with the ask, and only then.
+    spy = stubFetch(200, { added: 0, already_linked: 4, connections: [] })
+    expect(await reconcileSnaptrade('conn-1')).toEqual({ added: 0, already_linked: 4, connections: [] })
+    expect(call(spy)).toEqual({ url: '/api/v1/connections/snaptrade/reconcile', method: 'POST', body: { connection_id: 'conn-1' } })
+    spy = stubFetch(200, { added: 0, already_linked: null, connections: [] })
+    await reconcileSnaptrade(null)
+    expect(call(spy).body).toBeUndefined()
 
     spy = stubFetch(200, { id: 4 })
     await refreshConnection(4)

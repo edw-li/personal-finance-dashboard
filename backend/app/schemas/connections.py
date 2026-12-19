@@ -271,8 +271,18 @@ class SnaptradePortalOut(BaseModel):
     redirect_uri: str
 
 
+class SnaptradeReconcileIn(BaseModel):
+    """What SnapTrade's portal named in the address it sent the reader back to, when the page
+    has just come back from it: the connection the sign-in ended at."""
+
+    connection_id: str | None = Field(default=None, max_length=64)
+
+
 class ReconcileOut(BaseModel):
     added: int  # logins the dashboard had not seen before
+    # The login the portal named, when the dashboard already had it before this read: SnapTrade
+    # answers a sign-in with credentials it already holds with that login, not a new one.
+    already_linked: int | None = None
     connections: list[ConnectionOut]
 
 

@@ -381,7 +381,7 @@ describe('ConnectionsPage — what needs the reader', () => {
 // SnapTrade's portal is a full-page redirect back to this page's own address (returning.ts).
 describe('ConnectionsPage — back from SnapTrade (§11.3)', () => {
   it('takes the flag once as it mounts and asks the server what arrived, once', async () => {
-    vi.mocked(reconcileSnaptrade).mockResolvedValue({ added: 0, connections: [] })
+    vi.mocked(reconcileSnaptrade).mockResolvedValue({ added: 0, already_linked: null, connections: [] })
     markReturning()
     mount()
     await screen.findByRole('button', { name: 'Read balances now' })
@@ -399,7 +399,7 @@ describe('ConnectionsPage — back from SnapTrade (§11.3)', () => {
   // suspends in the same pass, the page's first render is thrown away before it commits, and the
   // render that does commit starts the page from nothing: the return must survive that.
   it('still asks what arrived when its first render is thrown away by a sibling that suspends', async () => {
-    vi.mocked(reconcileSnaptrade).mockResolvedValue({ added: 0, connections: [] })
+    vi.mocked(reconcileSnaptrade).mockResolvedValue({ added: 0, already_linked: null, connections: [] })
     let release: () => void = () => {}
     let open = false
     const gate = new Promise<void>((resolve) => { release = resolve }).then(() => { open = true })
@@ -433,7 +433,7 @@ describe('ConnectionsPage — back from SnapTrade (§11.3)', () => {
   // Development runs every effect twice on mount: the second run must neither lose the return nor
   // ask again.
   it('asks once under StrictMode, and a reload asks nothing', async () => {
-    vi.mocked(reconcileSnaptrade).mockResolvedValue({ added: 0, connections: [] })
+    vi.mocked(reconcileSnaptrade).mockResolvedValue({ added: 0, already_linked: null, connections: [] })
     markReturning()
     const first = render(
       <StrictMode>

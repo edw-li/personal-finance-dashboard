@@ -1,6 +1,6 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { useState } from 'react'
-import { MemoryRouter } from 'react-router-dom'
+import { MemoryRouter, useLocation } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ApiError } from '../../../api/client'
 
@@ -69,14 +69,20 @@ function stubPlaid() {
 }
 
 /** The Connections page. `returning` is the trip to SnapTrade it comes back from: the flag the page
- *  takes as it mounts, set the way the leaving page set it. */
-function mount(returning: Returning | null = null) {
+ *  takes as it mounts, set the way the leaving page set it. `address` is where the portal sent it. */
+function Address() {
+  const { pathname, search } = useLocation()
+  return <output data-testid="address">{pathname + search}</output>
+}
+
+function mount(returning: Returning | null = null, address = '/') {
   if (returning !== null) markReturning(returning.kind === 'reconnect' ? returning.connectionId : undefined)
   return render(
-    <MemoryRouter>
+    <MemoryRouter initialEntries={[address]}>
       <ToastProvider>
         <ConfirmProvider>
           <ConnectionsPage />
+          <Address />
         </ConfirmProvider>
       </ToastProvider>
     </MemoryRouter>,
@@ -518,7 +524,7 @@ describe('Add a login — SnapTrade (§11.3)', () => {
   })
 
   it('reconciles once on the way back and says what arrived', async () => {
-    vi.mocked(reconcileSnaptrade).mockResolvedValue({ added: 1, connections: [] })
+    vi.mocked(reconcileSnaptrade).mockResolvedValue({ added: 1, already_linked: null, connections: [] })
     mount({ kind: 'add' })
     expect(await screen.findByText('1 new login arrived from SnapTrade. Choose what each account fills.')).toBeTruthy()
     expect(reconcileSnaptrade).toHaveBeenCalledTimes(1)
@@ -529,7 +535,7 @@ describe('Add a login — SnapTrade (§11.3)', () => {
     ['reading again', login({ id: 4, provider: 'snaptrade', institution_name: 'Example Brokerage' }), 'Checked the Example Brokerage login. Reading daily.'],
     ['still needing a sign-in', login({ id: 4, provider: 'snaptrade', institution_name: 'Example Brokerage', status: 'needs_reconnect' }), 'Checked the Example Brokerage login. Needs you to sign in again.'],
   ])('back from a reconnect, says what the login now says (%s), never that nothing arrived', async (_what, after, said) => {
-    vi.mocked(reconcileSnaptrade).mockResolvedValue({ added: 0, connections: [] })
+    vi.mocked(reconcileSnaptrade).mockResolvedValue({ added: 0, already_linked: null, connections: [] })
     vi.mocked(fetchConnections).mockResolvedValue(overview({ connections: [after] }))
     mount({ kind: 'reconnect', connectionId: 4 })
     expect(await screen.findByText(said)).toBeTruthy()
@@ -537,19 +543,111 @@ describe('Add a login — SnapTrade (§11.3)', () => {
   })
 
   it('back from a reconnect of a login it cannot find, says a neutral sentence', async () => {
-    vi.mocked(reconcileSnaptrade).mockResolvedValue({ added: 0, connections: [] })
+    vi.mocked(reconcileSnaptrade).mockResolvedValue({ added: 0, already_linked: null, connections: [] })
     mount({ kind: 'reconnect', connectionId: 99 })
     expect(await screen.findByText('Checked your SnapTrade logins.')).toBeTruthy()
     expect(screen.queryByText('No new logins arrived from SnapTrade')).toBeNull()
   })
 
   it('checks for new logins by hand from the title row’s kebab', async () => {
-    vi.mocked(reconcileSnaptrade).mockResolvedValue({ added: 0, connections: [] })
+    vi.mocked(reconcileSnaptrade).mockResolvedValue({ added: 0, already_linked: null, connections: [] })
     mount()
     const menu = await screen.findByRole('group', { name: 'More actions for Connections' })
     fireEvent.click(within(menu).getByRole('button', { name: 'Check for new logins' }))
     expect(await screen.findByText('No new logins arrived from SnapTrade')).toBeTruthy()
     expect(reconcileSnaptrade).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('Back from SnapTrade’s portal, with its answer in the address (§11.3)', () => {
+  const HELD = login({ id: 4, provider: 'snaptrade', institution_name: 'Example Brokerage' })
+  const AGAIN =
+    'SnapTrade signed in to the Example Brokerage login you already have, so nothing new was added. To add a different Example Brokerage login, sign out of Example Brokerage in this browser first, then add the login again.'
+  const REFUSED = 'SnapTrade came back without signing in: it did not accept the sign-in link (code 1012). Try again.'
+  const address = () => screen.getByTestId('address').textContent
+
+  it('says on the page which login SnapTrade signed in to again, until it is dismissed', async () => {
+    vi.mocked(reconcileSnaptrade).mockResolvedValue({ added: 0, already_linked: 4, connections: [] })
+    vi.mocked(fetchConnections).mockResolvedValue(overview({ connections: [HELD] }))
+    mount({ kind: 'add' }, '/connections?status=SUCCESS&connection_id=conn-1')
+    const note = (await screen.findByText(AGAIN)).closest('.error-banner') as HTMLElement
+    // On the page, not a toast that is gone in seconds; and the portal's own id went with the ask.
+    expect(note).toBeTruthy()
+    expect(reconcileSnaptrade).toHaveBeenCalledWith('conn-1')
+    expect(screen.queryByText('No new logins arrived from SnapTrade')).toBeNull()
+    // Read once and dropped: a reload or Back says nothing twice.
+    expect(address()).toBe('/connections')
+    fireEvent.click(within(note).getByRole('button', { name: 'Dismiss' }))
+    expect(screen.queryByText(AGAIN)).toBeNull()
+  })
+
+  it('says nothing arrived when the login SnapTrade named is not one of the reader’s', async () => {
+    vi.mocked(reconcileSnaptrade).mockResolvedValue({ added: 0, already_linked: 99, connections: [] })
+    vi.mocked(fetchConnections).mockResolvedValue(overview({ connections: [HELD] }))
+    mount({ kind: 'add' }, '/connections?status=SUCCESS&connection_id=conn-1')
+    expect(await screen.findByText('No new logins arrived from SnapTrade')).toBeTruthy()
+    expect(document.querySelector('.error-banner')).toBeNull()
+  })
+
+  it('says what arrived, not a login already held, when the sign-in made a new one', async () => {
+    vi.mocked(reconcileSnaptrade).mockResolvedValue({ added: 1, already_linked: null, connections: [] })
+    mount({ kind: 'add' }, '/connections?status=SUCCESS&connection_id=conn-2')
+    expect(await screen.findByText('1 new login arrived from SnapTrade. Choose what each account fills.')).toBeTruthy()
+    expect(reconcileSnaptrade).toHaveBeenCalledWith('conn-2')
+    expect(document.querySelector('.error-banner')).toBeNull()
+  })
+
+  it.each([
+    ['a trip it remembers', { kind: 'add' } as Returning],
+    ['a trip it no longer remembers', null],
+  ])('says a sign-in the portal ended on an error, and asks SnapTrade nothing (%s)', async (_what, returning) => {
+    mount(returning, '/connections?status=ERROR&status_code=400&error_code=1012')
+    const note = (await screen.findByText(REFUSED)).closest('.error-banner')
+    expect(note).toBeTruthy()
+    expect(reconcileSnaptrade).not.toHaveBeenCalled()
+    expect(address()).toBe('/connections')
+  })
+
+  it('reads the logins after a sign-in that finished, even from a trip it no longer remembers', async () => {
+    vi.mocked(reconcileSnaptrade).mockResolvedValue({ added: 1, already_linked: null, connections: [] })
+    mount(null, '/connections?status=SUCCESS&connection_id=conn-2')
+    expect(await screen.findByText('1 new login arrived from SnapTrade. Choose what each account fills.')).toBeTruthy()
+    expect(reconcileSnaptrade).toHaveBeenCalledTimes(1)
+    expect(reconcileSnaptrade).toHaveBeenCalledWith('conn-2')
+    expect(address()).toBe('/connections')
+  })
+
+  it('back from a reconnect, still says what the login now says', async () => {
+    vi.mocked(reconcileSnaptrade).mockResolvedValue({ added: 0, already_linked: 4, connections: [] })
+    vi.mocked(fetchConnections).mockResolvedValue(overview({ connections: [HELD] }))
+    mount({ kind: 'reconnect', connectionId: 4 }, '/connections?status=SUCCESS&connection_id=conn-1')
+    expect(await screen.findByText('Checked the Example Brokerage login. Reading daily.')).toBeTruthy()
+    expect(document.querySelector('.error-banner')).toBeNull()
+  })
+
+  it('a portal left part-way is asked about as before, and its word leaves the address', async () => {
+    vi.mocked(reconcileSnaptrade).mockResolvedValue({ added: 0, already_linked: null, connections: [] })
+    mount({ kind: 'add' }, '/connections?status=ABANDONED')
+    expect(await screen.findByText('No new logins arrived from SnapTrade')).toBeTruthy()
+    expect(reconcileSnaptrade).toHaveBeenCalledWith(null)
+    expect(address()).toBe('/connections')
+  })
+
+  it('leaves alone an address that is not the portal’s', async () => {
+    mount(null, '/connections?status=other&connection_id=conn-1')
+    await screen.findByRole('button', { name: 'Add a login' })
+    expect(reconcileSnaptrade).not.toHaveBeenCalled()
+    expect(address()).toBe('/connections?status=other&connection_id=conn-1')
+  })
+
+  it('drops what it said when another link starts', async () => {
+    vi.mocked(reconcileSnaptrade).mockResolvedValue({ added: 0, already_linked: null, connections: [] })
+    mount(null, '/connections?status=ERROR&status_code=400&error_code=1012')
+    await screen.findByText(REFUSED)
+    const menu = await screen.findByRole('group', { name: 'More actions for Connections' })
+    fireEvent.click(within(menu).getByRole('button', { name: 'Check for new logins' }))
+    expect(await screen.findByText('No new logins arrived from SnapTrade')).toBeTruthy()
+    expect(screen.queryByText(REFUSED)).toBeNull()
   })
 })
 

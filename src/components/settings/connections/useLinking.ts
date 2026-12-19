@@ -20,7 +20,7 @@ import {
   type PendingSignIn,
 } from './pendingSignIn'
 import { markReturning, snaptradeReturnUrl, type Returning } from './returning'
-import { asSentence, failureWords, statusWords } from './words'
+import { asSentence, failureWords, portalErrorWords, signedInAgainWords, statusWords } from './words'
 
 /** What the Add a login dialog hands over: which of its three choices, and whose login it is. */
 export type LoginChoice = 'bank' | 'investment' | 'snaptrade'
@@ -68,6 +68,11 @@ export function useLinking(
   const [linking, setLinking] = useState<Linking>(null)
   // A script that would not load says so on the page and offers Retry, which runs the same link again.
   const [scriptFailed, setScriptFailed] = useState<(() => void) | null>(null)
+  // What a trip to SnapTrade's portal ended on that the reader has to act on: a sign-in that failed,
+  // or one that ended at a login they already have. Said on the page and kept there until it is
+  // dismissed or the next link starts — a toast is gone in seconds, and the read that comes before
+  // it can take half a minute.
+  const [portalNote, setPortalNote] = useState<string | null>(null)
   const ask = useConfirm()
   const toast = useToast()
 
@@ -92,6 +97,7 @@ export function useLinking(
     if (linking !== null) return
     setLinking(which)
     setScriptFailed(null)
+    setPortalNote(null)
     work()
       .catch((err: unknown) => {
         if (err instanceof PlaidScriptError) setScriptFailed(() => again)
@@ -208,10 +214,12 @@ export function useLinking(
   }
 
   /** "Check for new logins", and the arrival back from SnapTrade's portal: what arrived, in words. Back
-   *  from a reconnect, nothing new is expected: the login that was checked is said as it now stands. */
-  const reconcile = (from: Returning | null = null) => {
+   *  from a reconnect, nothing new is expected: the login that was checked is said as it now stands.
+   *  `named` is the connection the portal named in the return address: when nothing arrived because
+   *  the sign-in ended at a login the reader already has, that is said, with the way round it. */
+  const reconcile = (from: Returning | null = null, named: string | null = null) => {
     run('reconcile', async () => {
-      const { added } = await reconcileSnaptrade()
+      const { added, already_linked: held } = await reconcileSnaptrade(named)
       const fresh = await reload()
       const arrived = `${added} new login${added === 1 ? '' : 's'} arrived from SnapTrade. Choose what each account fills.`
       if (from?.kind === 'reconnect') {
@@ -225,14 +233,26 @@ export function useLinking(
         if (added > 0) toast.success(arrived)
         return
       }
-      if (added === 0) toast.info('No new logins arrived from SnapTrade')
-      else toast.success(arrived)
-    }, () => reconcile(from))
+      if (added > 0) {
+        toast.success(arrived)
+        return
+      }
+      const again = held == null ? undefined : fresh?.connections.find((login) => login.id === held)
+      if (again === undefined) toast.info('No new logins arrived from SnapTrade')
+      else setPortalNote(signedInAgainWords(again.institution_name))
+    }, () => reconcile(from, named))
   }
+
+  /** The portal sent the reader back saying the sign-in failed: nothing was linked, so nothing is
+   *  asked of SnapTrade; why is said on the page. */
+  const portalFailed = (code: string | null) => setPortalNote(portalErrorWords(code))
 
   return {
     linking,
     scriptFailed,
+    portalNote,
+    dismissPortalNote: () => setPortalNote(null),
+    portalFailed,
     addLogin,
     reconnect,
     reconcile,

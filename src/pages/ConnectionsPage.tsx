@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { ArrowDown, CircleAlert, Plus, RefreshCw } from 'lucide-react'
-import { Link } from 'react-router-dom'
+import { Link, useSearchParams } from 'react-router-dom'
 import { describeError } from '../api/client'
 import {
   fetchConnections,
@@ -30,7 +30,7 @@ import PortfolioLinkDialog from '../components/settings/connections/PortfolioLin
 import { keptBy } from '../components/settings/connections/portfolioWords'
 import RecentReads from '../components/settings/connections/RecentReads'
 import RecordingSwitch, { type RecordingSetting } from '../components/settings/connections/RecordingSwitch'
-import { takeReturning } from '../components/settings/connections/returning'
+import { PORTAL_PARAMS, fromPortal, portalAnswer, takeReturning } from '../components/settings/connections/returning'
 import SpendingCard from '../components/settings/connections/spending/SpendingCard'
 import UnlinkDialog from '../components/settings/connections/UnlinkDialog'
 import { useLinking } from '../components/settings/connections/useLinking'
@@ -184,7 +184,8 @@ export default function ConnectionsPage() {
   const reload = () => load().then(() => undefined)
   const latestOverview = useLatest(overview)
   const linking = useLinking(load, () => latestOverview.current?.connections ?? [])
-  const { reconcile } = linking
+  const { reconcile, portalFailed } = linking
+  const [searchParams, setSearchParams] = useSearchParams()
   const pending = usePendingSignIn()
 
   // A held sign-in that clears — saved, or discarded — changes the logins: read them again. The caret,
@@ -212,12 +213,26 @@ export default function ConnectionsPage() {
   // the discarded render and the return was never asked about. The ref outlives StrictMode's second
   // effect run and every later render (`reconcile` is a new function each time), so the flag is taken
   // and the server asked once; a reload finds the flag gone and asks nothing.
+  //
+  // The portal also says how the trip ended, in the address it sends the reader back to. That is read
+  // here too, once, and dropped from the address, so a reload or Back says nothing twice. A sign-in
+  // that failed is said and nothing is asked (nothing was linked). One that finished is asked about
+  // with the connection the portal named, flag or no flag: a sign-in that took longer than the flag
+  // lasts, or came back in another tab, still made its login.
   useEffect(() => {
     if (reconciled.current) return
     reconciled.current = true
     const returning = takeReturning()
-    if (returning !== null) reconcile(returning)
-  }, [reconcile])
+    const answer = portalAnswer(searchParams)
+    if (fromPortal(searchParams)) {
+      const next = new URLSearchParams(searchParams)
+      for (const key of PORTAL_PARAMS) next.delete(key)
+      setSearchParams(next, { replace: true })
+    }
+    if (answer?.status === 'error') portalFailed(answer.code)
+    else if (returning !== null) reconcile(returning, answer?.connection ?? null)
+    else if (answer?.status === 'success') reconcile({ kind: 'add' }, answer.connection)
+  }, [reconcile, portalFailed, searchParams, setSearchParams])
 
   // Returns its promise: the link dialog's own Read balances now waits for it before asking again.
   const readNow = (): Promise<void> => {
@@ -422,6 +437,7 @@ export default function ConnectionsPage() {
                     retry={linking.scriptFailed ?? undefined}
                     retryLabel="Retry opening Plaid"
                   />
+                  <FeedBanner error={linking.portalNote} action={{ label: 'Dismiss', onAction: linking.dismissPortalNote }} />
                   {pending !== null && (
                     <PendingSignInNotice
                       pending={pending}
