@@ -252,3 +252,34 @@ async def test_a_garbage_owner_422s_like_the_list(auth_client, db):
     for bad in ("nobody", "-1", "0"):
         resp = await auth_client.put(f"{ORDER}?owner={bad}", json={"ids": [1]})
         assert resp.status_code == 422, bad
+
+
+async def test_a_linked_accounts_row_is_hidden_and_keeps_its_slot(auth_client, db):
+    """2026-12-18 portfolio positions spec §6.6: a sync row belongs to a brokerage link and
+    lives on Positions. The ledger neither lists it nor takes it in a reorder, and the
+    renumbering leaves it in its slot, as it does a row an owner scope hides."""
+    me, _, sec, acct = await seed_book(db)
+    linked = txn(sec["NVDA"], acct["Mine"], "buy", 20, "3", "30")
+    linked.source = "sync"
+    t1, synced, t2 = await add_rows(
+        db,
+        txn(sec["VOO"], acct["Mine"], "buy", 10, "1", "10"),
+        linked,
+        txn(sec["VOO"], acct["Mine"], "buy", 30, "2", "20"),
+    )
+    assert [t["id"] for t in (await auth_client.get(TRANSACTIONS)).json()] == [t1, t2]
+    scoped = (await auth_client.get(f"{TRANSACTIONS}?owner={me.id}")).json()
+    assert [t["id"] for t in scoped] == [t1, t2]
+
+    with_it = await auth_client.put(ORDER, json={"ids": [t2, synced, t1]})
+    assert with_it.status_code == 409  # not a row the page shows
+    assert with_it.json()["detail"] == STALE
+
+    resp = await auth_client.put(ORDER, json={"ids": [t2, t1]})
+    assert resp.status_code == 200, resp.text
+    assert [t["id"] for t in resp.json()["transactions"]] == [t2, t1]
+    assert await replay_order(db) == [(t2, 10), (synced, 20), (t1, 30)]
+
+    scoped_move = await auth_client.put(f"{ORDER}?owner={me.id}", json={"ids": [t1, t2]})
+    assert scoped_move.status_code == 200, scoped_move.text
+    assert await replay_order(db) == [(t1, 10), (synced, 20), (t2, 30)]

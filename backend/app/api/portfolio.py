@@ -437,13 +437,26 @@ def _validated_txn_fields(
     }
 
 
-def _ledger_query(owner_filter: ColumnElement[bool] | None) -> Select[tuple[PositionTransaction]]:
+# The answer to an edit or a delete of a row a brokerage link keeps (2026-12-18 portfolio
+# positions spec §6.6).
+LINKED_ROW = "This row is kept up to date from a linked account; change it on Positions."
+
+
+def _ledger_query(
+    owner_filter: ColumnElement[bool] | None, *, with_sync: bool = False
+) -> Select[tuple[PositionTransaction]]:
     """The ledger in replay order, (sort_index, id), scoped by `owner_filter` — ONE builder
     for the list GET and the reorder PUT, so "the rows the page shows" and "the rows the
-    reorder must be sent" can never be two different filters."""
+    reorder must be sent" can never be two different filters.
+
+    The rows a brokerage link keeps (source='sync') are left out unless `with_sync`: the ledger
+    is what was typed, and linked holdings live on Positions (2026-12-18 portfolio positions
+    spec §6.6). Only the reorder's renumbering of the whole ledger asks for them."""
     query = select(PositionTransaction).order_by(
         PositionTransaction.sort_index, PositionTransaction.id
     )
+    if not with_sync:
+        query = query.where(PositionTransaction.source != "sync")
     if owner_filter is not None:
         query = query.join(
             PortfolioAccount, PortfolioAccount.id == PositionTransaction.portfolio_account_id
@@ -501,12 +514,10 @@ async def reorder_transactions(
     shadow it."""
     owner_filter = _owner_filter(owner)  # 422 on a garbage owner before anything is read
     await db.execute(order_lock(PositionTransaction))
-    ledger = list((await db.execute(_ledger_query(None))).scalars())
-    visible = (
-        ledger
-        if owner_filter is None
-        else list((await db.execute(_ledger_query(owner_filter))).scalars())
-    )
+    # The whole ledger is renumbered, the rows a link keeps included: they keep their slots
+    # exactly as rows an owner scope hides do (2026-12-18 portfolio positions spec §6.6).
+    ledger = list((await db.execute(_ledger_query(None, with_sync=True))).scalars())
+    visible = list((await db.execute(_ledger_query(owner_filter))).scalars())
     visible_ids = [txn.id for txn in visible]
     check_permutation(visible_ids, body.ids, stale_detail=STALE_TRANSACTIONS)
     if body.ids == visible_ids:
@@ -589,9 +600,14 @@ async def create_transaction(
 
 
 async def _get_transaction(db: AsyncSession, txn_id: int) -> PositionTransaction:
+    """A ledger row the reader may change. A row a brokerage link keeps answers 409 before
+    anything is written: the next read would put it back (2026-12-18 portfolio positions spec
+    §6.6)."""
     txn = await db.get(PositionTransaction, txn_id)
     if txn is None:
         raise HTTPException(status_code=404, detail="transaction not found")
+    if txn.source == "sync":
+        raise HTTPException(status_code=409, detail=LINKED_ROW)
     return txn
 
 

@@ -1,9 +1,10 @@
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 
 from app.models import (
+    ChangeLog,
     DividendPayment,
     LatestPrice,
     Person,
@@ -668,6 +669,66 @@ async def test_list_transactions_filters_and_orders(auth_client, db):
     filtered = await auth_client.get(TRANSACTIONS, params={"security_id": nvda["id"]})
     assert [t["id"] for t in filtered.json()] == [ids[2]]
     assert (await auth_client.get(TRANSACTIONS, params={"security_id": 999})).json() == []
+
+
+LINKED = "This row is kept up to date from a linked account; change it on Positions."
+
+
+async def _sync_row(db, security_id: int, label: str = "Example Taxable") -> PositionTransaction:
+    """A row a brokerage link owns (2026-12-18 portfolio positions spec §4.6)."""
+    row = PositionTransaction(
+        security_id=security_id,
+        portfolio_account=acct(label),
+        type="buy",
+        shares=Decimal("12.000000"),
+        price=Decimal("20.5000"),
+        sort_index=20,
+        source="sync",
+    )
+    db.add(row)
+    await db.commit()
+    return row
+
+
+async def test_the_ledger_lists_no_row_a_link_keeps(auth_client, db):
+    security = await _create_security(auth_client, ticker="ACMT", name="Acme Total Market")
+    typed = (
+        await auth_client.post(TRANSACTIONS, json=_buy(security["id"], account="Example IRA"))
+    ).json()
+    await _sync_row(db, security["id"])
+    assert [t["id"] for t in (await auth_client.get(TRANSACTIONS)).json()] == [typed["id"]]
+    by_security = await auth_client.get(TRANSACTIONS, params={"security_id": security["id"]})
+    assert [t["id"] for t in by_security.json()] == [typed["id"]]
+
+
+async def test_a_row_a_link_keeps_cannot_be_edited_or_deleted_here(auth_client, db):
+    security = await _create_security(auth_client, ticker="ACMT", name="Acme Total Market")
+    row = await _sync_row(db, security["id"])
+    row_id = row.id
+    logged_before = await db.scalar(select(func.count()).select_from(ChangeLog))
+
+    edited = await auth_client.patch(
+        f"{TRANSACTIONS}/{row_id}", json={"shares": "1", "account": "Example Elsewhere"}
+    )
+    assert edited.status_code == 409
+    assert edited.json()["detail"] == LINKED
+    deleted = await auth_client.delete(f"{TRANSACTIONS}/{row_id}")
+    assert deleted.status_code == 409
+    assert deleted.json()["detail"] == LINKED
+
+    stored = (
+        await db.execute(select(PositionTransaction).execution_options(populate_existing=True))
+    ).scalar_one()
+    assert (stored.id, stored.shares, stored.account, stored.source) == (
+        row_id,
+        Decimal("12.000000"),
+        "Example Taxable",
+        "sync",
+    )
+    # Refused before anything was written: no new label, no change-log line.
+    labels = (await db.execute(select(PortfolioAccount.label))).scalars().all()
+    assert labels == ["Example Taxable"]
+    assert await db.scalar(select(func.count()).select_from(ChangeLog)) == logged_before
 
 
 # --- dividends ---
