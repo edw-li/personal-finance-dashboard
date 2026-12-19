@@ -286,10 +286,18 @@ describe('settings.css — Account connections', () => {
   })
 
   it('lays the link dialog’s five tiles in a row, two to a row on a narrow sheet', () => {
+    // The dialog is portaled out of the page, so the form is the container the narrow rule is asked of.
+    expect(declarationsFor(settings, '.connections-link')).toContain('container-type: inline-size;')
     expect(declarationsFor(settings, '.connections-link-tiles')).toContain('grid-template-columns: repeat(5, minmax(0, 1fr));')
     expect(stripComments(settings)).toMatch(
       /@container \(width < 560px\) \{\s*\.connections-link-tiles \{ grid-template-columns: repeat\(2, minmax\(0, 1fr\)\); \}/,
     )
+  })
+
+  it('keeps a figure on one line and lets a narrow sheet scroll the tables sideways', () => {
+    expect(declarationsFor(settings, '.connections-link-table .num')).toContain('white-space: nowrap;')
+    expect(declarationsFor(settings, '.connections-link-changes .connections-link-table')).toContain('min-width: 36rem;')
+    expect(declarationsFor(settings, '.connections-link-funds .connections-link-table')).toContain('min-width: 40rem;')
   })
 
   it('marks a link not ready in the stale amber and dims a preview on its way', () => {

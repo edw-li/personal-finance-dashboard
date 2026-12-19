@@ -959,7 +959,8 @@
    out of the page, so their rules live here. The boxes read from the left; the changes and the funds
    each scroll inside a capped box of their own, so a long account never grows the dialog past its
    foot. A preview still on its way dims what it will replace; its words never change meaning. */
-.connections-link { display: grid; gap: 0.9rem; }
+/* The form is the size container its narrow rules are asked of: the dialog layer is outside the page's. */
+.connections-link { display: grid; gap: 0.9rem; container-type: inline-size; }
 .connections-link .field-input { text-align: left; }
 .connections-link-accounts {
   display: grid;
@@ -1009,6 +1010,8 @@
 .connections-link-table td { vertical-align: top; overflow-wrap: anywhere; }
 /* A figure never breaks inside itself: where the columns do not fit, the box scrolls sideways. */
 .connections-link-table .num { white-space: nowrap; overflow-wrap: normal; }
+.connections-link-changes .connections-link-table { min-width: 36rem; }
+.connections-link-funds .connections-link-table { min-width: 40rem; }
 .connections-link-holding { display: flex; flex-direction: column; gap: 0.1rem; }
 .connections-link-keep { display: flex; align-items: center; gap: 0.35rem; margin-top: 0.3rem; font-size: 0.8rem; }
 .connections-link-same { display: flex; flex-wrap: wrap; align-items: center; gap: 0.4rem; margin: 0; }
