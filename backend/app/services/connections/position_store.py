@@ -329,10 +329,11 @@ def _lines(
     row: tuple[Decimal, Decimal] | None,
     *,
     institution: str,
+    put_back: bool = False,
 ) -> list[tuple[str, str, str | None]]:
     """The change lines one position's outcome is worth (spec §6.3 step 6): (kind, text,
     detail). `row` is the shares and cost its ledger row holds after this read (None = no
-    row)."""
+    row). `put_back` when the reader is putting the position back on the page right now."""
     if outcome.remove:
         if old is None:
             return []
@@ -341,7 +342,10 @@ def _lines(
     lines: list[tuple[str, str, str | None]] = []
     # A row for a position that had none, unless a setting of the reader's (put back on the
     # page, a ticker chosen) is what brings it: their own change is recorded where they made it.
-    if old is None or (old.shares is None and not old.left_off and not old.needs_choice):
+    # A position being put back no longer says it was left off (the setting is already stored
+    # when this runs), so the caller says so.
+    theirs = put_back or (old is not None and (old.left_off or old.needs_choice))
+    if old is None or (old.shares is None and not theirs):
         if row is not None:
             shares, cost = row
             added = f"Added: {_shares_text(shares)} shares at {_per_share(cost / shares)}"
@@ -464,13 +468,16 @@ async def apply_link(
     now: datetime,
     lapse: bool,
     quiet: bool = False,
+    put_back: int | None = None,
 ) -> int:
     """Apply the newest reading of the link's account to its Portfolio accounts (spec §6.3).
     `lapse` only when a successful read is being applied: a figure of the reader's lapses then
     and only then (§5.6). Returns how many change lines were written; 0 when nothing was applied
     (a paused link, or no reading with holdings). `quiet` applies everything the same and
     records no line: a link's save records one line of its own (§7.2 step 5), not one per
-    holding it writes. Never commits."""
+    holding it writes. `put_back` is the id of a position the reader has just put back on the
+    page: its row coming back is theirs, recorded where they made it, not an `added` line.
+    Never commits."""
     if link.status != "active":
         return 0
     reading = await db.scalar(
@@ -564,7 +571,11 @@ async def apply_link(
         figures = rows.get(index)
         shares, cost = (None, None) if figures is None else (figures[0], figures[1])
         said = _lines(
-            outcome, old, None if shares is None else (shares, cost), institution=institution
+            outcome,
+            old,
+            None if shares is None else (shares, cost),
+            institution=institution,
+            put_back=old is not None and put_back is not None and old.id == put_back,
         )
         label = label_of(outcome)
         ticker = outcome.ticker or outcome.symbol

@@ -827,6 +827,21 @@ async def test_shown_as_refusals(auth_client, db):
 async def test_left_off_and_put_back_on_the_page(auth_client, db):
     link, _ = await taxable_setup(db)
     acmt = await position_of(db, link, "ACMT")
+
+    async def read_lines() -> int:
+        return len(
+            (
+                await db.execute(
+                    select(PortfolioLinkChange).where(
+                        PortfolioLinkChange.link_id == link.id, PortfolioLinkChange.kind != "set"
+                    )
+                )
+            )
+            .scalars()
+            .all()
+        )
+
+    before = await read_lines()
     row = await patch(auth_client, acmt.id, {"left_off": True})
     assert (row["left_off"], row["shares"]) == (True, None)
     assert "ACMT" not in await folded(db, TAXABLE)
@@ -840,6 +855,9 @@ async def test_left_off_and_put_back_on_the_page(auth_client, db):
         ("ACMT", "Left off the page", None),
         ("ACMT", "Put back on the page", None),
     ]
+    # The row coming back is the reader's doing, said where they did it: the brokerage added
+    # nothing, so no line says it did.
+    assert await read_lines() == before
 
 
 async def test_a_paused_links_settings_are_stored_and_nothing_is_applied(auth_client, db):

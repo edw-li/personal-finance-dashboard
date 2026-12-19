@@ -629,6 +629,7 @@ async def edit_position(
         else:
             who = "your ESPP lots" if position.cost_source == LOTS else institution
             said.append((f"Following {who} again", "average cost"))
+    put_back = patch.left_off is False and position.left_off
     if patch.left_off is not None and patch.left_off != position.left_off:
         position.left_off = patch.left_off
         said.append(("Left off the page" if patch.left_off else "Put back on the page", None))
@@ -648,7 +649,9 @@ async def edit_position(
     await db.flush()
     # The link's read time is its reading's (the store stamps it), so a settings change does not
     # make an old read look current.
-    await apply_link(db, link, today=today, now=now, lapse=False)
+    await apply_link(
+        db, link, today=today, now=now, lapse=False, put_back=position.id if put_back else None
+    )
     await db.flush()
 
 
