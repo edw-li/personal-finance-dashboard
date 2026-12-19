@@ -317,16 +317,35 @@ def _lines(
             return []
         how = "reports none" if outcome.present else "no longer lists it"
         return [("removed", "No longer held", f"{institution} {how}")]
+    lines: list[tuple[str, str, str | None]] = []
+    # A row for a position that had none, unless a setting of the reader's (put back on the
+    # page, a ticker chosen) is what brings it: their own change is recorded where they made it.
     if old is None or (old.shares is None and not old.left_off and not old.needs_choice):
-        if row is None:
-            return []
-        shares, cost = row
-        average = _per_share(cost / shares)
-        added = f"Added: {_shares_text(shares)} shares at {average}"
-        return [("added", added, f"{institution} reported")]
-    if outcome.held_over is not None:
-        return []
+        if row is not None:
+            shares, cost = row
+            added = f"Added: {_shares_text(shares)} shares at {_per_share(cost / shares)}"
+            lines.append(("added", added, f"{institution} reported"))
+    elif outcome.held_over is None:
+        lines += _moved(outcome, old, institution=institution)
+    following = (
+        "following your ESPP lots again"
+        if outcome.part == ESPP
+        else f"following {institution} again"
+    )
+    for figure in outcome.lapsed:
+        if figure == SHARES:
+            lines.append(("lapsed", "Your share count lapsed", following))
+        elif figure == COST:
+            lines.append(("lapsed", "Your average cost lapsed", following))
+    return lines
 
+
+def _moved(
+    outcome: Outcome, old: PortfolioLinkPosition, *, institution: str
+) -> list[tuple[str, str, str | None]]:
+    """The lines for a position read before: its brokerage count, a reported cost per share
+    that moved by a cent or more, a carried cost that grew or shrank, the lots' cost. A
+    stand-in's count is its plan units, so a quote that moves its shares is not news."""
     lines: list[tuple[str, str, str | None]] = []
     units_moved = (
         old.units is not None
@@ -379,16 +398,6 @@ def _lines(
             lines.append(
                 ("cost", f"Cost basis {_money(was)} → {_money(now)}", "from your ESPP lots")
             )
-    following = (
-        "following your ESPP lots again"
-        if outcome.part == ESPP
-        else f"following {institution} again"
-    )
-    for figure in outcome.lapsed:
-        if figure == SHARES:
-            lines.append(("lapsed", "Your share count lapsed", following))
-        elif figure == COST:
-            lines.append(("lapsed", "Your average cost lapsed", following))
     return lines
 
 
