@@ -9,6 +9,7 @@ import pytest
 from sqlalchemy import select
 
 from app.models import ChangeLog, Person, PortfolioAccount, PositionTransaction, Security
+from tests.exact_undo import undo
 from tests.ordering_helpers import flushed_updates
 
 TRANSACTIONS = "/api/v1/portfolio/transactions"
@@ -32,6 +33,15 @@ async def seed_book(db):
     db.add_all(accounts.values())
     await db.flush()
     return me, sam, {"VOO": voo, "NVDA": nvda}, accounts
+
+
+async def invented(db) -> dict[str, Security]:
+    """Two securities with invented tickers, for the linked-account cases."""
+    acmt = Security(ticker="ACMT", name="Acme Total Market", holding_type="etf")
+    acmx = Security(ticker="ACMX", name="Acme Index", holding_type="etf")
+    db.add_all([acmt, acmx])
+    await db.flush()
+    return {"ACMT": acmt, "ACMX": acmx}
 
 
 def txn(security, account, type_, sort_index, shares="0", price="0", split_factor=None):
@@ -282,4 +292,39 @@ async def test_a_linked_accounts_row_is_hidden_and_keeps_its_slot(auth_client, d
 
     scoped_move = await auth_client.put(f"{ORDER}?owner={me.id}", json={"ids": [t1, t2]})
     assert scoped_move.status_code == 200, scoped_move.text
+    assert await replay_order(db) == [(t1, 10), (synced, 20), (t2, 30)]
+
+
+async def test_a_reorder_does_not_log_a_linked_accounts_row_and_its_undo_leaves_it(auth_client, db):
+    """2026-12-18 portfolio positions spec §6.6: a sync row is renumbered with the ledger but
+    never change-logged, like every other write to it. Undoing the reorder puts the typed rows'
+    numbers back and leaves the link's row as the link has written it since."""
+    _, _, _, acct = await seed_book(db)
+    sec = await invented(db)
+    linked = txn(sec["ACMX"], acct["Mine"], "buy", 15, "3", "30")
+    linked.source = "sync"
+    t1, synced, t2 = await add_rows(
+        db,
+        txn(sec["ACMT"], acct["Mine"], "buy", 10, "1", "10"),
+        linked,
+        txn(sec["ACMT"], acct["Mine"], "buy", 30, "2", "20"),
+    )
+    resp = await auth_client.put(ORDER, json={"ids": [t2, t1]})
+    assert resp.status_code == 200, resp.text
+    assert await replay_order(db) == [(t2, 10), (synced, 20), (t1, 30)]
+    logged = (await db.execute(select(ChangeLog).order_by(ChangeLog.id))).scalars().all()
+    assert sorted(r.pk["id"] for r in logged) == sorted([t1, t2])
+
+    # The link rewrites its row since; then the reorder is undone.
+    row = await db.get(PositionTransaction, synced, populate_existing=True)
+    row.shares, row.price = Decimal("5"), Decimal("31")
+    await db.commit()
+    assert (await undo(auth_client, resp)).status_code == 200
+    row = await db.get(PositionTransaction, synced, populate_existing=True)
+    assert (row.shares, row.price, row.source, row.sort_index) == (
+        Decimal("5"),
+        Decimal("31"),
+        "sync",
+        20,
+    )
     assert await replay_order(db) == [(t1, 10), (synced, 20), (t2, 30)]

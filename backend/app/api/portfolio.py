@@ -540,6 +540,13 @@ async def reorder_transactions(
     )
     changed = position_changes(before, fold_transactions(ledger), tickers)
     for txn, old, _new in renumbered:
+        if txn.source == "sync":
+            # A link's row is renumbered with the ledger but never change-logged, like every
+            # other write to it (positions spec §6.6): an Undo of this batch could otherwise put
+            # a stale image over the row the link has rewritten since, or `sync` back on a row
+            # released since. No unique index holds sort_index, so the typed rows' old numbers
+            # coming back beside it can only tie, and a tie replays by id.
+            continue
         # renumber set sort_index and nothing else, so the row's image with its OLD number is
         # exactly what the row held — no need to image the whole ledger up front.
         batch.record_update(txn, {**row_image(txn), "sort_index": old})

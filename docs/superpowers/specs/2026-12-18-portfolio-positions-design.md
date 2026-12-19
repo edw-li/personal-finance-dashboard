@@ -387,7 +387,10 @@ leaves rows behind under labels its link stopped naming.
 
 - **Ledger API** (`api/portfolio.py`): `GET /portfolio/transactions` and the reorder's visible set leave out
   sync rows (the ledger is what was typed; linked holdings live on Positions). The reorder still renumbers
-  the whole ledger, sync rows keeping their slots as hidden rows do. `PATCH` and `DELETE
+  the whole ledger, sync rows keeping their slots as hidden rows do; a sync row it renumbers is not
+  change-logged, like every other write to it, so an Undo of the reorder puts back only the typed rows'
+  numbers and never writes over what the link has written since (no unique index holds `sort_index`: a
+  number that comes back beside a sync row's can only tie, and a tie replays by id). `PATCH` and `DELETE
   /portfolio/transactions/{id}` on a sync row answer 409: "This row is kept up to date from a linked
   account; change it on Positions."
 - **Importer** (`importer/apply.py`): sheet rows whose account label is named by a link are skipped with one
