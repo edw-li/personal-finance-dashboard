@@ -147,7 +147,9 @@ class FollowPatch(_Patch):
 
 class OwnSharesPatch(_Patch):
     mode: Literal["own"]
-    value: Decimal = Field(gt=0, lt=SHARES_LIMIT)
+    # At least one unit of the six places a share count is kept to: less would be stored as no
+    # shares at all, and the row would vanish.
+    value: Decimal = Field(ge=UNIT, lt=SHARES_LIMIT)
     keep: bool = False
 
 

@@ -787,6 +787,65 @@ async def test_a_carried_cost_is_set_as_of_today_and_refused_when_not_carried(au
     ]
 
 
+async def test_a_carried_cost_set_covers_the_units_of_the_newest_reading_not_an_older_count(
+    auth_client, db
+):
+    """The position's count is the last APPLIED read's; a newer reading (one that failed to
+    apply, or a paused link's) holds more units. The cost set covers what that reading holds:
+    no cost is added for the difference."""
+    link, row = await taxable_setup(db)
+    entries = (
+        await db.scalar(
+            select(BalanceReading).where(
+                BalanceReading.connection_account_id == row.id,
+                BalanceReading.reading_date == TODAY,
+            )
+        )
+    ).holdings
+    grown = [dict(e, units="110") if e["symbol"] == "PLN1" else e for e in entries]
+    await read(db, row, grown, day=TODAY + timedelta(days=1))  # stored, not applied
+    plan = await position_of(db, link, "PLN1")
+    assert plan.units == D("100")
+
+    answered = await patch(auth_client, plan.id, {"cost": {"mode": "carried", "value": "1500"}})
+    assert answered["cost_basis"] == "1500.00"
+    stored = await position_of(db, link, "PLN1")
+    assert (stored.carried_cost, stored.carried_units, stored.units) == (
+        D("1500.00"),
+        D("110"),
+        D("110"),
+    )
+    assert (await folded(db, TAXABLE))["ACMX"][1] == D("1500.00")
+
+
+async def test_a_carried_cost_set_on_a_paused_link_covers_the_reading_applied_next(auth_client, db):
+    link, row = await taxable_setup(db)
+    fresh = await db.get(PortfolioLink, link.id, populate_existing=True)
+    fresh.status, fresh.paused_reason = "paused", "Paused for a review."
+    await db.commit()
+    plan = await position_of(db, link, "PLN1")
+    await patch(auth_client, plan.id, {"cost": {"mode": "carried", "value": "1500"}})
+    stored = await position_of(db, link, "PLN1")
+    assert (stored.carried_cost, stored.carried_units) == (D("1500.00"), None)
+
+    entries = (
+        await db.scalar(
+            select(BalanceReading).where(
+                BalanceReading.connection_account_id == row.id,
+                BalanceReading.reading_date == TODAY,
+            )
+        )
+    ).holdings
+    grown = [dict(e, units="110") if e["symbol"] == "PLN1" else e for e in entries]
+    await read(db, row, grown, day=TODAY + timedelta(days=1))
+    fresh = await db.get(PortfolioLink, link.id, populate_existing=True)
+    fresh.status, fresh.paused_reason = "active", None
+    await db.commit()
+    await apply(db, link, today=TODAY + timedelta(days=1))
+    stored = await position_of(db, link, "PLN1")
+    assert (stored.carried_cost, stored.carried_units) == (D("1500.00"), D("110"))
+
+
 async def test_shown_as_a_stand_in_and_back_to_itself(auth_client, db):
     link, _ = await taxable_setup(db)
     await security(db, "ACMW", price="20.00")
@@ -905,7 +964,19 @@ async def test_a_patch_body_is_checked(auth_client, db):
     await patch(auth_client, acmt.id, {"shares": {"mode": "carried", "value": "1"}}, 422)
     await patch(auth_client, acmt.id, {"cost": {"mode": "own", "value": "-1", "keep": False}}, 422)
     await patch(auth_client, acmt.id, {"colour": "red"}, 422)
+    # Less than one unit of the share precision would be stored as no shares at all.
+    tiny = {"shares": {"mode": "own", "value": "0.0000001", "keep": False}}
+    await patch(auth_client, acmt.id, tiny, 422)
     assert await set_lines(db, link) == []
+
+
+async def test_the_smallest_own_share_count_is_one_unit_of_the_precision(auth_client, db):
+    link, _ = await taxable_setup(db)
+    acmt = await position_of(db, link, "ACMT")
+    one = {"shares": {"mode": "own", "value": "0.000001", "keep": False}}
+    row = await patch(auth_client, acmt.id, one)
+    assert row["shares"] == "0.000001"
+    assert (await folded(db, TAXABLE))["ACMT"][0] == D("0.000001")
 
 
 # --- DELETE --------------------------------------------------------------------------------

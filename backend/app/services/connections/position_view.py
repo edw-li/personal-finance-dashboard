@@ -617,10 +617,12 @@ async def edit_position(
         position.own_cost_keep = patch.cost.keep
         said.append((f"Your average cost: {_per_share(value)}", until(patch.cost.keep)))
     elif isinstance(patch.cost, CarriedCostPatch):
-        # The figure of record, as of now: the units it covers are what the position holds now,
-        # so later reads grow or shrink it from here by the carry rule (§5.5, §5.6).
+        # The figure of record, as of now: it covers the units of the next reading applied (no
+        # count beside it, the carry rule's "as of now", §5.5), not `units`, which is the last
+        # APPLIED read's and can be older than the newest reading (a paused link, a reading that
+        # could not be applied). Later reads grow or shrink it from there (§5.5, §5.6).
         position.carried_cost = _q(patch.cost.value, CENT)
-        position.carried_units = position.units
+        position.carried_units = None
         said.append((f"Cost basis set to {_money(position.carried_cost)}", "as of today"))
     elif patch.cost is not None and position.own_cost is not None:
         position.own_cost, position.own_cost_on, position.own_cost_keep = None, None, False

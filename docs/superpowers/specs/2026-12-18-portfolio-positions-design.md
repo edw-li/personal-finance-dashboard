@@ -381,8 +381,10 @@ a reading today, with `lapse=True`, committing per link.
   as unclassified until the reader classifies it on Securities.
 - A holding shown as itself with no public quote: created manual-priced (`holding_type = 'private'`).
 - After applying, for each position shown as its own symbol with a price: when its security is manual-priced,
-  or has no latest price, or its latest price has source `manual`, the read's price is written as the day's
-  manual price (`price_service.set_manual_price`). A quote the feed has written (`yfinance`) is never
+  or has no latest price, or its latest price has source `manual`, the read's price is written as the manual
+  price of the reading's day (`price_service.set_manual_price`, `as_of = reading_date`: an older reading
+  applied again does not date its price today, and never moves the latest quote backwards). A quote the
+  feed has written (`yfinance`) is never
   touched, and once the feed has one the read stops writing.
 - Securities and prices written here are not change-logged, like the rest of what a read writes.
 
@@ -608,9 +610,12 @@ Not change-logged (the module says so, as `api/connections.py` does): these are 
   "left_off": false }
 ```
 
-Every field optional. `shares.mode`: `follow` or `own` (`value > 0`). `cost.mode`: `follow`; `own` (`value`
+Every field optional. `shares.mode`: `follow` or `own` (`value ≥ 0.000001`, one unit of the six places a
+count is kept to: less would be stored as no shares). `cost.mode`: `follow`; `own` (`value`
 per share, `≥ 0`; refused for a carried cost); `carried` (`value` a dollar total `≥ 0`; refused unless the
-cost is carried). `shown_as: ""` means itself. Sets the figure with today's product day, records a `set`
+cost is carried; stored with no `carried_units`, so it covers the units of the reading applied next — the
+newest one, applied right away unless the link is paused — not the count of the last read applied).
+`shown_as: ""` means itself. Sets the figure with today's product day, records a `set`
 line, and applies the link again from its newest reading (`lapse=False`). 409 `sync_busy` while a read
 runs; 404 for an unknown position; 422 with a sentence otherwise. Answers the position as §8.1's row.
 

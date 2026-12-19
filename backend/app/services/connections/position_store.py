@@ -645,7 +645,10 @@ async def apply_link(
             written += 1
     await db.flush()
 
-    await _write_prices(db, outcomes, rows, securities, latest, today=today)
+    # Dated by the reading, not by the day this runs: an older reading applied again (a setting
+    # changed, a re-review) must not date its price today (set_manual_price never moves the
+    # latest quote backwards).
+    await _write_prices(db, outcomes, rows, securities, latest, on=reading.reading_date)
     # When the brokerage was read, not when this ran: a link saved or a setting changed days
     # after the last read must not make that read look current (Positions says "Last read …").
     link.applied_at = reading.fetched_at
@@ -733,11 +736,12 @@ async def _write_rows(db, link, outcomes, rows, securities, label_of) -> None:
     await db.flush()
 
 
-async def _write_prices(db, outcomes, rows, securities, latest, *, today: date) -> None:
-    """The read's price for each holding with a row shown as its own symbol, where the feed
-    has no quote of its own (spec §6.4): a manual-priced security, one with no latest price, or
-    one whose latest price was written by hand or by a read. A `yfinance` quote is never
-    touched, so once the feed quotes a security the read stops writing it."""
+async def _write_prices(db, outcomes, rows, securities, latest, *, on: date) -> None:
+    """The read's price, as of `on` (the reading's day), for each holding with a row shown as
+    its own symbol, where the feed has no quote of its own (spec §6.4): a manual-priced
+    security, one with no latest price, or one whose latest price was written by hand or by a
+    read. A `yfinance` quote is never touched, so once the feed quotes a security the read
+    stops writing it."""
     done: set[str] = set()
     for index in rows:
         outcome = outcomes[index]
@@ -751,7 +755,7 @@ async def _write_prices(db, outcomes, rows, securities, latest, *, today: date) 
         quote = latest.get(security.id)
         if security.is_manual_priced or quote is None or quote[1] == "manual":
             done.add(ticker)
-            await set_manual_price(db, security, price, as_of=today)
+            await set_manual_price(db, security, price, as_of=on)
 
 
 async def apply_read(db: AsyncSession, connection_id: int, *, today: date, now: datetime) -> None:

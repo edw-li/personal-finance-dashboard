@@ -863,6 +863,15 @@ async def test_a_read_writes_a_price_only_where_the_feed_has_none(db):
     assert sorted(bars) == sorted([(by_hand.id, TODAY), (unquoted.id, TODAY), (private, TODAY)])
 
 
+async def test_a_reads_price_is_dated_by_its_reading_not_the_day_it_is_applied(db):
+    unquoted = await security(db, "ACMU")
+    two_days_ago = TODAY - timedelta(days=2)
+    link, _ = await linked(db, [held("ACMU", "1", "7.00", "5")], day=two_days_ago)
+    await apply(db, link)  # applied today: a setting changed, a link saved
+    bars = (await db.execute(select(PriceHistory.security_id, PriceHistory.price_date))).all()
+    assert bars == [(unquoted.id, two_days_ago)]
+
+
 async def test_a_price_too_large_for_a_row_leaves_the_position_without_one(db):
     link, _ = await linked(db, [held("ACMT", "0.000001", "10.00", "100000000000")])
     await apply(db, link)
