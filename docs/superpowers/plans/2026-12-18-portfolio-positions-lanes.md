@@ -67,7 +67,7 @@ review, the merge to `main` and the deploy.
 Run from `<worktree>/backend` with the main checkout's interpreter:
 
 ```bash
-PY=/c/Users/edyli/personal-finance-dashboard/backend/.venv/Scripts/python.exe
+PY=<main checkout>/backend/.venv/Scripts/python.exe
 FINANCE_TEST_DB=<your test database> $PY -m pytest tests/<your files> -q -p no:cacheprovider
 $PY -m ruff check app tests && $PY -m ruff format --check app tests
 ```
