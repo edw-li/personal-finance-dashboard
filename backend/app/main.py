@@ -33,6 +33,7 @@ from app.api import (
     overview,
     paycheck,
     portfolio,
+    positions,
     prefs,
     prices,
     projection,
@@ -156,6 +157,7 @@ app.include_router(spending.router, prefix="/api/v1")
 app.include_router(month_review.router, prefix="/api/v1")
 app.include_router(metrics.router, prefix="/api/v1")
 app.include_router(portfolio.router, prefix="/api/v1")
+app.include_router(positions.router, prefix="/api/v1")
 app.include_router(prices.router, prefix="/api/v1")
 app.include_router(taxes.router, prefix="/api/v1")
 app.include_router(espp.router, prefix="/api/v1")
