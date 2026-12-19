@@ -49,12 +49,15 @@ from app.models import (
     SpendingCategory,
     User,
 )
+from app.schemas.connections import PortfolioLinkIn
 from app.security import hash_password
 from app.services import clock
+from app.services.connections.position_link import save_link
 from app.services.portfolio_calc import fold_transactions
 from app.tax_keys import DERIVED_KEYS, STATUS_FIGURE_KEYS
 from tests import connections_factories as cf
 from tests.portfolio_factories import acct
+from tests.test_position_store import held, read
 from tests.workbook_builder import (
     build_workbook,
     default_net_worth_rows,
@@ -481,6 +484,58 @@ async def test_a_linked_accounts_sheet_rows_and_import_rows_are_left_alone(db):
     assert (
         await db.execute(select(Security).where(Security.name == "Unlisted Fund"))
     ).first() is None
+
+
+async def test_a_sheet_row_can_take_a_key_a_linked_accounts_rows_held(db):
+    """2026-12-18 portfolio positions spec §6.6: a link's save makes every row it leaves in its
+    account a typed row with no workbook key, so a later import whose sheet row lands on that
+    key (here a fully sold position the link never touches) inserts it."""
+    header = default_positions_rows()[0]
+    taxable = [
+        header,
+        ["Example Taxable", "Buy", "Acme ETF", 4.0, 50.0, None, None, 0, 0, 0, 0, 0],
+        ["Example Taxable", "Sell", "Acme ETF", 4.0, 60.0, None, None, 0, 0, 0, 0, 0],
+    ]
+    wb = sheets(positions=taxable)
+    report = SheetReport()
+    by_name = await apply_reference_data(db, parse_reference_data(wb["ReferenceData"]), report)
+    await apply_positions(db, parse_positions(wb["Positions"]), by_name, report)
+    await db.commit()
+    keys = (await db.execute(select(PositionTransaction.import_key))).scalars().all()
+    assert sorted(keys) == [20, 30]
+
+    login = await cf.login(db, "login-1", provider="snaptrade", institution="Example Brokerage")
+    row = await cf.external(db, login, "acct-1", kind="investment", name="Individual")
+    await db.commit()
+    await read(db, row, [held("ACMX", "2", "10.00", "9")])
+    await save_link(
+        db,
+        row.id,
+        PortfolioLinkIn(account="Example Taxable"),
+        today=date(2027, 1, 14),
+        now=datetime(2027, 1, 14, 22, 0),
+    )
+    await db.commit()
+
+    ira = [header, ["Example IRA", "Buy", "Acme ETF", 2.0, 40.0, None, None, 0, 0, 0, 0, 0]]
+    wb2 = sheets(positions=ira)
+    report2 = SheetReport()
+    by_name2 = await apply_reference_data(db, parse_reference_data(wb2["ReferenceData"]), report2)
+    await apply_positions(db, parse_positions(wb2["Positions"]), by_name2, report2)
+    await db.commit()
+    stored = (
+        await db.execute(
+            select(PositionTransaction)
+            .order_by(PositionTransaction.id)
+            .execution_options(populate_existing=True)
+        )
+    ).scalars()
+    assert sorted((t.account, t.type, t.source, t.import_key) for t in stored) == [
+        ("Example IRA", "buy", "import", 20),
+        ("Example Taxable", "buy", "sync", None),
+        ("Example Taxable", "buy", "ui", None),
+        ("Example Taxable", "sell", "ui", None),
+    ]
 
 
 # ── sheet rows shift; trades keep their rows (2026-09-23 reorder spec §3.4, amended) ────────

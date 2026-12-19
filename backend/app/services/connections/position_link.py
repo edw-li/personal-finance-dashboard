@@ -972,7 +972,10 @@ async def save_link(
     await db.flush()
 
     # The typed rows the link takes over, and those no longer held that are not kept, are
-    # kept in `before` and deleted; a kept row stays as a typed row.
+    # kept in `before` and deleted. Every other row of the link's accounts that is not its own
+    # (a kept position, one sold out that the plan never touches) stays as a typed row of the
+    # reader's with no workbook key: the importer no longer owns rows of a linked account, and
+    # a key left on one would collide with the sheet row that takes it next (§6.6).
     tickers = dict((await db.execute(select(Security.id, Security.ticker))).tuples().all())
     txns = list(
         (
@@ -991,15 +994,16 @@ async def save_link(
     before = list(link.before or [])
     for txn in txns:
         group = (txn.account, txn.security_id)
-        if group in plan.kept:
-            if txn.source != "ui":
-                txn.source = "ui"
-            continue
-        if txn.source == "sync":
+        if txn.source == "sync" and group not in plan.kept:
             continue  # the link's own row: the application rewrites or deletes it
-        if group in plan.claimed or group in plan.removed:
+        if group not in plan.kept and (group in plan.claimed or group in plan.removed):
             before.append(_before_entry(txn, tickers[txn.security_id]))
             await db.delete(txn)
+            continue
+        if txn.source != "ui":
+            txn.source = "ui"
+        if txn.import_key is not None:
+            txn.import_key = None
     if before != (link.before or []):
         link.before = before
     await db.flush()

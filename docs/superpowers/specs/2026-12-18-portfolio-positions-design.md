@@ -389,7 +389,11 @@ leaves rows behind under labels its link stopped naming.
   /portfolio/transactions/{id}` on a sync row answer 409: "This row is kept up to date from a linked
   account; change it on Positions."
 - **Importer** (`importer/apply.py`): sheet rows whose account label is named by a link are skipped with one
-  warning per label, and `source = 'import'` rows in such an account are neither matched nor deleted.
+  warning per label, and `source = 'import'` rows in such an account are neither matched nor deleted. A
+  link's save leaves none there to begin with: every row of its accounts that is not its own and that it
+  does not delete (a kept position, a position sold out that the plan never touches) becomes
+  `source = 'ui'` with `import_key = NULL` (§7.2 step 2), so no sheet row that later lands on its old key
+  collides with it (`ux_position_txn_import_key`).
 - **Dividend ingest** (`dividend_ingest.py`): a position that is a stand-in (its row's security is not the
   brokerage's symbol) gets no automatic dividend rows: the fund it stands in for pays none into the plan.
 - **Restore** (`lifecycle/restore.py`): after the inserts, every link is paused ("The books were restored
@@ -488,8 +492,9 @@ In one transaction:
 1. The plan of §7.1. Portfolio accounts are resolved or created (`resolve_portfolio_account`).
 2. In the link's accounts, the typed rows of every ticker the link will write, and of every position no
    longer held that is not kept, are deleted. Each is first appended to `portfolio_links.before` as
-   `{ticker, account, type, txn_date, shares, price, fees, split_factor, notes, source}`. A kept row that
-   was `source = 'import'` becomes `'ui'`.
+   `{ticker, account, type, txn_date, shares, price, fees, split_factor, notes, source}`. Every other row
+   of the link's accounts that is not its own (a kept position, one sold out that the plan never touches)
+   becomes `source = 'ui'` with no `import_key` (§6.6).
 3. The link is stored (`status = 'active'`, no reason), the chosen settings and carried costs stored on its
    positions (and the shares and cost of a typed position taken over as it stands, §7.1), and
    `apply_link(lapse=False)` writes the rows. Every ticker the link writes whose typed rows step 2 deleted

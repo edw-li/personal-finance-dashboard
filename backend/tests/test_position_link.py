@@ -335,6 +335,30 @@ async def test_kept_positions_stay_as_typed_rows_and_an_imported_one_becomes_typ
     assert [entry["ticker"] for entry in (await link_row(db, row)).before] == ["ACMT", "ACMZ"]
 
 
+async def test_no_row_left_in_a_linked_account_keeps_a_workbook_key(db):
+    row = await plain_setup(db)
+    # A position sold out, which the plan never touches, and one kept: both imported.
+    await security(db, "ACMW", price="12.00")
+    await typed(db, TAXABLE, "ACMW", "3", "10", sort_index=50, source="import")
+    await typed(db, TAXABLE, "ACMW", "3", "12", type="sell", sort_index=60, source="import")
+    acmy = await db.scalar(select(Security.id).where(Security.ticker == "ACMY"))
+    await save(db, row, keep=[{"account": TAXABLE, "security_id": acmy}])
+    left = (
+        await db.execute(
+            select(PositionTransaction.source, PositionTransaction.import_key, Security.ticker)
+            .join(Security, Security.id == PositionTransaction.security_id)
+            .where(PositionTransaction.source != "sync")
+            .execution_options(populate_existing=True)
+        )
+    ).all()
+    assert sorted(left) == [
+        ("ui", None, "ACMW"),
+        ("ui", None, "ACMW"),
+        ("ui", None, "ACMY"),
+        ("ui", None, "ACMY"),
+    ]
+
+
 async def test_a_preview_writes_nothing(db, forbid_writes):
     row = await plain_setup(db)
     before = await count(db, PositionTransaction)
