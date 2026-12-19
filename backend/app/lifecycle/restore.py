@@ -46,6 +46,7 @@ from app.services.connections.books import (
     spending_reference_names,
 )
 from app.services.connections.keys import LAST_SYNC_KEY, SYNC_RUNS_KEY
+from app.services.connections.position_guards import RESTORED, pause_links, release_orphans
 from app.services.price_service import LAST_REFRESH_KEY, REFRESH_RUNS_KEY
 from app.services.snapshot import (
     EXPORTED_TABLES,
@@ -568,6 +569,12 @@ async def apply_restore(
     await relink_after_restore(db, linked_names)
     await relink_people_after_restore(db, login_people)
     await relink_spending_after_restore(db, spending_names)
+    # The portfolio links (2026-12-18 portfolio positions spec §6.6) name accounts by label and
+    # outlive the truncate too, but the restored ledger is not what they last wrote: each one
+    # waits for its preview to be confirmed again, and a sync row no link names becomes a typed
+    # row the reader can edit.
+    await pause_links(db, RESTORED)
+    await release_orphans(db)
     # (6) This server's rows come back.
     if preserved_rows:
         await db.execute(

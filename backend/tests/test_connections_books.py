@@ -26,6 +26,11 @@ from app.models import (
     ConnectionAccount,
     ConnectionSplitMember,
     Person,
+    PortfolioAccount,
+    PortfolioLink,
+    PortfolioLinkChange,
+    PositionTransaction,
+    Security,
     SyncMonth,
 )
 from app.services.connections.books import (
@@ -36,6 +41,7 @@ from app.services.connections.books import (
     relink_people_after_restore,
 )
 from app.services.connections.keys import AUTO_RECORD_KEY, LAST_SYNC_KEY, SYNC_RUNS_KEY
+from app.services.connections.position_guards import RESTORED
 from app.services.snapshot import build_snapshot_zip
 
 ACCOUNTS = (  # (id, name): the ids the create order gives them
@@ -521,3 +527,92 @@ async def test_a_restore_clears_a_logins_person_whose_name_is_gone(db, seeded_us
     await _restore(db, _edited(snap.payload, rename), user_id)
     assert await _whose(db, logins["alex"]) == 1
     assert await _whose(db, logins["sam"]) is None
+
+
+# ── portfolio links (2026-12-18 portfolio positions spec §6.6) ─────────────────────────────
+
+
+async def _linked_book(db, seeded_user) -> tuple[int, int, bytes]:
+    """An active link keeping "Example Taxable", a paused one keeping "Example IRA", and two
+    sync rows: one in the linked account, one in an account no link names any more. Returns
+    the two links' ids and an export of the book."""
+    login = Connection(
+        provider="snaptrade",
+        environment="production",
+        external_id="login-1",
+        institution_name="Example Brokerage",
+    )
+    db.add(login)
+    await db.flush()
+    taxable = await _external(db, login, "tax", kind="investment")
+    ira = await _external(db, login, "ira", kind="investment")
+    active = PortfolioLink(connection_account_id=taxable.id, account="Example Taxable")
+    paused = PortfolioLink(
+        connection_account_id=ira.id,
+        account="Example IRA",
+        status="paused",
+        paused_reason="Paused earlier.",
+    )
+    security = Security(ticker="ACMT", name="Acme Total Market", holding_type="etf")
+    db.add_all([active, paused, security])
+    await db.flush()
+    for index, label in enumerate(("Example Taxable", "Example Gone"), start=1):
+        db.add(
+            PositionTransaction(
+                security_id=security.id,
+                portfolio_account=PortfolioAccount(label=label),
+                type="buy",
+                shares=Decimal("12"),
+                price=Decimal("20.5"),
+                sort_index=index * 10,
+                source="sync",
+            )
+        )
+    await db.commit()
+    snap = await build_snapshot_zip(db)
+    return active.id, paused.id, snap.payload
+
+
+async def test_a_restore_pauses_every_link_and_releases_the_rows_no_link_names(db, seeded_user):
+    user_id = seeded_user.id
+    active_id, paused_id, payload = await _linked_book(db, seeded_user)
+
+    await _restore(db, payload, user_id)
+    links = {
+        link.id: (link.status, link.paused_reason)
+        for link in (
+            await db.execute(select(PortfolioLink).execution_options(populate_existing=True))
+        ).scalars()
+    }
+    assert links == {
+        active_id: ("paused", RESTORED),
+        paused_id: ("paused", "Paused earlier."),  # already paused: its reason stands
+    }
+    lines = (await db.execute(select(PortfolioLinkChange))).scalars().all()
+    assert [(line.link_id, line.kind, line.text) for line in lines] == [
+        (active_id, "paused", RESTORED)
+    ]
+    rows = await db.execute(
+        select(PortfolioAccount.label, PositionTransaction.source)
+        .join(PortfolioAccount, PortfolioAccount.id == PositionTransaction.portfolio_account_id)
+        .order_by(PortfolioAccount.label)
+        .execution_options(populate_existing=True)
+    )
+    # The linked account's row is still the (paused) link's; the other became a typed row.
+    assert [tuple(row) for row in rows] == [("Example Gone", "ui"), ("Example Taxable", "sync")]
+
+
+async def test_a_failed_restore_pauses_no_link(db, seeded_user, monkeypatch):
+    user_id = seeded_user.id
+    active_id, _, payload = await _linked_book(db, seeded_user)
+
+    def explode(*args, **kwargs):
+        raise RuntimeError("disk on fire")
+
+    monkeypatch.setattr("app.lifecycle.restore.LifecycleRun", explode)
+    with pytest.raises(RuntimeError, match="disk on fire"):
+        await _restore(db, payload, user_id)
+    await db.rollback()  # what the router does
+    link = await db.get(PortfolioLink, active_id, populate_existing=True)
+    assert (link.status, link.paused_reason) == ("active", None)
+    assert (await db.execute(select(PortfolioLinkChange))).first() is None
