@@ -284,8 +284,50 @@ export const TRACKING_CARDS: GuideCard[] = [
         watch: [
           'A new account label creates a portfolio account owned by the primary person — re-tag it under Settings.',
           'The money-weighted return column stays blank for a holding whose rows carry no dates.',
+          'An account kept up to date from a brokerage has no rows here: its holdings are on **Positions**.',
         ],
         keywords: ['buy', 'sell', 'split', 'transaction', 'adjust holdings', 'shares'],
+      },
+      {
+        id: 'portfolio-keep-up-to-date',
+        title: 'Keep a brokerage account’s holdings up to date',
+        where: 'Connections → Portfolio',
+        steps: [
+          'In the **Portfolio** column on Connections, pick the Portfolio account a brokerage account keeps, or **New Portfolio account…**.',
+          'The preview shows what changes today. Tick **Keep as a typed row** for a holding no longer held that you want to keep.',
+          'Press **Keep <account> up to date**. After that each daily read applies on its own; nothing asks again.',
+          'Each read sets the shares and the average cost the brokerage reports; with no cost reported, a cost is carried in dollars.',
+          'Read the result under Portfolio → Manage → **Positions**; **Review** on Connections reopens the preview.',
+          'To stop, pick **Not on Portfolio**, then **Keep the rows as typed rows** or **Put back the rows from before the link**.',
+        ],
+        to: '/connections',
+        watch: [
+          'The link replaces typed rows of the same tickers in that account; putting back the rows from before the link restores them.',
+          'A fund with no public quote is shown as a public fund it tracks, a stand-in: choose it under **Shown as**.',
+          'A carried cost starts from what you had typed and adds each contribution at the day’s price: an estimate you can correct.',
+          'An awards account can keep two: **ESPP shares and award shares in two accounts**. ESPP shares cost what your ESPP lots paid; award shares the close on the day each vests, or **No cost**.',
+          'After a restore from a snapshot every link is paused: press **Review** and save it to start it again.',
+        ],
+        keywords: ['brokerage', 'link portfolio', 'sync holdings', 'automatic positions', 'stand-in', 'cost basis', 'unlink'],
+      },
+      {
+        id: 'portfolio-own-figure',
+        title: 'Set a figure of your own',
+        where: 'Portfolio → Manage → Positions',
+        steps: [
+          'Press **Edit** on a linked line, then **Use my own figure** for its shares or its average cost.',
+          'It is yours until the 1st of next month: the first read on or after it follows the brokerage again.',
+          'Tick **Keep it after** that date to keep it; **follow again**, under the figure on the line, drops it now.',
+          'A cost carried in dollars has nothing to follow: **Set the cost as of today** takes a dollar total that never lapses.',
+          '**Leave it off the page**, in the line’s menu, hides a holding; **Put it back on the page** returns it.',
+          'A holding the brokerage no longer lists stays, marked since when; **Remove** takes it off at once.',
+        ],
+        to: '/portfolio?section=manage&tab=positions',
+        watch: [
+          'Otherwise such a holding goes on its own once a later day’s read, adding up to the balance, still leaves it out.',
+          'A typed line backed by one undated buy is edited here; one with dated trades opens **Transactions**.',
+        ],
+        keywords: ['override', 'own figure', 'share count', 'average cost', 'leave off', 'follow again', 'positions'],
       },
       {
         id: 'portfolio-security',
@@ -303,18 +345,6 @@ export const TRACKING_CARDS: GuideCard[] = [
         keywords: ['ticker', 'new security', 'fund', 'deactivate'],
       },
       {
-        id: 'portfolio-manual-price',
-        title: 'Set a price by hand',
-        where: 'Portfolio → Manage → Securities',
-        steps: [
-          'Open a manual-priced row’s ⋯ menu and press **Set price**, then type the **Price** and press **Save price**.',
-          'Refreshes never touch a manual-priced security, so the figure holds until you change it.',
-          'Editing such a security also offers **Annual dividend**; on auto-priced ones a refresh owns that field.',
-        ],
-        to: '/portfolio?section=manage&tab=securities',
-        keywords: ['manual price', 'private asset', 'nav'],
-      },
-      {
         id: 'portfolio-dividend',
         title: 'Log a dividend',
         where: 'Portfolio → Income → Dividend ledger',
@@ -327,18 +357,6 @@ export const TRACKING_CARDS: GuideCard[] = [
         to: '/portfolio?section=income&tab=dividends',
         watch: ['Deleting a row badged auto cannot be undone — the next refresh writes it back.'],
         keywords: ['dividend', 'income', 'payment'],
-      },
-      {
-        id: 'portfolio-holding-detail',
-        title: 'Inspect one holding',
-        where: 'Portfolio → Holdings',
-        steps: [
-          'Click a holding’s row in the table.',
-          'A large dialog opens with that holding’s price history, transactions and income.',
-          'Press Escape or the dialog’s × to close it.',
-        ],
-        to: '/portfolio?section=holdings',
-        keywords: ['holding detail', 'position'],
       },
       {
         id: 'portfolio-classify',
@@ -370,6 +388,30 @@ export const TRACKING_CARDS: GuideCard[] = [
       },
     ],
     more: [
+      {
+        id: 'portfolio-holding-detail',
+        title: 'Inspect one holding',
+        where: 'Portfolio → Holdings',
+        steps: [
+          'Click a holding’s row in the table.',
+          'A large dialog opens with that holding’s price history, transactions and income.',
+          'Press Escape or the dialog’s × to close it.',
+        ],
+        to: '/portfolio?section=holdings',
+        keywords: ['holding detail', 'position'],
+      },
+      {
+        id: 'portfolio-manual-price',
+        title: 'Set a price by hand',
+        where: 'Portfolio → Manage → Securities',
+        steps: [
+          'Open a manual-priced row’s ⋯ menu and press **Set price**, then type the **Price** and press **Save price**.',
+          'Refreshes never touch a manual-priced security, so the figure holds until you change it.',
+          'Editing such a security also offers **Annual dividend**; on auto-priced ones a refresh owns that field.',
+        ],
+        to: '/portfolio?section=manage&tab=securities',
+        keywords: ['manual price', 'private asset', 'nav'],
+      },
       {
         id: 'portfolio-deactivate',
         title: 'Retire a ticker that keeps failing',

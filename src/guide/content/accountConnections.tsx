@@ -3,7 +3,8 @@ import type { GuideCard } from '../types'
 
 // Page card: Connections (2026-12-17 account connections spec §11.7) — what it does, how to add a
 // login, what the Monthly update's marks mean and what stays typed; since spending from
-// transactions (2026-12-17 spec §13.3), the Spending card and the second recording switch. Read off the page itself
+// transactions (2026-12-17 spec §13.3), the Spending card and the second recording switch; since portfolio
+// positions (2026-12-18 spec §11), the Portfolio column, whose task lives on the Portfolio card. Read off the page itself
 // (src/pages/ConnectionsPage.tsx and components/settings/connections/): every **label** is its
 // on-screen text. It sits in the Pages chapter between Calendar and Settings, the sidebar's order.
 
@@ -14,9 +15,9 @@ export const CONNECTIONS_PAGE_CARD: GuideCard = {
   id: 'page-connections',
   title: 'Connections',
   purpose:
-    'Links the dashboard to your banks and brokerages, so each month’s balances and spending arrive filled in for you to review instead of typed.',
+    'Links the dashboard to your banks and brokerages, so each month’s balances and spending arrive filled in for you to review instead of typed, and Portfolio’s holdings stay up to date.',
   to: TO,
-  keywords: ['plaid', 'snaptrade', 'link bank', 'bank sync', 'automatic balances', 'account connections', 'linked accounts'],
+  keywords: ['plaid', 'snaptrade', 'link bank', 'bank sync', 'automatic balances', 'account connections', 'linked accounts', 'portfolio holdings'],
   tasks: [
     {
       id: 'connections-attention',
@@ -136,6 +137,7 @@ export const CONNECTIONS_PAGE_CARD: GuideCard = {
   watch: [
     'The dashboard never sees a bank password: you type it into Plaid’s or SnapTrade’s own page.',
     'Each balance on the page is the provider’s, as read; none is worked out in the browser.',
+    'The **Portfolio** column, beside what each account fills, is separate: it keeps a Portfolio account’s holdings up to date.',
   ],
   body: (
     <>
@@ -157,6 +159,13 @@ export const CONNECTIONS_PAGE_CARD: GuideCard = {
         reports, and another row with the rest of the account, so the two add up to the total. Tick the box to take
         what is borrowed on margin out of the holding’s row. Pick it from what the account fills on its login’s
         row; the holdings are read with the daily balances.
+      </p>
+      <p className="guide-body">
+        The Portfolio column is separate from what an account fills. In it a brokerage account keeps a
+        Portfolio account’s holdings up to date: after a preview you confirm once, every daily read sets each
+        holding’s shares and the average cost the brokerage reports. See{' '}
+        <Link to="/guide?section=pages#portfolio-keep-up-to-date">keeping a brokerage account’s holdings up to
+        date</Link> on the Portfolio card.
       </p>
       <p className="guide-body">
         In the Monthly update, a quiet mark beside an account says where its value came from: read from a linked
@@ -181,5 +190,5 @@ export const CONNECTIONS_PAGE_CARD: GuideCard = {
     </>
   ),
   searchText:
-    'Read from a linked account Estimated By rule marks Monthly update stays typed Plaid SnapTrade lifetime logins reconnect needs attention transactions spending categories rules take-home the 5th',
+    'Read from a linked account Estimated By rule marks Monthly update stays typed Plaid SnapTrade lifetime logins reconnect needs attention transactions spending categories rules take-home the 5th Portfolio column holdings positions',
 }

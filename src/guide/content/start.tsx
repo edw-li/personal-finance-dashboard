@@ -209,6 +209,7 @@ export const START_CARDS: GuideCard[] = [
         where: 'Portfolio → Manage',
         steps: [
           'Add the securities the import did not carry (tick manual pricing for a private asset) and their dated transactions.',
+          'A brokerage account linked on Connections can keep its holdings up to date instead, from its **Portfolio** column.',
           'Then **Allocation** for classifications and targets.',
         ],
         to: '/portfolio?section=manage',
