@@ -127,6 +127,10 @@ const MUTATION_FAMILIES: [prefix: string | RegExp, families: string[]][] = [
   ['/month-review', ['net-worth', 'spending', 'overview', 'projection', 'shell', 'credit-cards']],
   ['/spending', ['spending', 'overview', 'projection', 'shell', 'credit-cards']],
   ['/net-worth', ['net-worth', 'overview', 'projection', 'shell', 'spending', 'credit-cards']],
+  // A position's settings (2026-12-18 portfolio positions spec §8) move what /portfolio moves and
+  // what the Connections page says needs the reader (a holding that needs a choice). Before
+  // '/portfolio': the first prefix that matches wins.
+  ['/portfolio/positions', ['portfolio', 'overview', 'calendar', 'espp', 'comp', 'connections']],
   ['/portfolio', ['portfolio', 'overview', 'calendar', 'espp', 'comp']],
   ['/prices', ['portfolio', 'overview', 'calendar', 'espp', 'comp']],
   ['/calendar', ['calendar', 'overview']],
