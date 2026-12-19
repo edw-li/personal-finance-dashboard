@@ -69,11 +69,13 @@ from app.services.connections.position_rules import (
     Outcome,
     Remembered,
     added_cost,
+    switch_cost,
     was_reported,
     work_out,
 )
 from app.services.connections.position_store import (
     apply_link,
+    last_row,
     prices_known,
     read_context,
     record_change,
@@ -398,17 +400,21 @@ def _status(
         return "left_off"
     if outcome.needs_choice:
         return "needs_choice"
-    if after is None or (outcome.held_over == UNVALUED and not taken_over):
+    # A stand-in with no price to value it by is left as it is, and says so, unless the link
+    # is taking a typed position over as it stands (then it is `same`). What moves in its row
+    # all the same (a cost the reader types for it in the review) is said as for any other.
+    unvalued = outcome.held_over == UNVALUED and not taken_over
+    if after is None:
         return "unvalued"
     if not _held(before):
-        return "added"
+        return "unvalued" if unvalued else "added"
     assert before is not None
     shares, cost = after
     if abs(_units(before.shares) - shares) > UNIT:
         return "shares"
     if abs(_cents(before.cost_basis) - cost) >= CENT:
         return "cost"
-    return "same"
+    return "unvalued" if unvalued else "same"
 
 
 async def plan_link(
@@ -438,7 +444,11 @@ async def plan_link(
         return _not_ready(row, link)
     symbols = {held.symbol for held in holdings}
     employer = await read_employer_ticker(db)
-    if rest is not None:
+    if rest is not None and link is None:
+        # Asked of a new link only. One that already keeps two accounts must stay reviewable
+        # after the employer's stock is sold or the ESPP ticker cleared (it cannot be made a
+        # link of one account in place, §7.3): its reads go on without either, and so does
+        # its review, with nothing left to divide.
         if employer is None:
             raise Refused(NO_EMPLOYER)
         if employer not in symbols:
@@ -544,11 +554,14 @@ async def plan_link(
             if outcome.cost_source != CARRIED:
                 raise Refused(NOT_CARRIED.format(symbol=outcome.symbol))
             # The reader's figure is the cost of record: no cost the brokerage reported at the
-            # last read is carried on instead of it (position_rules.was_reported).
+            # last read is carried on instead of it (position_rules.was_reported). It covers
+            # the units of this reading; for a holding this reading cannot count or value, the
+            # units remembered are an older count, so it has none beside it: "as of" the read
+            # that next counts it (§5.5), and its row's cost at once.
             remembered[key] = replace(
                 remembered.get(key) or Remembered(part=key[0], symbol=key[1]),
                 carried_cost=_cents(entry.cost),
-                carried_units=outcome.units,
+                carried_units=None if outcome.held_over is not None else outcome.units,
                 reported_cost=None,
             )
             given.add(key)
@@ -586,23 +599,18 @@ async def plan_link(
         it, else (no cost it can be written at) what the link remembers; None for no row."""
         if not wants_row(outcome):
             return None
-        figures = row_of(outcome)
-        if figures is not None:
-            return figures[0], figures[1]
-        mem = remembered.get((outcome.part, outcome.symbol))
-        if mem is not None and mem.shares is not None and mem.cost is not None:
-            return mem.shares, mem.cost
-        return None
+        figures = row_of(outcome) or last_row(remembered.get((outcome.part, outcome.symbol)))
+        return None if figures is None else (figures[0], figures[1])
 
     outcomes = work_out(holdings, list(remembered.values()), context)
 
     # A holding no row can be worked out for at this reading, with a typed position under its
     # ticker, takes that position over as it stands (§7.1): its typed rows go to `before`, so
     # the link's row must hold what they held until a read can value it. Where its cost is
-    # carried in dollars, the typed cost is the figure carried on from here (a cost the reader
-    # typed for it in this review, before that): the first read that can value the holding
-    # grows or shrinks it by the carry rule, and never replaces it with what the units are
-    # worth that day.
+    # carried in dollars, the typed cost is the figure carried on from here: the first read
+    # that can value the holding grows or shrinks it by the carry rule, and never replaces it
+    # with what the units are worth that day. A cost the reader typed for it in this review is
+    # carried instead, and is its row's cost at once (position_rules._held_over).
     taken_over: set[tuple[str, str]] = set()
     typed_cost: dict[tuple[str, str], Decimal] = {}
     for outcome in outcomes:
@@ -625,9 +633,7 @@ async def plan_link(
         assert pos is not None
         mem = mem or Remembered(part=key[0], symbol=key[1])
         cost = typed_cost[key] = _cents(pos.cost_basis)
-        if key in given and mem.carried_cost is not None:
-            cost = mem.carried_cost
-        elif outcome.cost_source == CARRIED and mem.carried_cost is None:
+        if outcome.cost_source == CARRIED and mem.carried_cost is None:
             # It covers the typed shares; a stand-in's units are the plan's, not shares, so
             # its cost has no count beside it: "as of" the first read that values it (§5.5).
             mem = replace(
@@ -739,7 +745,11 @@ async def plan_link(
                 if mem is None:
                     was = None
                 else:
-                    was = mem.follow_cost if was_reported(mem) else mem.carried_cost
+                    # What the carry starts from: the row's last cost where the brokerage
+                    # reported one then (a preview lapses nothing), else the carried figure.
+                    was = switch_cost(mem, mem.own_cost)
+                    if was is None:
+                        was = mem.carried_cost
                 carried = _carried_out(was, outcome.added)
         rows.append(
             PreviewRowOut(

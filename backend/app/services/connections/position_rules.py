@@ -16,7 +16,8 @@ The rules, in short:
   what the plan's units are worth at every read). A holding with no public quote whose symbol a
   quote-fed security already has waits for the reader's choice.
 - Its cost is reported by the brokerage, paid for the ESPP lots, nothing (award shares counted as
-  income), or else carried in dollars from one read to the next.
+  income), or else carried in dollars from one read to the next. A cost the brokerage stops
+  reporting is carried on from the row's last cost: the one it reported, or the reader's own.
 - A figure of the reader's stands until the first read on or after the 1st of the next month,
   unless kept.
 - A holding is never removed on a doubtful answer: one the brokerage stops listing goes only when
@@ -393,6 +394,24 @@ def _base(
     )
 
 
+def _held_over(base: Outcome, mem: Remembered, why: str, **changes) -> Outcome:
+    """The position stays as it was at this read (`why`), with one exception: a carried cost
+    the reader set with no count beside it ("as of now", §5.5) is the cost of its row at once.
+    Their figure does not wait for the read that can next count or value the holding, and that
+    read carries it on unchanged. A position with no row has none to give it to, and one under
+    a share count of the reader's keeps its row until a read can scale the cost by that count."""
+    if (
+        base.cost_source == CARRIED
+        and mem.carried_cost is not None
+        and mem.carried_units is None
+        and mem.own_shares is None
+        and base.shares is not None
+        and base.cost is not None
+    ):
+        changes |= {"cost": mem.carried_cost, "follow_cost": mem.carried_cost}
+    return replace(base, held_over=why, **changes)
+
+
 def _carry(
     units: Decimal,
     mem: Remembered,
@@ -431,6 +450,19 @@ def was_reported(mem) -> bool:
     return mem.reported_cost is not None and mem.follow_cost is not None and mem.units is not None
 
 
+def switch_cost(mem, own_cost: Decimal | None) -> Decimal | None:
+    """The cost a carry starts from when the last read found a reported cost and this one finds
+    none (§5.5), for the units that read counted; None when the last read found none. It is
+    the row's cost at that read without a share count of the reader's: their own average
+    (`own_cost`, when it still stands at this read) for the shares it followed, else the cost
+    the brokerage reported. `mem` is a Remembered, or a stored position."""
+    if not was_reported(mem):
+        return None
+    if own_cost is not None and mem.follow_shares is not None:
+        return _cents(own_cost * mem.follow_shares)
+    return mem.follow_cost
+
+
 def _listed(
     holding: Holding,
     part: str,
@@ -451,7 +483,7 @@ def _listed(
     # cannot be, and stays as it was.
     quote = context.quotes.get(base.ticker) if base.stand_in and base.ticker else None
     if base.stand_in and (holding.price is None or quote is None or quote <= ZERO):
-        return replace(base, held_over=UNVALUED)
+        return _held_over(base, mem, UNVALUED)
 
     lapsed: list[str] = []
     own_shares, own_shares_on, own_shares_keep = (
@@ -507,11 +539,16 @@ def _listed(
     else:
         by_deposits = part == REST and context.award_cost == AWARD_CLOSE
         start = mem
-        if was_reported(mem):
+        last = switch_cost(mem, own_cost)
+        if last is not None:
             # The brokerage reported a cost at the last read and no longer does: the carry
-            # starts from the cost it last reported, for the units it covered then, never from
-            # a carried figure older than that.
-            start = replace(mem, carried_cost=mem.follow_cost, carried_units=mem.units)
+            # starts from the row's cost then, for the units it covered, never from a carried
+            # figure older than that. Where the reader's average was that cost, theirs is
+            # what is carried on, so the row's cost does not move at the switch; from here it
+            # is a dollar total (which they can set), and no longer stands as a figure per
+            # share: a carried cost has none.
+            start = replace(mem, carried_cost=last, carried_units=mem.units)
+            own_cost, own_cost_on, own_cost_keep = None, None, False
         carried, covered, added = _carry(units, start, holding.price, context, by_deposits)
         follow_cost = carried
 
@@ -528,6 +565,9 @@ def _listed(
         cost = follow_cost
     return replace(
         outcome,
+        own_cost=own_cost,
+        own_cost_on=own_cost_on,
+        own_cost_keep=own_cost_keep,
         carried_cost=carried,
         carried_units=covered,
         added=added,
@@ -598,7 +638,7 @@ def work_out(
             )
             if units is None:
                 base = _base(part, symbol, account, described, context, present=True)
-                outcomes.append(replace(base, held_over=UNREAD, missing_since=None))
+                outcomes.append(_held_over(base, described, UNREAD, missing_since=None))
                 continue
             outcomes.append(
                 _listed(
@@ -624,12 +664,12 @@ def work_out(
             continue
         base = _base(mem.part, mem.symbol, account, mem, context, present=False)
         if not context.whole:
-            outcomes.append(replace(base, held_over=MISSING))
+            outcomes.append(_held_over(base, mem, MISSING))
         elif mem.missing_since is not None and mem.missing_since < context.reading_day:
             outcomes.append(replace(base, remove=True))
         else:
             since = mem.missing_since or context.reading_day
-            outcomes.append(replace(base, held_over=MISSING, missing_since=since))
+            outcomes.append(_held_over(base, mem, MISSING, missing_since=since))
     return outcomes
 
 

@@ -82,6 +82,10 @@ REPORTED_PLACES = Decimal("0.00000001")
 # position_transactions.price and price_history.close are Numeric(14,4): a per-share figure at
 # or past this cannot be stored.
 PRICE_LIMIT = Decimal("1e10")
+# position_transactions.shares is Numeric(16,6) and portfolio_link_positions.cost Numeric(14,2):
+# a count or a cost basis at or past these cannot be stored either.
+SHARES_LIMIT = Decimal("1e10")
+COST_LIMIT = Decimal("1e12")
 # The change lines' columns (portfolio_link_changes).
 TEXT_LENGTH = 200
 TICKER_LENGTH = 20
@@ -298,13 +302,28 @@ def wants_row(outcome: Outcome) -> bool:
 
 
 def row_of(outcome: Outcome) -> tuple[Decimal, Decimal, Decimal, Decimal | None] | None:
-    """The row's shares, cost, price and fees, or None when the price would not fit the
-    column (a cost per share past PRICE_LIMIT: then there is no cost to give it this read)."""
+    """The row's shares, cost, price and fees, or None when no row can hold them (a count, a
+    cost basis or a cost per share past what its column stores: then there is no cost to give
+    it this read)."""
     assert outcome.shares is not None and outcome.cost is not None
-    shares = _q(outcome.shares, UNIT)
-    cost = _q(outcome.cost, CENT)
-    assert shares is not None and cost is not None
-    if shares <= ZERO:
+    return _row_figures(outcome.shares, outcome.cost)
+
+
+def last_row(mem) -> tuple[Decimal, Decimal, Decimal, Decimal | None] | None:
+    """The row as the last read left it (a stored position, or what a plan remembers of one),
+    for a read that gives no cost it can be written at; None when it had no row, or one that
+    cannot be written either."""
+    if mem is None or mem.shares is None or mem.cost is None:
+        return None
+    return _row_figures(mem.shares, mem.cost)
+
+
+def _row_figures(
+    shares: Decimal, cost: Decimal
+) -> tuple[Decimal, Decimal, Decimal, Decimal | None] | None:
+    shares = shares.quantize(UNIT, rounding=ROUND_HALF_UP) + ZERO
+    cost = cost.quantize(CENT, rounding=ROUND_HALF_UP) + ZERO
+    if shares <= ZERO or shares >= SHARES_LIMIT or abs(cost) >= COST_LIMIT:
         return None
     price, fees = row_figures(shares, cost)
     if price >= PRICE_LIMIT:
@@ -437,13 +456,14 @@ def _moved(
         # Carried from the cost it last reported (position_rules.was_reported): one line says
         # so, whatever the carried figure was before the brokerage reported one. A position
         # with no row (left off the page, waiting for a ticker) has no cost to say it of.
-        lines.append(
-            (
-                "cost",
-                "Cost basis now carried in dollars",
-                f"{institution} no longer reports an average cost",
-            )
+        # Where an average cost of the reader's was the row's cost, that is what is carried.
+        theirs = old.own_cost is not None and outcome.own_cost is None
+        detail = (
+            f"from your average cost: {institution} no longer reports one"
+            if theirs and COST not in outcome.lapsed
+            else f"{institution} no longer reports an average cost"
         )
+        lines.append(("cost", "Cost basis now carried in dollars", detail))
     elif (
         outcome.cost_source == REPORTED
         and old.cost_source in (CARRIED, NONE)
@@ -472,7 +492,36 @@ def _moved(
             lines.append(
                 ("cost", f"Cost basis {_money(was)} → {_money(now)}", "from your ESPP lots")
             )
+    if (
+        row is not None
+        and old.cost is not None
+        and abs(row[1] - old.cost) >= CENT
+        and (old.units is None or old.cost_source != outcome.cost_source)
+        and not any(kind == "cost" for kind, _, _ in lines)
+    ):
+        # A cost basis that moved with nothing above to say so: a typed position the link took
+        # over, first counted at another cost than the typed one, or a cost that now comes from
+        # somewhere else (award shares the brokerage no longer reports a cost for, counted at
+        # none). No row's cost changes without a line.
+        lines.append(
+            (
+                "cost",
+                f"Cost basis {_money(old.cost)} → {_money(row[1])}",
+                _cost_words(outcome.cost_source, institution),
+            )
+        )
     return lines
+
+
+def _cost_words(source: str, institution: str) -> str:
+    """Where a cost basis comes from, for a change line's detail."""
+    if source == LOTS:
+        return "from your ESPP lots"
+    if source == NONE:
+        return "award shares at no cost"
+    if source == CARRIED:
+        return "carried in dollars"
+    return f"{institution} reported"
 
 
 def _store(row: PortfolioLinkPosition, outcome: Outcome, *, shares, cost, needs_choice) -> None:
@@ -592,11 +641,11 @@ async def apply_link(
         taken.add(key)
         figures = row_of(outcome)
         if figures is None:
-            # No cost it can be written at: the row stays as the last read left it.
-            mem = stored.get((outcome.part, outcome.symbol))
-            if mem is not None and mem.shares is not None and mem.cost is not None:
-                rows[index] = (mem.shares, mem.cost, *row_figures(mem.shares, mem.cost))
-            continue
+            # No cost it can be written at: the row stays as the last read left it, unless
+            # that cannot be written either (then it has no row).
+            figures = last_row(stored.get((outcome.part, outcome.symbol)))
+            if figures is None:
+                continue
         rows[index] = figures
 
     # The securities the rows are under, created where none has the ticker yet (§6.4).

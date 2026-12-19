@@ -518,6 +518,46 @@ async def test_a_cost_reported_on_the_first_read_or_held_over_says_nothing_of_a_
     assert await apply(db, link, today=day2) == 0
 
 
+async def test_the_readers_average_cost_is_carried_on_when_the_brokerage_stops_reporting(db):
+    link, row = await linked(db, [held("ACMT", "10", "110.00", "100")])
+    await remember(db, link, "all", "ACMT", own_cost=D("80"), own_cost_on=TODAY, own_cost_keep=True)
+    await apply(db, link)
+    assert await folded(db, TAXABLE) == {"ACMT": (D("10"), D("800.00"))}
+
+    # No cost reported: the row keeps the reader's 800.00, never the 1000.00 last reported.
+    day2 = TODAY + timedelta(days=1)
+    await read(db, row, [held("ACMT", "10", "110.00")], day=day2)
+    assert await apply(db, link, today=day2, lapse=True) == 1
+    assert await folded(db, TAXABLE) == {"ACMT": (D("10"), D("800.00"))}
+    position = (await positions_of(db, link))[("all", "ACMT")]
+    assert (position.cost_source, position.carried_cost, position.carried_units) == (
+        "carried",
+        D("800.00"),
+        D("10"),
+    )
+    assert (position.own_cost, position.own_cost_on, position.own_cost_keep) == (None, None, False)
+    assert (await lines_of(db, link))[-1] == (
+        "cost",
+        TAXABLE,
+        "ACMT",
+        "Cost basis now carried in dollars",
+        "from your average cost: Example Brokerage no longer reports one",
+    )
+
+    # Reported again: the row follows the brokerage, and the line says from what.
+    day3 = TODAY + timedelta(days=2)
+    await read(db, row, [held("ACMT", "10", "110.00", "100")], day=day3)
+    assert await apply(db, link, today=day3, lapse=True) == 1
+    assert await folded(db, TAXABLE) == {"ACMT": (D("10"), D("1000.00"))}
+    assert (await lines_of(db, link))[-1] == (
+        "cost",
+        TAXABLE,
+        "ACMT",
+        "Average cost $80.00 → $100.00",
+        "Example Brokerage now reports it",
+    )
+
+
 # --- an awards account (§5.4) -----------------------------------------------------------------
 
 
@@ -567,6 +607,39 @@ async def test_an_awards_link_divides_the_employers_stock_by_the_espp_lots(db):
     # The employer's stock is quote-fed: no price is written over the feed's.
     latest = await db.get(LatestPrice, await ids_of_security(db, "ACME"), populate_existing=True)
     assert latest.source == "yfinance"
+
+
+async def test_award_shares_at_no_cost_say_what_their_cost_became_when_none_is_reported(db):
+    link, row = await awards_setup(db, award_cost="none")
+    await read(db, row, [held("ACME", "40", "20.00", "12")])
+    await apply(db, link)
+    # While the brokerage reports a cost for them, the award shares follow it.
+    assert await folded(db, AWARDS) == {"ACME": (D("25"), D("300.00"))}
+
+    day2 = TODAY + timedelta(days=1)
+    await read(db, row, [held("ACME", "40", "20.00")], day=day2)
+    assert await apply(db, link, today=day2) == 1
+    assert await folded(db, AWARDS) == {"ACME": (D("25"), D("0.00"))}
+    assert (await lines_of(db, link))[-1] == (
+        "cost",
+        AWARDS,
+        "ACME",
+        "Cost basis $300.00 → $0.00",
+        "award shares at no cost",
+    )
+    # The ESPP part's cost is its lots' throughout: nothing to say of it.
+    assert await folded(db, ESPP) == {"ACME": (D("15"), D("130.00"))}
+
+    day3 = TODAY + timedelta(days=2)
+    await read(db, row, [held("ACME", "40", "20.00", "12")], day=day3)
+    assert await apply(db, link, today=day3) == 1
+    assert (await lines_of(db, link))[-1] == (
+        "cost",
+        AWARDS,
+        "ACME",
+        "Average cost $0.00 → $12.00",
+        "Example Brokerage now reports it",
+    )
 
 
 async def test_award_shares_cost_the_close_of_each_deposit_newest_first(db):
@@ -889,6 +962,33 @@ async def test_a_price_too_large_for_a_row_leaves_the_position_without_one(db):
     assert await rows_in(db, TAXABLE) == {}
     position = (await positions_of(db, link))[("all", "ACMT")]
     assert (position.shares, position.cost) == (None, None)
+
+
+async def test_a_cost_too_large_for_a_row_leaves_the_position_without_one(db):
+    link, _ = await linked(db, [held("ACMT", "12", "25.00", "150")])
+    # A share count of the reader's that makes the cost basis more than its column holds.
+    await remember(db, link, "all", "ACMT", own_shares=D("9999999999"), own_shares_on=TODAY)
+    await apply(db, link)
+    assert await rows_in(db, TAXABLE) == {}
+    position = (await positions_of(db, link))[("all", "ACMT")]
+    assert (position.shares, position.cost, position.follow_cost) == (None, None, D("1800.00"))
+
+
+async def test_a_row_whose_last_cost_cannot_be_written_either_is_left_out(db):
+    link, _ = await linked(db, [held("ACMT", "1", "25.00")])
+    await remember(
+        db,
+        link,
+        "all",
+        "ACMT",
+        carried_cost=D("500000000000"),
+        carried_units=D("1"),
+        shares=D("1"),
+        cost=D("500000000000"),
+    )
+    # 500 billion a share fits no row, this read or the last: no row, and no error.
+    await apply(db, link)
+    assert await rows_in(db, TAXABLE) == {}
 
 
 # --- what is not applied ----------------------------------------------------------------------

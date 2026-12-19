@@ -2,7 +2,7 @@
 the one plan behind the preview and the save, the save itself, a re-review, and the way back.
 Invented names and figures only."""
 
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 
 import pytest
@@ -23,6 +23,7 @@ from app.models import (
     Security,
 )
 from app.schemas.connections import PortfolioLinkIn, PreviewTilesOut
+from app.schemas.positions import PositionPatch
 from app.services.connections.mapping import NotFound, Refused
 from app.services.connections.position_link import (
     NOT_READY,
@@ -34,6 +35,7 @@ from app.services.connections.position_link import (
     tiles_text,
 )
 from app.services.connections.position_store import apply_link
+from app.services.connections.position_view import edit_position
 from app.services.portfolio_accounts import resolve_portfolio_account
 from tests import connections_factories as cf
 from tests.test_position_store import folded, held, lines_of, positions_of, read, rows_in, security
@@ -672,6 +674,95 @@ async def test_a_cost_typed_for_a_stand_in_that_cannot_be_valued_is_its_rows_cos
     assert await folded(db, PLAN) == {"ACMX": (D("20"), D("700.00"))}
 
 
+@pytest.mark.parametrize("how", ["review", "positions"])
+async def test_a_cost_typed_later_for_a_taken_over_stand_in_is_its_rows_cost_at_once(db, how):
+    row, positions = await unvalued_setup(db)
+    await save(db, row, account=PLAN, positions=positions)
+    if how == "review":
+        again = [{**positions[0], "cost": "700"}]
+        pln1 = by_key(await plan(db, row, account=PLAN, positions=again))["all:PLN1"]
+        assert pln1.status == "cost"
+        assert figures(pln1) == (("20", "40.5000", "810.00"), ("20", "35.0000", "700.00"))
+        await save(db, row, account=PLAN, positions=again)
+    else:
+        position = (await positions_of(db, await link_row(db, row)))[("all", "PLN1")]
+        patch = PositionPatch.model_validate({"cost": {"mode": "carried", "value": "700"}})
+        await edit_position(db, position.id, patch, today=TODAY, now=NOW)
+        await db.commit()
+    # Still no price to value it by, and the row already holds the reader's figure.
+    assert await folded(db, PLAN) == {"ACMX": (D("20"), D("700.00"))}
+
+    acmx = await db.scalar(select(Security).where(Security.ticker == "ACMX"))
+    db.add(LatestPrice(security_id=acmx.id, price=D("50.00"), quoted_at=NOW, source="yfinance"))
+    await db.commit()
+    link = await link_row(db, row)
+    # The first read that values it carries the figure on: nothing moves, nothing to say.
+    assert await apply_link(db, link, today=TODAY, now=NOW, lapse=True) == 0
+    await db.commit()
+    assert await folded(db, PLAN) == {"ACMX": (D("20"), D("700.00"))}
+    stored = (await positions_of(db, link))[("all", "PLN1")]
+    assert (stored.carried_cost, stored.carried_units) == (D("700.00"), D("40"))
+
+
+@pytest.mark.parametrize("how", ["review", "positions"])
+async def test_a_cost_typed_for_a_holding_held_over_covers_whatever_it_is_next_counted_at(db, how):
+    await security(db, "ACMX", price="50.00")
+    fund = {"exchange": None, "kind": "other"}
+    row = await brokerage(db, [held("PLN1", "40", "25.00", **fund)])
+    chosen = [{"part": "all", "symbol": "PLN1", "shown_as": "ACMX"}]
+    await save(db, row, account=PLAN, positions=chosen)
+    assert await folded(db, PLAN) == {"ACMX": (D("20"), D("1000.00"))}
+
+    # The next day's reading holds 44 units and no price: it cannot be valued that day.
+    day2 = TODAY + timedelta(days=1)
+    await read(db, row, [held("PLN1", "44", None, **fund)], day=day2, balance="1100.00")
+    link = await link_row(db, row)
+    await apply_link(db, link, today=day2, now=NOW, lapse=True)
+    await db.commit()
+    if how == "review":
+        again = [{**chosen[0], "cost": "900"}]
+        pln1 = by_key(await plan(db, row, account=PLAN, positions=again))["all:PLN1"]
+        assert pln1.status == "cost"
+        assert figures(pln1) == (("20", "50.0000", "1000.00"), ("20", "45.0000", "900.00"))
+        await save(db, row, account=PLAN, positions=again)
+    else:
+        position = (await positions_of(db, link))[("all", "PLN1")]
+        patch = PositionPatch.model_validate({"cost": {"mode": "carried", "value": "900"}})
+        await edit_position(db, position.id, patch, today=day2, now=NOW)
+        await db.commit()
+    assert await folded(db, PLAN) == {"ACMX": (D("20"), D("900.00"))}
+    stored = (await positions_of(db, link))[("all", "PLN1")]
+    # No count beside it: the 40 units last valued are not the 44 it is a cost for.
+    assert (stored.carried_cost, stored.carried_units) == (D("900.00"), None)
+
+    day3 = TODAY + timedelta(days=2)
+    await read(db, row, [held("PLN1", "44", "25.00", **fund)], day=day3)
+    await apply_link(db, await link_row(db, row), today=day3, now=NOW, lapse=True)
+    await db.commit()
+    # 44 units x 25 / 50 = 22 shares at the 900.00 typed for them, not 900.00 and 4 units more.
+    assert await folded(db, PLAN) == {"ACMX": (D("22"), D("900.00"))}
+    assert (await lines_of(db, link))[-1] == (
+        "shares",
+        PLAN,
+        "ACMX",
+        "Plan units 40 → 44",
+        "shares 20 → 22 as ACMX",
+    )
+
+
+async def test_a_cost_typed_too_large_for_a_row_leaves_a_taken_over_position_as_typed(db):
+    await security(db, "ACMT", price="25.00")
+    await typed(db, TAXABLE, "ACMT", "1", "20", sort_index=10)
+    row = await brokerage(db, [held("ACMT", "1", "25.00")])
+    # 500 billion for one share is more than a row's price holds: no row can be written at it.
+    positions = [{"part": "all", "symbol": "ACMT", "cost": "500000000000"}]
+    acmt = by_key(await plan(db, row, positions=positions))["all:ACMT"]
+    assert (acmt.status, figures(acmt)[1]) == ("same", ("1", "20.0000", "20.00"))
+    await save(db, row, positions=positions)
+    assert await folded(db, TAXABLE) == {"ACMT": (D("1"), D("20.00"))}
+    assert set(await rows_in(db, TAXABLE)) == {"ACMT"}
+
+
 async def test_a_holding_whose_count_was_not_read_takes_the_typed_position_over(db):
     await security(db, "ACMT", price="25.00")
     await typed(db, TAXABLE, "ACMT", "10", "20", sort_index=10)
@@ -848,6 +939,56 @@ async def test_award_shares_with_no_cost_and_vests_not_read(db):
     )
     close = by_key(await plan(db, row, account=ESPP, rest_account=AWARDS))["rest:ACME"]
     assert [(p.on, p.units) for p in close.carried.parts] == [(None, "25")]
+
+
+async def test_taken_over_award_parts_say_what_their_costs_became_when_first_counted(db):
+    row = await awards_setup(db)
+    await typed(db, ESPP, "ACME", "15", "10", sort_index=10)
+    await typed(db, AWARDS, "ACME", "25", "18", sort_index=20)
+    # The count of the employer's stock was not read: both parts are taken over as typed.
+    await read(db, row, [held("ACME", None, "20.00")])
+    await save(db, row, account=ESPP, rest_account=AWARDS, award_cost="none")
+    assert await folded(db, ESPP) == {"ACME": (D("15"), D("150.00"))}
+    assert await folded(db, AWARDS) == {"ACME": (D("25"), D("450.00"))}
+
+    day2 = TODAY + timedelta(days=1)
+    await read(db, row, [held("ACME", "40", "20.00")], day=day2)
+    link = await link_row(db, row)
+    await apply_link(db, link, today=day2, now=NOW, lapse=True)
+    await db.commit()
+    # The same counts, at the lots' cost and at no cost: each cost that moved says so.
+    assert await folded(db, ESPP) == {"ACME": (D("15"), D("130.00"))}
+    assert await folded(db, AWARDS) == {"ACME": (D("25"), D("0.00"))}
+    assert (await lines_of(db, link))[1:] == [
+        ("cost", ESPP, "ACME", "Cost basis $150.00 → $130.00", "from your ESPP lots"),
+        ("cost", AWARDS, "ACME", "Cost basis $450.00 → $0.00", "award shares at no cost"),
+    ]
+
+
+async def test_an_awards_link_is_reviewed_after_the_account_stops_listing_the_employers_stock(db):
+    row = await awards_setup(db)
+    await save(db, row, account=ESPP, rest_account=AWARDS)
+    await security(db, "ACMT", price="25.00")
+    await read(db, row, [held("ACMT", "1", "25.00", "20")], day=TODAY + timedelta(days=1))
+
+    # A new awards link is refused there (test_refusals_say_why); the one it has is not.
+    preview = await plan(db, row, account=ESPP, rest_account=AWARDS)
+    assert (preview.ready, preview.awards) == (True, None)
+    rows = by_key(preview)
+    assert (rows["all:ACMT"].account, rows["all:ACMT"].status) == (AWARDS, "added")
+    # The employer's parts are not listed, and go only as any holding not listed does.
+    assert (rows["espp:ACME"].status, rows["rest:ACME"].status) == ("same", "same")
+    await save(db, row, account=ESPP, rest_account=AWARDS)
+    assert await folded(db, ESPP) == {"ACME": (D("15"), D("130.00"))}
+    assert await folded(db, AWARDS) == {
+        "ACME": (D("25"), D("500.00")),
+        "ACMT": (D("1"), D("20.00")),
+    }
+    # With the ESPP ticker cleared it is still reviewed: nothing is divided any more.
+    setting = await db.scalar(select(AppSetting).where(AppSetting.key == "espp_ticker"))
+    await db.delete(setting)
+    await db.commit()
+    assert (await plan(db, row, account=ESPP, rest_account=AWARDS)).ready is True
 
 
 async def test_the_awards_block_is_offered_before_the_link_is_an_awards_link(db):

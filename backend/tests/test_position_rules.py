@@ -39,6 +39,7 @@ from app.services.connections.position_rules import (
     is_whole,
     lapse_day,
     row_figures,
+    switch_cost,
     work_out,
 )
 from app.services.connections.providers.base import Deposit, Holding
@@ -285,6 +286,77 @@ def test_a_stale_carried_cost_from_before_the_brokerage_reported_one_is_ignored(
     assert (result.carried_cost, result.carried_units, result.cost) == (
         D("1000.00"),
         D("10"),
+        D("1000.00"),
+    )
+
+
+def test_the_readers_average_cost_is_what_is_carried_on_when_the_brokerage_stops_reporting():
+    # Their 80.00 a share was the row's cost (800.00), not the 100.00 the brokerage reported.
+    mine = replace(
+        reported_last(own_cost=D("80"), own_cost_on=date(2026, 12, 3), own_cost_keep=True),
+        cost=D("800.00"),
+    )
+    (result,) = work_out([held(units="10", price="120.00")], [mine], context(lapse=True))
+    assert (result.cost_source, result.carried_cost, result.carried_units, result.cost) == (
+        CARRIED,
+        D("800.00"),
+        D("10"),
+        D("800.00"),
+    )
+    # It is a dollar total from here on, no longer a figure per share of theirs.
+    assert (result.own_cost, result.own_cost_on, result.own_cost_keep, result.lapsed) == (
+        None,
+        None,
+        False,
+        (),
+    )
+
+
+def test_the_cost_a_carry_starts_from_is_the_rows_cost_at_the_last_read():
+    assert switch_cost(reported_last(), None) == D("1000.00")
+    # 80.00 a share of the reader's for the 10 shares it followed.
+    assert switch_cost(reported_last(), D("80")) == D("800.00")
+    # Nothing was reported at the last read: there is no switch to start from.
+    carrying = remembered(units=D("10"), carried_cost=D("5.00"), carried_units=D("10"))
+    assert switch_cost(carrying, D("80")) is None
+
+
+def test_units_added_as_the_cost_stops_being_reported_add_to_the_readers_average_cost():
+    mine = replace(reported_last(own_cost=D("80"), own_cost_on=date(2026, 12, 3)), cost=D("800.00"))
+    (result,) = work_out([held(units="12", price="110.00")], [mine], context())
+    assert (result.carried_cost, result.carried_units, result.cost) == (
+        D("1020.00"),
+        D("12"),
+        D("1020.00"),
+    )
+
+
+def test_the_readers_share_count_still_scales_their_average_cost_once_it_is_carried():
+    mine = replace(
+        reported_last(
+            own_cost=D("80"),
+            own_cost_on=date(2026, 12, 3),
+            own_shares=D("5"),
+            own_shares_on=date(2026, 12, 3),
+        ),
+        shares=D("5"),
+        cost=D("400.00"),
+    )
+    (result,) = work_out([held(units="10", price="120.00")], [mine], context())
+    # 80.00 a share for the 10 the brokerage counts is carried; their 5 hold half of it.
+    assert (result.carried_cost, result.shares, result.cost) == (D("800.00"), D("5"), D("400.00"))
+
+
+def test_an_average_cost_that_lapses_as_the_brokerage_stops_reporting_is_not_carried_on():
+    mine = replace(
+        reported_last(own_cost=D("80"), own_cost_on=date(2026, 11, 20)), cost=D("800.00")
+    )
+    (result,) = work_out(
+        [held(units="10", price="120.00")], [mine], context(today=date(2026, 12, 1), lapse=True)
+    )
+    assert (result.lapsed, result.carried_cost, result.cost) == (
+        (COST,),
+        D("1000.00"),
         D("1000.00"),
     )
 
@@ -622,6 +694,69 @@ def test_a_stand_in_without_a_price_or_a_quote_stays_as_it_was(price, quotes):
     )
     # It is listed, so it is no longer missing.
     assert (result.present, result.missing_since, result.remove) == (True, None, False)
+
+
+def as_of_now(**fields) -> Remembered:
+    """PLN1 shown as ACMX with a row of 2.9 shares at 140.00, and a carried cost of 900.00 the
+    reader has since set with no count beside it ("as of now")."""
+    values = {
+        "shown_as": "ACMX",
+        "units": D("11"),
+        "price": D("13.00"),
+        "shares": D("2.9"),
+        "cost": D("140.00"),
+        "follow_shares": D("2.9"),
+        "follow_cost": D("140.00"),
+        "quote": D("49.00"),
+        "carried_cost": D("900.00"),
+        "carried_units": None,
+    }
+    return remembered("PLN1", **(values | fields))
+
+
+HELD_OVER = [
+    ([plan_fund(units="12", price=None)], UNVALUED),
+    ([plan_fund(units=None)], UNREAD),
+    ([], MISSING),
+]
+
+
+@pytest.mark.parametrize(("holdings", "why"), HELD_OVER)
+def test_a_carried_cost_set_as_of_now_is_the_cost_of_a_holding_held_over_at_once(holdings, why):
+    known = context(manual={"ACMX": False}, quotes={"ACMX": D("50.25")}, whole=True)
+    (result,) = work_out(holdings, [as_of_now()], known)
+    assert result.held_over == why
+    # The count and the shares stay as they were; the cost is the reader's, not the 140.00.
+    assert (result.units, result.shares, result.cost, result.follow_cost) == (
+        D("11"),
+        D("2.9"),
+        D("900.00"),
+        D("900.00"),
+    )
+    # Still "as of now": the read that can next count it carries the figure on unchanged.
+    assert (result.carried_cost, result.carried_units) == (D("900.00"), None)
+
+
+def test_a_carried_cost_with_a_count_beside_it_waits_for_a_holding_held_over():
+    known = context(manual={"ACMX": False}, quotes={"ACMX": D("50.25")})
+    counted = as_of_now(carried_units=D("11"))
+    (result,) = work_out([plan_fund(units="12", price=None)], [counted], known)
+    assert (result.held_over, result.cost) == (UNVALUED, D("140.00"))
+
+
+def test_a_carried_cost_set_as_of_now_gives_no_row_to_a_holding_held_over_without_one():
+    known = context(manual={"ACMX": False}, quotes={"ACMX": D("50.25")})
+    no_row = as_of_now(shares=None, cost=None, follow_shares=None, follow_cost=None)
+    (result,) = work_out([plan_fund(units="12", price=None)], [no_row], known)
+    assert (result.held_over, result.shares, result.cost) == (UNVALUED, None, None)
+
+
+def test_a_share_count_of_the_readers_keeps_a_held_over_row_as_it_was():
+    known = context(manual={"ACMX": False}, quotes={"ACMX": D("50.25")})
+    mine = as_of_now(own_shares=D("3"), own_shares_on=date(2026, 12, 3), shares=D("3"))
+    (result,) = work_out([plan_fund(units="12", price=None)], [mine], known)
+    # Their count scales the cost at the read that can value it; until then the row stands.
+    assert (result.held_over, result.shares, result.cost) == (UNVALUED, D("3"), D("140.00"))
 
 
 # --- what is not a position ----------------------------------------------------------------------
