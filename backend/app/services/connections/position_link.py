@@ -141,6 +141,11 @@ class Plan:
     kept: set[Group] = field(default_factory=set)
     # (stand-in ticker, label) of every position shown as another ticker.
     stand_ins: set[tuple[str, str]] = field(default_factory=set)
+    # Positions no row can be worked out for at this reading (a stand-in with no price or no
+    # quote, a count not read, a carried cost that cannot be seeded) whose typed position the
+    # link takes over as it stands: their remembered shares and cost are the typed fold's, so
+    # the link's row holds those until a read can value the holding.
+    taken_over: set[tuple[str, str]] = field(default_factory=set)
     # Whether anything a reader would call a change is in it (a re-review that changes
     # nothing records no line).
     changes: bool = False
@@ -379,12 +384,14 @@ def _carried_out(before: Decimal | None, parts: Sequence[Added]) -> PreviewCarri
     )
 
 
-def _status(outcome: Outcome, before: Position | None, after: tuple | None) -> str:
+def _status(
+    outcome: Outcome, before: Position | None, after: tuple | None, *, taken_over: bool = False
+) -> str:
     if outcome.left_off:
         return "left_off"
     if outcome.needs_choice:
         return "needs_choice"
-    if outcome.held_over == UNVALUED or after is None:
+    if after is None or (outcome.held_over == UNVALUED and not taken_over):
         return "unvalued"
     if not _held(before):
         return "added"
@@ -557,7 +564,51 @@ async def plan_link(
             carried_units=outcome.units,
         )
 
+    def figures_of(outcome: Outcome) -> tuple[Decimal, Decimal] | None:
+        """The shares and cost the position's row holds once applied: what the outcome gives
+        it, else (no cost it can be written at) what the link remembers; None for no row."""
+        if not wants_row(outcome):
+            return None
+        figures = row_of(outcome)
+        if figures is not None:
+            return figures[0], figures[1]
+        mem = remembered.get((outcome.part, outcome.symbol))
+        if mem is not None and mem.shares is not None and mem.cost is not None:
+            return mem.shares, mem.cost
+        return None
+
     outcomes = work_out(holdings, list(remembered.values()), context)
+
+    # A holding no row can be worked out for at this reading, with a typed position under its
+    # ticker, takes that position over as it stands (§7.1): its typed rows go to `before`, so
+    # the link's row must hold what they held until a read can value it.
+    taken_over: set[tuple[str, str]] = set()
+    for outcome in outcomes:
+        key = (outcome.part, outcome.symbol)
+        mem = remembered.get(key)
+        if (
+            outcome.cash
+            or outcome.remove
+            or outcome.left_off
+            or outcome.needs_choice
+            or outcome.ticker is None
+            or outcome.ticker not in securities
+            or figures_of(outcome) is not None
+            or (mem is not None and (mem.shares is not None or mem.cost is not None))
+        ):
+            continue
+        pos = typed.get((label_of(outcome), securities[outcome.ticker].id))
+        if not _held(pos):
+            continue
+        assert pos is not None
+        remembered[key] = replace(
+            mem or Remembered(part=key[0], symbol=key[1]),
+            shares=_units(pos.shares),
+            cost=_cents(pos.cost_basis),
+        )
+        taken_over.add(key)
+    if taken_over:
+        outcomes = work_out(holdings, list(remembered.values()), context)
 
     # One row per ticker per account (§5.2 rule 6).
     seen: set[tuple[str, str]] = set()
@@ -578,6 +629,7 @@ async def plan_link(
         award_cost=award_cost,
         remembered=remembered,
         cost_sources={(o.part, o.symbol): o.cost_source for o in outcomes},
+        taken_over=taken_over,
     )
 
     def price_after(outcome: Outcome, security: Security | None) -> Decimal | None:
@@ -626,16 +678,8 @@ async def plan_link(
             if outcome.stand_in:
                 plan.stand_ins.add((outcome.ticker, label))
         before = None if security is None else folds.get((label, security.id))
-        after: tuple[Decimal, Decimal] | None = None
-        if wants_row(outcome):
-            figures = row_of(outcome)
-            if figures is not None:
-                after = (figures[0], figures[1])
-            else:
-                mem = stored.get(key)
-                if mem is not None and mem.shares is not None and mem.cost is not None:
-                    after = (mem.shares, mem.cost)
-        status = _status(outcome, before, after)
+        after = figures_of(outcome)
+        status = _status(outcome, before, after, taken_over=key in taken_over)
         if after is not None:
             cost_after += after[1]
             price = price_after(outcome, security)
@@ -971,8 +1015,14 @@ async def save_link(
     }
     for key, mem in plan.remembered.items():
         position = stored.get(key)
+        taken_over = key in plan.taken_over
         if position is None:
-            if mem.shown_as is None and not mem.left_off and mem.carried_cost is None:
+            if (
+                mem.shown_as is None
+                and not mem.left_off
+                and mem.carried_cost is None
+                and not taken_over
+            ):
                 continue
             position = PortfolioLinkPosition(
                 link_id=link.id,
@@ -991,6 +1041,9 @@ async def save_link(
             "carried_cost": mem.carried_cost,
             "carried_units": mem.carried_units,
         }
+        if taken_over:
+            # The typed position as it stands: the application writes the link's row with it.
+            values |= {"shares": mem.shares, "cost": mem.cost}
         for name, value in values.items():
             if getattr(position, name) != value:
                 setattr(position, name, value)

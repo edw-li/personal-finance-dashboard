@@ -13,6 +13,7 @@ from app.models import (
     Connection,
     DividendPayment,
     EsppLot,
+    LatestPrice,
     PortfolioAccount,
     PortfolioLink,
     PortfolioLinkChange,
@@ -32,6 +33,7 @@ from app.services.connections.position_link import (
     save_link,
     tiles_text,
 )
+from app.services.connections.position_store import apply_link
 from app.services.portfolio_accounts import resolve_portfolio_account
 from tests import connections_factories as cf
 from tests.test_position_store import folded, held, lines_of, positions_of, read, rows_in, security
@@ -549,6 +551,101 @@ async def test_a_fund_whose_symbol_a_quote_fed_security_has_needs_a_choice(db):
     await save(db, row, account=PLAN)
     assert await rows_in(db, PLAN) == {}
     assert (await positions_of(db, await link_row(db, row)))[("all", "PLN1")].needs_choice
+
+
+async def unvalued_setup(db, *, typed_rows: bool = True):
+    """PLN1 chosen to be shown as ACMX, which has no price yet: the stand-in cannot be valued."""
+    await security(db, "ACMX")
+    if typed_rows:
+        await typed(db, PLAN, "ACMX", "18", "40", sort_index=10)
+        await typed(db, PLAN, "ACMX", "2", "45", sort_index=20, source="import")
+    row = await brokerage(db, [held("PLN1", "40", "25.00", exchange=None, kind="other")])
+    return row, [{"part": "all", "symbol": "PLN1", "shown_as": "ACMX"}]
+
+
+async def test_a_stand_in_that_cannot_be_valued_takes_the_typed_position_over_as_it_stands(db):
+    row, positions = await unvalued_setup(db)
+    preview = await plan(db, row, account=PLAN, positions=positions)
+    pln1 = by_key(preview)["all:PLN1"]
+    assert pln1.status == "same"
+    assert figures(pln1) == (("20", "40.5000", "810.00"), ("20", "40.5000", "810.00"))
+    assert str(preview.cost_after) == "810.00"
+
+    await save(db, row, account=PLAN, positions=positions)
+    assert await folded(db, PLAN) == {"ACMX": (D("20"), D("810.00"))}
+    assert set(await rows_in(db, PLAN)) == {"ACMX"}
+    assert await rows_in(db, PLAN, "ui") == {} and await rows_in(db, PLAN, "import") == {}
+    link = await link_row(db, row)
+    assert [(e["ticker"], e["shares"]) for e in link.before] == [
+        ("ACMX", "18.000000"),
+        ("ACMX", "2.000000"),
+    ]
+    stored = (await positions_of(db, link))[("all", "PLN1")]
+    assert (stored.shown_as, stored.shares, stored.cost) == ("ACMX", D("20"), D("810.00"))
+    # Linked once; the save itself is quiet.
+    assert [line[0] for line in await lines_of(db, link)] == ["linked"]
+
+    # A re-review the same day changes nothing and keeps the row.
+    await save(db, row, account=PLAN, positions=positions)
+    assert await folded(db, PLAN) == {"ACMX": (D("20"), D("810.00"))}
+
+    await remove_link(db, row.id, rows="restore")
+    await db.commit()
+    assert await rows_in(db, PLAN) == {}
+    assert await folded(db, PLAN) == {"ACMX": (D("20"), D("810.00"))}
+    assert len(await rows_in(db, PLAN, "ui")) == 1  # both rows are ACMX
+
+
+async def test_a_taken_over_stand_in_follows_the_reading_once_it_can_be_valued(db):
+    row, positions = await unvalued_setup(db)
+    await save(db, row, account=PLAN, positions=positions)
+    acmx = await db.scalar(select(Security).where(Security.ticker == "ACMX"))
+    db.add(LatestPrice(security_id=acmx.id, price=D("50.00"), quoted_at=NOW, source="yfinance"))
+    await db.commit()
+    link = await link_row(db, row)
+    await apply_link(db, link, today=TODAY, now=NOW, lapse=True)
+    await db.commit()
+    # 40 plan units × 25 ÷ 50 = 20 shares; with no carried cost, 40 units at the read's 25.
+    assert await folded(db, PLAN) == {"ACMX": (D("20"), D("1000.00"))}
+
+
+async def test_a_holding_whose_count_was_not_read_takes_the_typed_position_over(db):
+    await security(db, "ACMT", price="25.00")
+    await typed(db, TAXABLE, "ACMT", "10", "20", sort_index=10)
+    row = await brokerage(db, [held("ACMT", None, "25.00", "20.5")])
+    acmt = by_key(await plan(db, row))["all:ACMT"]
+    assert acmt.status == "same"
+    assert figures(acmt) == (("10", "20.0000", "200.00"), ("10", "20.0000", "200.00"))
+    await save(db, row)
+    assert await folded(db, TAXABLE) == {"ACMT": (D("10"), D("200.00"))}
+    assert set(await rows_in(db, TAXABLE)) == {"ACMT"}
+    assert await rows_in(db, TAXABLE, "ui") == {}
+
+    await read(db, row, [held("ACMT", "12", "25.00", "20.5")])
+    link = await link_row(db, row)
+    await apply_link(db, link, today=TODAY, now=NOW, lapse=True)
+    await db.commit()
+    assert await folded(db, TAXABLE) == {"ACMT": (D("12"), D("246.00"))}
+
+
+async def test_a_stand_in_that_cannot_be_valued_with_no_typed_position_has_no_row(db):
+    row, positions = await unvalued_setup(db, typed_rows=False)
+    pln1 = by_key(await plan(db, row, account=PLAN, positions=positions))["all:PLN1"]
+    assert (pln1.status, pln1.after) == ("unvalued", None)
+    await save(db, row, account=PLAN, positions=positions)
+    assert await folded(db, PLAN) == {}
+    stored = (await positions_of(db, await link_row(db, row)))[("all", "PLN1")]
+    assert (stored.shares, stored.cost) == (None, None)
+
+
+async def test_a_left_off_holding_that_cannot_be_valued_still_gives_its_typed_rows_up(db):
+    row, positions = await unvalued_setup(db)
+    positions = [{**positions[0], "left_off": True}]
+    pln1 = by_key(await plan(db, row, account=PLAN, positions=positions))["all:PLN1"]
+    assert (pln1.status, pln1.after) == ("left_off", None)
+    await save(db, row, account=PLAN, positions=positions)
+    assert await folded(db, PLAN) == {}
+    assert len((await link_row(db, row)).before) == 2
 
 
 async def test_the_automatic_dividends_of_a_stand_in_are_deleted(db):

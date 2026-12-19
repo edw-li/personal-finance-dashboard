@@ -434,6 +434,13 @@ saves exactly what was shown):
   (shares `Sb`, cost `Cb`) and `F` the shares the row will hold: `F > Sb` → `Cb + added(F − Sb)`; `F < Sb` →
   `Cb × F ÷ Sb`; no `before` → `added(F)`. For a stand-in, `added(n)` is `n ×` the stand-in's quote; for the
   rest of an awards account it is §5.5's deposits rule; otherwise `n × price`. An estimate is marked as one.
+- **A typed position taken over as it stands**: a holding no row can be worked out for at this reading (a
+  stand-in with no price or no quote, a count not read, a carried cost that cannot be seeded), which the
+  link remembers no figures for, and whose ticker has a typed position in its account: the link's row holds
+  that position's folded shares and cost basis (stored as the position's `shares` and `cost`), so the typed
+  rows it replaces (§7.2 step 2) are never taken away with nothing in their place. Its status is `same`;
+  later reads keep the row as it is until one can value the holding. A holding left off gives its typed
+  rows up as any other; one with no typed position has no row (`unvalued`).
 
 Answer `PortfolioLinkPreviewOut`:
 
@@ -482,7 +489,9 @@ In one transaction:
    `{ticker, account, type, txn_date, shares, price, fees, split_factor, notes, source}`. A kept row that
    was `source = 'import'` becomes `'ui'`.
 3. The link is stored (`status = 'active'`, no reason), the chosen settings and carried costs stored on its
-   positions, and `apply_link(lapse=False)` writes the rows.
+   positions (and the shares and cost of a typed position taken over as it stands, §7.1), and
+   `apply_link(lapse=False)` writes the rows. Every ticker the link writes whose typed rows step 2 deleted
+   then has the link's row in their place, except a holding left off.
 4. The automatic dividend rows of the stand-in positions are deleted.
 5. One `linked` change line with the tile counts that are not zero, each in its own words and singular
    for one ("Linked: 36 stay as they are, 1 share count changes, 2 added"); the application of step 3
