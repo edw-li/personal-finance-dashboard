@@ -15,9 +15,13 @@ from app.models import (
     Connection,
     ConnectionAccount,
     EsppLot,
+    PortfolioLink,
+    PortfolioLinkPosition,
 )
 from app.services.connections.keys import LAST_SYNC_KEY, SYNC_RUNS_KEY
 from app.services.connections.overview import load_overview
+from app.services.connections.position_guards import RESTORED
+from app.services.connections.position_store import PROBLEM
 from app.services.connections.runs import (
     record_run,
     write_auto_record,
@@ -851,3 +855,74 @@ async def test_a_split_by_a_holding_says_nothing_about_espp_shares(db):
     await db.execute(delete(AppSetting).where(AppSetting.key == "espp_ticker"))
     await db.commit()
     assert (await load_overview(db, now=now)).attention == []
+
+
+# --- links that keep Portfolio up to date (positions spec §6.6) ------------------------------
+
+
+async def portfolio_link(db, brokerage, external_id: str, label: str, **values) -> PortfolioLink:
+    row = await external(db, brokerage, external_id, kind="investment", name="Individual")
+    link = PortfolioLink(connection_account_id=row.id, account=label, **values)
+    db.add(link)
+    await db.flush()
+    return link
+
+
+def needing_a_choice(link: PortfolioLink, symbol: str, *, left_off: bool = False):
+    return PortfolioLinkPosition(
+        link_id=link.id,
+        part="all",
+        symbol=symbol,
+        cost_source="carried",
+        needs_choice=True,
+        left_off=left_off,
+    )
+
+
+async def test_attention_says_which_links_need_the_reader(db):
+    now = datetime(2027, 1, 2, 18, 0, tzinfo=UTC)
+    brokerage = await login(db, "auth-1", provider="snaptrade", institution="Example Brokerage")
+    brokerage.last_synced_at = now - timedelta(hours=2)
+    paused = await portfolio_link(
+        db, brokerage, "st-1", "Example Taxable", status="paused", paused_reason=RESTORED
+    )
+    await portfolio_link(db, brokerage, "st-2", "Example IRA", problem=PROBLEM)
+    plan = await portfolio_link(db, brokerage, "st-3", "Example Plan")
+    hsa = await portfolio_link(db, brokerage, "st-4", "Example HSA")
+    await portfolio_link(db, brokerage, "st-5", "Example Fine")
+    db.add_all(
+        [
+            # A paused link says only that it is paused.
+            needing_a_choice(paused, "PLN9"),
+            needing_a_choice(plan, "PLN1"),
+            needing_a_choice(plan, "PLN2"),
+            needing_a_choice(plan, "PLN3", left_off=True),  # left off: nothing to choose
+            needing_a_choice(hsa, "PLN4"),
+        ]
+    )
+    await db.commit()
+
+    overview = await load_overview(db, now=now)
+    assert overview.attention == [
+        "Example Taxable is no longer kept up to date: The books were restored from a "
+        "snapshot. Review this link to start it again",
+        "Example IRA: the last read could not be applied to Portfolio",
+        "2 holdings in Example Plan need a ticker to be shown as",
+        "1 holding in Example HSA needs a ticker to be shown as",
+    ]
+    check = await check_connections(db, now=now)
+    assert check.detail == "; ".join(overview.attention) + "."
+    assert ".." not in check.detail  # the reason's own full stop is not doubled
+
+
+async def test_a_link_of_a_removed_login_says_nothing(db):
+    now = datetime(2027, 1, 2, 18, 0, tzinfo=UTC)
+    working = await login(db, "auth-1", provider="snaptrade", institution="Example Brokerage")
+    working.last_synced_at = now - timedelta(hours=2)
+    removed = await login(db, "auth-2", provider="snaptrade", status="removed")
+    await portfolio_link(db, removed, "st-1", "Example Taxable", problem=PROBLEM)
+    await portfolio_link(db, working, "st-2", "Example IRA", status="paused")
+    await db.commit()
+    assert (await load_overview(db, now=now)).attention == [
+        "Example IRA is no longer kept up to date"
+    ]

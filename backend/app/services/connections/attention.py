@@ -32,13 +32,19 @@ reading of the last three days can be divided by its symbol. It names the cash a
 the holdings when the split takes what is borrowed out of the holding's row: a reading
 without its cash is then one that cannot be divided.
 
+And for each link that keeps Portfolio accounts up to date (2026-12-18 portfolio positions
+spec §6.6), of a login that is not removed: one that is paused (and then nothing else about
+it: it writes nothing until it is reviewed), one whose last read could not be applied, and one
+with holdings that need a ticker to be shown as before they have a row. A holding left off the
+page needs nothing.
+
 With no logins there is nothing to say, whatever the last run recorded.
 """
 
 from datetime import date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import settings
@@ -46,6 +52,8 @@ from app.models import (
     BankTransactionFeed,
     Connection,
     ConnectionAccount,
+    PortfolioLink,
+    PortfolioLinkPosition,
 )
 from app.services.clock import PRODUCT_TIMEZONE
 from app.services.connections.feed_accounts import counting_by_account
@@ -118,6 +126,7 @@ async def attention_sentences(db: AsyncSession, *, now: datetime) -> list[str]:
     ]
     sentences += await _share_split_sentences(db, today=now.astimezone(zone).date())
     sentences += await _holding_split_sentences(db, today=now.astimezone(zone).date())
+    sentences += await _portfolio_link_sentences(db)
     last_run = await read_last_run(db)
     if last_run is not None and last_run.get("error"):
         sentences.append("The last read did not finish")
@@ -200,6 +209,52 @@ async def _holding_split_sentences(db: AsyncSession, *, today: date) -> list[str
         for row_id, name, symbol, less_loan, institution in rows
         if row_id not in divided
     ]
+
+
+async def _portfolio_link_sentences(db: AsyncSession) -> list[str]:
+    """What only the reader can mend about each link to Portfolio of a login not removed."""
+    choosing = (
+        select(func.count(PortfolioLinkPosition.id))
+        .where(
+            PortfolioLinkPosition.link_id == PortfolioLink.id,
+            PortfolioLinkPosition.needs_choice.is_(True),
+            PortfolioLinkPosition.left_off.is_(False),
+        )
+        .scalar_subquery()
+    )
+    rows = await db.execute(
+        select(
+            PortfolioLink.account,
+            PortfolioLink.status,
+            PortfolioLink.paused_reason,
+            PortfolioLink.problem,
+            choosing,
+        )
+        .join(ConnectionAccount, ConnectionAccount.id == PortfolioLink.connection_account_id)
+        .join(Connection, Connection.id == ConnectionAccount.connection_id)
+        .where(Connection.status != "removed")
+        .order_by(PortfolioLink.id)
+    )
+    sentences = []
+    for account, status, reason, problem, waiting in rows.tuples():
+        if status == "paused":
+            # The list's sentences carry no full stop of their own: the reason's is dropped.
+            said = (reason or "").strip().removesuffix(".")
+            sentences.append(
+                f"{account} is no longer kept up to date: {said}"
+                if said
+                else f"{account} is no longer kept up to date"
+            )
+            continue
+        if problem is not None:
+            sentences.append(f"{account}: the last read could not be applied to Portfolio")
+        if waiting:
+            sentences.append(
+                f"1 holding in {account} needs a ticker to be shown as"
+                if waiting == 1
+                else f"{waiting} holdings in {account} need a ticker to be shown as"
+            )
+    return sentences
 
 
 async def _transaction_sentences(
