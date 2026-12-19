@@ -218,6 +218,35 @@ export default function PortfolioLinkDialog({
     setSaveError(null)
   }
 
+  /** How the award shares are costed. No cost has no carried figure to set, so a cost typed for the award
+   *  shares (sent or still in its box) goes with that choice: the server refuses one, and the box to take
+   *  it back is not shown. */
+  const chooseAwardCost = (awardCost: Choices['awardCost']) => {
+    if (awardCost === 'none') {
+      setChoices((now) => {
+        const positions: Choices['positions'] = {}
+        for (const [key, position] of Object.entries(now.positions)) {
+          if (position.part !== 'rest') {
+            positions[key] = position
+            continue
+          }
+          const rest = { ...position }
+          delete rest.cost
+          // Nothing but its two keys left: it chooses nothing.
+          if (Object.keys(rest).length > 2) positions[key] = rest
+        }
+        return { ...now, awardCost, positions }
+      })
+      setDrafts((now) => ({
+        ...now,
+        costs: Object.fromEntries(Object.entries(now.costs).filter(([key]) => !key.startsWith('rest:'))),
+      }))
+      setSaveError(null)
+      return
+    }
+    update({ awardCost })
+  }
+
   const kept = (row: PreviewRowOut) => (choices.keep === null ? row.kept : choices.keep.some(sameKept(row)))
 
   const keepRow = (row: PreviewRowOut, keep: boolean) => {
@@ -577,7 +606,7 @@ export default function PortfolioLinkDialog({
                     type="radio"
                     name={`${ids}-award-cost`}
                     checked={choices.awardCost === cost}
-                    onChange={() => update({ awardCost: cost })}
+                    onChange={() => chooseAwardCost(cost)}
                   />
                   {label}
                 </label>

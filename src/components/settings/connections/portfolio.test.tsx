@@ -480,10 +480,17 @@ describe('The link dialog', () => {
     const close = within(award).getByRole('radio', { name: 'The close on the day each vests' }) as HTMLInputElement
     expect(close.checked).toBe(true)
     expect(within(award).getByText('Dec 9, 2026: 77.5 of 80 at $90.00 = $6,975.00')).toBeTruthy()
-    expect(within(award).getByRole('textbox', { name: 'Cost basis of ACME' })).toBeTruthy()
-    fireEvent.click(within(award).getByRole('radio', { name: 'No cost' }))
+    const cost = within(award).getByRole('textbox', { name: 'Cost basis of ACME' })
+    fireEvent.change(cost, { target: { value: '7000' } })
+    fireEvent.blur(cost)
     await waitFor(() => expect(previewPortfolioLink).toHaveBeenCalledTimes(3))
+    expect(lastPreviewBody().positions).toEqual([{ part: 'rest', symbol: 'ACME', cost: '7000' }])
+    fireEvent.click(within(award).getByRole('radio', { name: 'No cost' }))
+    await waitFor(() => expect(previewPortfolioLink).toHaveBeenCalledTimes(4))
     expect(lastPreviewBody().award_cost).toBe('none')
+    // No cost has no figure to set: the cost typed for the award shares goes with the choice, or the
+    // server would refuse a cost for shares that carry none and the box to take it back is gone.
+    expect(lastPreviewBody().positions).toEqual([])
     expect(await within(award).findByText(/^A what-if sale on Taxes averages cost across accounts/)).toBeTruthy()
     expect(within(award).queryByRole('textbox', { name: 'Cost basis of ACME' })).toBeNull()
   })
