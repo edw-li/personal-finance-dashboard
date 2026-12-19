@@ -17,6 +17,8 @@ import {
   updateSecurity,
 } from '../api/portfolio'
 import type { OwnerScope } from '../api/portfolio'
+import { fetchPositions } from '../api/positions'
+import type { PositionsOut } from '../api/positions'
 import { fetchRefreshStatus, fetchSparklines } from '../api/prices'
 import { getSnapshot, setSnapshot } from '../api/snapshotCache'
 import { fetchClassifications } from '../api/allocation'
@@ -40,6 +42,7 @@ import { buildPerformanceEvents } from '../components/portfolio/performanceEvent
 import HeatTreemapCard from '../components/portfolio/HeatTreemapCard'
 import HoldingDetailPanel from '../components/portfolio/HoldingDetailPanel'
 import HoldingsTable from '../components/portfolio/HoldingsTable'
+import PositionsPanel from '../components/portfolio/PositionsPanel'
 import RealizedPanel from '../components/portfolio/RealizedPanel'
 import SecuritiesPanel from '../components/portfolio/SecuritiesPanel'
 import TransactionsPanel from '../components/portfolio/TransactionsPanel'
@@ -77,20 +80,25 @@ import '../components/portfolio/portfolio.css'
 import '../theme/refined.css'
 import './PortfolioPage.css'
 
-type Tab = 'transactions' | 'dividends' | 'securities' | 'realized'
+type Tab = 'positions' | 'transactions' | 'dividends' | 'securities' | 'realized'
 
 // Explicit arrivals also reopen Transactions after another record editor was visited.
-const TAB_ARRIVALS: readonly Tab[] = ['transactions', 'dividends', 'securities', 'realized']
+const TAB_ARRIVALS: readonly Tab[] = ['positions', 'transactions', 'dividends', 'securities', 'realized']
 
-// The Manage view's three ledgers as a shell tablist (2026-09-13 polish §12, S3) — the page's
+// The Manage view's records as a shell tablist (2026-09-13 polish §12, S3) — the page's
 // private .tab-row was a second, differently styled tab idiom. `Tab` still carries 'dividends'
-// for the ?tab= arrival, which lands on the Income view instead.
+// for the ?tab= arrival, which lands on the Income view instead. Positions leads (2026-12-18
+// portfolio positions spec §10): one line per holding; the ledger beside it is for dated trades.
 const RECORD_TABS: readonly SegmentedOption<Tab>[] = [
+  { value: 'positions', label: 'Positions' },
   { value: 'transactions', label: 'Transactions' },
   { value: 'securities', label: 'Securities' },
   { value: 'realized', label: 'Realized' },
 ]
+// Tabs whose arrival lands on the list itself rather than opening an add dialog over it.
+const LIST_ARRIVALS: readonly Tab[] = ['positions', 'securities']
 const RECORD_PANEL_IDS: Partial<Record<Tab, string>> = {
+  positions: 'portfolio-records-positions',
   transactions: 'portfolio-records-transactions',
   securities: 'portfolio-records-securities',
   realized: 'portfolio-records-realized',
@@ -112,6 +120,10 @@ interface PortfolioSnapshot {
   accounts: PortfolioAccountOut[] | null
   primaryName: string | null
   transactions: TransactionOut[]
+  // Manage › Positions (2026-12-18 portfolio positions spec §8.1), with why it could not be read: a
+  // connection-side read decorates one tab, so its failure is said there and never blanks the page.
+  positions: PositionsOut | null
+  positionsError: string | null
   dividends: DividendOut[]
   dividendEvents: DividendEventOut[]
   byType: AllocationResponse
@@ -153,7 +165,7 @@ export default function PortfolioPage() {
   const detailPanel = useDetailPanel()
   const openDetailPanel = detailPanel?.open
   const closeDetailPanel = detailPanel?.close
-  const views = useLocalSections(PAGE_SECTIONS, 'overview', { resolveLegacy: ({ searchParams }) => searchParams.has('ticker') ? 'holdings' : searchParams.get('tab') === 'dividends' ? 'income' : ['transactions', 'securities', 'realized'].includes(searchParams.get('tab') ?? '') ? 'manage' : null })
+  const views = useLocalSections(PAGE_SECTIONS, 'overview', { resolveLegacy: ({ searchParams }) => searchParams.has('ticker') ? 'holdings' : searchParams.get('tab') === 'dividends' ? 'income' : ['positions', 'transactions', 'securities', 'realized'].includes(searchParams.get('tab') ?? '') ? 'manage' : null })
   // The page's ownership scope and performance window both come from the URL now
   // (2026-09-03 shell spec §6); the sticky ScopeBar below writes them.
   const { scope } = useScope({ owner: true, range: true })
@@ -168,6 +180,8 @@ export default function PortfolioPage() {
   )
   const [primaryName, setPrimaryName] = useState<string | null>(cached?.primaryName ?? null)
   const [transactions, setTransactions] = useState<TransactionOut[]>(cached?.transactions ?? [])
+  const [positions, setPositions] = useState<PositionsOut | null>(cached?.positions ?? null)
+  const [positionsError, setPositionsError] = useState<string | null>(cached?.positionsError ?? null)
   const [dividends, setDividends] = useState<DividendOut[]>(cached?.dividends ?? [])
   const [dividendEvents, setDividendEvents] = useState<DividendEventOut[]>(
     cached?.dividendEvents ?? [],
@@ -205,7 +219,7 @@ export default function PortfolioPage() {
       .catch(() => { if (!cancelled) setUnclassified(null) })
     return () => { cancelled = true }
   }, [liveLoaded, securityIds, classificationsVersion])
-  const [tab, setTab] = useState<Tab>('transactions')
+  const [tab, setTab] = useState<Tab>('positions')
   // Arrival deep link (?tab=dividends — the palette's "Add dividend" lands on the
   // dividends ledger, spec §4 item 9). A hook, not a useState initializer: the palette
   // can fire the navigate while this page is ALREADY mounted, where an initializer
@@ -235,14 +249,15 @@ export default function PortfolioPage() {
     // caret straight back out of the form.
     recordsTimer.current = setTimeout(() => {
       // Optional-call, like HoldingDetailPanel: jsdom has no scrollIntoView.
-      // The Securities destination is shared by the add, edit and manual-price guides.
-      // Land on its list so the add dialog never covers a row the reader came to edit.
-      const securitiesTab = strip.querySelector<HTMLButtonElement>(
-        '[aria-controls="portfolio-records-securities"][aria-selected="true"]',
+      // The Securities destination is shared by the add, edit and manual-price guides, and
+      // Positions is where a holding is read and its figures set: both land on their list, so
+      // an add dialog never covers a row the reader came to edit.
+      const listTab = strip.querySelector<HTMLButtonElement>(
+        LIST_ARRIVALS.map((value) => `[aria-controls="${RECORD_PANEL_IDS[value]}"][aria-selected="true"]`).join(', '),
       )
-      if (securitiesTab && !securitiesTab.closest('[hidden]')) {
-        securitiesTab.scrollIntoView?.({ block: 'nearest' })
-        securitiesTab.focus()
+      if (listTab && !listTab.closest('[hidden]')) {
+        listTab.scrollIntoView?.({ block: 'nearest' })
+        listTab.focus()
         return
       }
       const add = Array.from(strip.querySelectorAll<HTMLButtonElement>('.form-add'))
@@ -340,6 +355,9 @@ export default function PortfolioPage() {
     setAccounts(snap.accounts)
     setPrimaryName(snap.primaryName)
     setTransactions(snap.transactions)
+    // `?? null`: a snapshot cached before Positions existed has neither.
+    setPositions(snap.positions ?? null)
+    setPositionsError(snap.positionsError ?? null)
     setDividends(snap.dividends)
     setDividendEvents(snap.dividendEvents)
     setByType(snap.byType)
@@ -404,8 +422,14 @@ export default function PortfolioPage() {
       // rule). A null roster offers no completions and warns about nothing.
       fetchPortfolioAccounts().catch(() => null),
       fetchHousehold().catch(() => null),
+      // Manage › Positions. Its failure is the tab's to say (the Positions panel's banner, with the
+      // page's reload as its retry), never the page's: holdings and charts stand without it.
+      fetchPositions(owner).then(
+        (read) => ({ read, error: null }),
+        (err: unknown) => ({ read: null, error: describeError(err, 'the positions') }),
+      ),
     ])
-      .then(([h, secs, txns, divs, typ, acct, spark, hist, real, status, divEvents, roster, people]) => {
+      .then(([h, secs, txns, divs, typ, acct, spark, hist, real, status, divEvents, roster, people, held]) => {
         if (seq !== seqRef.current) return
         const snapshot: PortfolioSnapshot = {
           holdings: h,
@@ -415,6 +439,8 @@ export default function PortfolioPage() {
           // is where the household is already in hand.
           primaryName: people?.people.find((person) => person.is_primary)?.name ?? null,
           transactions: txns,
+          positions: held.read,
+          positionsError: held.error,
           dividends: divs,
           dividendEvents: divEvents,
           byType: typ,
@@ -981,6 +1007,18 @@ export default function PortfolioPage() {
                     onChange={setTab}
                     panelIds={RECORD_PANEL_IDS}
                   />
+                  <div id={RECORD_PANEL_IDS.positions} role="tabpanel" aria-label="Positions" hidden={tab !== 'positions'}>
+                    <PositionsPanel
+                      positions={positions}
+                      error={positionsError}
+                      securities={securities}
+                      accounts={accountLabels}
+                      primaryName={primaryName}
+                      reloading={reloading}
+                      onChanged={reload}
+                      onShowTransactions={() => setTab('transactions')}
+                    />
+                  </div>
                   <div id={RECORD_PANEL_IDS.transactions} role="tabpanel" aria-label="Transactions" hidden={tab !== 'transactions'}>
                     <TransactionsPanel
                       securities={securities}

@@ -45,6 +45,11 @@ vi.mock('../api/prices', async (importOriginal) => ({
   refreshPrices: vi.fn(),
 }))
 vi.mock('../api/household', () => ({ fetchHousehold: vi.fn() }))
+// Manage's Positions tab (2026-12-18 portfolio positions spec §10): its read joins the page's load.
+vi.mock('../api/positions', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../api/positions')>()),
+  fetchPositions: vi.fn(),
+}))
 vi.mock('../api/allocation', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../api/allocation')>()),
   fetchAllocationData: vi.fn(), fetchClassifications: vi.fn(), fetchEmployerExposure: vi.fn(),
@@ -90,6 +95,8 @@ vi.mock('../components/portfolio/performanceEvents', async (importOriginal) => {
 })
 
 import { fetchHousehold } from '../api/household'
+import { fetchPositions } from '../api/positions'
+import { POSITIONS } from '../testing/positionsFixtures'
 import { buildPerformanceEvents } from '../components/portfolio/performanceEvents'
 import { fetchAllocationData, fetchClassifications, fetchEmployerExposure } from '../api/allocation'
 import {
@@ -293,6 +300,7 @@ beforeEach(() => {
   vi.mocked(fetchPriceHistory).mockResolvedValue({ ticker: 'VOO', points: [] })
   vi.mocked(fetchHousehold).mockResolvedValue(household())
   vi.mocked(fetchPortfolioAccounts).mockResolvedValue(ACCOUNTS)
+  vi.mocked(fetchPositions).mockResolvedValue(POSITIONS)
 })
 
 afterEach(() => {
@@ -519,6 +527,8 @@ it('paints instantly from a seeded snapshot under the household key and revalida
     accounts: ACCOUNTS,
     primaryName: 'Me',
     transactions: TRANSACTIONS,
+    positions: POSITIONS,
+    positionsError: null,
     dividends: DIVIDENDS,
     dividendEvents: [],
     byType: allocationOut('type'),
@@ -552,6 +562,8 @@ it('leaves the charts still when the revalidation payload is identical', async (
     accounts: ACCOUNTS,
     primaryName: 'Me',
     transactions: TRANSACTIONS,
+    positions: POSITIONS,
+    positionsError: null,
     dividends: DIVIDENDS,
     dividendEvents: [],
     byType: allocationOut('type'),
@@ -593,6 +605,8 @@ it('keys the snapshot by owner — a chip flip is a cache MISS that re-arms the 
     accounts: ACCOUNTS,
     primaryName: 'Me',
     transactions: TRANSACTIONS,
+    positions: POSITIONS,
+    positionsError: null,
     dividends: DIVIDENDS,
     dividendEvents: [],
     byType: allocationOut('type'),
@@ -627,6 +641,8 @@ it('leaves the charts still when a chip flip returns to a warm scope', async () 
     accounts: ACCOUNTS,
     primaryName: 'Me',
     transactions: TRANSACTIONS,
+    positions: POSITIONS,
+    positionsError: null,
     dividends: DIVIDENDS,
     dividendEvents: [],
     byType: allocationOut('type'),
@@ -706,6 +722,8 @@ it('applies a revalidation that matches the cache but not the screen', async () 
     accounts: ACCOUNTS,
     primaryName: 'Me',
     transactions: TRANSACTIONS,
+    positions: POSITIONS,
+    positionsError: null,
     dividends: DIVIDENDS,
     dividendEvents: [],
     byType: allocationOut('type'),
@@ -733,6 +751,8 @@ it('applies a revalidation that matches the cache but not the screen', async () 
     accounts: ACCOUNTS,
     primaryName: 'Me',
     transactions: TRANSACTIONS,
+    positions: POSITIONS,
+    positionsError: null,
     dividends: DIVIDENDS,
     dividendEvents: [],
     byType: allocationOut('type'),
@@ -1104,6 +1124,8 @@ describe("the household's ledgers never hold a person's view", () => {
       accounts: ACCOUNTS,
       primaryName: 'Me',
       transactions: TRANSACTIONS,
+      positions: POSITIONS,
+      positionsError: null,
       dividends: DIVIDENDS,
       dividendEvents: [],
       byType: allocationOut('type'),
@@ -1332,6 +1354,7 @@ describe('PortfolioPage — shell scope', () => {
     const scrollBy = vi.spyOn(window, 'scrollBy').mockImplementation(() => {})
     try {
       renderPage('/portfolio?section=manage&owner=2')
+      fireEvent.click(await screen.findByRole('tab', { name: 'Transactions' }))
       const handle = await screen.findByRole('button', {
         name: 'Reorder VOO buy, Fidelity Brokerage',
       })
@@ -1366,6 +1389,8 @@ describe('PortfolioPage — shell scope', () => {
       accounts: ACCOUNTS,
       primaryName: 'Me',
       transactions: [TRANSACTIONS[0], second],
+      positions: POSITIONS,
+      positionsError: null,
       dividends: DIVIDENDS,
       dividendEvents: [],
       byType: allocationOut('type'),
@@ -1383,6 +1408,7 @@ describe('PortfolioPage — shell scope', () => {
       }),
     )
     renderPage('/portfolio?section=manage')
+    fireEvent.click(screen.getByRole('tab', { name: 'Transactions' }))
     const handle = screen.getByRole('button', { name: 'Reorder VOO buy, Fidelity Brokerage' })
     expect(handle.getAttribute('aria-disabled')).toBe('true')
     land(holdingsOut())
@@ -1404,6 +1430,8 @@ describe('PortfolioPage — shell scope', () => {
       accounts: ACCOUNTS,
       primaryName: 'Me',
       transactions: [TRANSACTIONS[0], second],
+      positions: POSITIONS,
+      positionsError: null,
       dividends: DIVIDENDS,
       dividendEvents: [],
       byType: allocationOut('type'),
@@ -1426,6 +1454,7 @@ describe('PortfolioPage — shell scope', () => {
       scope === SAM.id ? samHoldings : mountHoldings,
     )
     const { container } = renderPage('/portfolio?section=manage')
+    fireEvent.click(screen.getByRole('tab', { name: 'Transactions' }))
     const dimmed = () => container.querySelector('.loading-dim.is-loading') !== null
     const handle = () => screen.getByRole('button', { name: 'Reorder VOO buy, Fidelity Brokerage' })
     // The cached paint revalidates under the dim, and a scope switch starts a newer load while
@@ -1479,7 +1508,7 @@ describe('PortfolioPage — card vocabulary', () => {
     fireEvent.click(screen.getByRole('tab', { name: 'Manage' }))
     const tabs = screen.getByRole('tablist', { name: 'Portfolio records' })
     expect(tabs.className).toContain('segmented-tabs')
-    expect([...tabs.querySelectorAll('[role="tab"]')].map((t) => t.textContent)).toEqual(['Transactions', 'Securities', 'Realized'])
+    expect([...tabs.querySelectorAll('[role="tab"]')].map((t) => t.textContent)).toEqual(['Positions', 'Transactions', 'Securities', 'Realized'])
     expect(document.querySelector('.tab-row')).toBeNull()
     fireEvent.click(screen.getByRole('tab', { name: 'Realized' }))
     const panel = document.getElementById('portfolio-records-realized') as HTMLElement
@@ -1573,7 +1602,7 @@ describe('PortfolioPage — tab badges (2026-12-16 secondary tabs §5)', () => {
     // A cached paint is not the live load: the read waits for the load, which never answers here.
     setSnapshot('portfolio:all', {
       holdings: holdingsOut(), securities: SECURITIES, accounts: ACCOUNTS, primaryName: 'Me',
-      transactions: TRANSACTIONS, dividends: DIVIDENDS, dividendEvents: [],
+      transactions: TRANSACTIONS, positions: POSITIONS, positionsError: null, dividends: DIVIDENDS, dividendEvents: [],
       byType: allocationOut('type'), byAccount: allocationOut('account'), sparklines: {},
       history: HISTORY, realized: REALIZED, refreshStatus: STATUS,
     })
@@ -1603,5 +1632,58 @@ describe('PortfolioPage — tab badges (2026-12-16 secondary tabs §5)', () => {
     vi.mocked(fetchHoldings).mockReturnValue(new Promise(() => {}))
     renderPage()
     expect(document.querySelector('.local-section-badge')).toBeNull()
+  })
+})
+
+// 2026-12-18 portfolio positions spec §10: Manage opens on Positions; the ledger stays beside it as
+// Transactions, unchanged.
+describe('PortfolioPage — Positions', () => {
+  it('opens Manage on Positions, read in the page’s scope with the rest of its load', async () => {
+    renderPage('/portfolio?section=manage')
+    expect(await screen.findByRole('tab', { name: 'Positions', selected: true })).toBeTruthy()
+    const panel = document.getElementById('portfolio-records-positions') as HTMLElement
+    expect(panel.hidden).toBe(false)
+    expect(panel.getAttribute('role')).toBe('tabpanel')
+    expect(within(panel).getByRole('region', { name: 'Positions table' })).toBeTruthy()
+    expect(document.getElementById('portfolio-records-transactions')?.hidden).toBe(true)
+    expect(fetchPositions).toHaveBeenCalledWith(null)
+    fireEvent.click(await screen.findByRole('button', { name: 'Sam' }))
+    await waitFor(() => expect(fetchPositions).toHaveBeenCalledWith(SAM.id))
+  })
+
+  it('arrives on Positions from ?tab=positions, on its tab rather than in a dialog', async () => {
+    renderPage('/portfolio?tab=positions')
+    const tab = await screen.findByRole('tab', { name: 'Positions', selected: true })
+    await waitFor(() => expect(document.activeElement).toBe(tab))
+    expect(screen.queryByRole('combobox', { name: 'Security' })).toBeNull()
+    expect(screen.getByTestId('location').textContent).not.toContain('tab=')
+  })
+
+  it('still arrives on the ledger from ?tab=transactions', async () => {
+    renderPage('/portfolio?tab=transactions')
+    expect(await screen.findByRole('tab', { name: 'Transactions', selected: true })).toBeTruthy()
+    await waitFor(() => expect(document.activeElement).toBe(document.getElementById('txn-security')))
+  })
+
+  it('opens Transactions from a typed line backed by dated trades', async () => {
+    renderPage('/portfolio?section=manage')
+    fireEvent.click(await screen.findByRole('button', { name: 'Open the ACMX trades in Example Typed on Transactions' }))
+    expect(screen.getByRole('tab', { name: 'Transactions', selected: true })).toBeTruthy()
+    expect(document.getElementById('portfolio-records-transactions')?.hidden).toBe(false)
+  })
+
+  it('keeps the page when the positions cannot be read, and says so on the tab', async () => {
+    vi.mocked(fetchPositions).mockRejectedValue(new ApiError('down', 500))
+    renderPage('/portfolio?section=manage')
+    await screen.findByRole('tab', { name: 'Positions', selected: true })
+    const panel = document.getElementById('portfolio-records-positions') as HTMLElement
+    await waitFor(() =>
+      expect(panel.querySelector('.error-banner')?.textContent).toContain(
+        "Couldn't load the positions — the server had a problem (HTTP 500)",
+      ),
+    )
+    // The rest of the page stands.
+    fireEvent.click(screen.getByRole('tab', { name: 'Holdings' }))
+    expect(await screen.findByText('Portfolio value')).toBeTruthy()
   })
 })
