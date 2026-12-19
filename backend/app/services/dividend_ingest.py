@@ -27,6 +27,7 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import DividendPayment, PositionTransaction
+from app.services.connections.position_guards import stand_in_pairs
 from app.services.portfolio_calc import SHARE_Q, fold_transactions
 from app.services.price_provider import DailyBar
 from app.services.price_service import DIVIDEND_MAX_ABS, HISTORY_WINDOW_DAYS
@@ -120,6 +121,11 @@ async def ingest_dividends(
         }
     )
     holdings_by_date = {d: shares_on(txns, d) for d in event_dates}
+    # A stand-in (a plan fund a brokerage link shows as the public fund it tracks, 2026-12-18
+    # portfolio positions spec §6.6) is paid nothing: the public fund's dividends never reach
+    # the plan. It gets no desired row, so the self-heal below also removes the in-window auto
+    # rows it was given before it became a stand-in.
+    stand_ins = await stand_in_pairs(db)
 
     desired: dict[tuple[int, int, date], dict] = {}
     overlap = timedelta(days=MANUAL_OVERLAP_DAYS)
@@ -142,7 +148,7 @@ async def ingest_dividends(
                 result.skipped_manual_overlap += 1
                 continue
             for (pos_sec_id, account_id), shares in holdings_by_date[event_date].items():
-                if pos_sec_id != sec_id or shares <= 0:
+                if pos_sec_id != sec_id or shares <= 0 or (sec_id, account_id) in stand_ins:
                     continue
                 amount = (shares * bar.dividend).quantize(MONEY_Q, rounding=ROUND_HALF_UP)
                 if amount == 0:
@@ -162,7 +168,8 @@ async def ingest_dividends(
 
     # Self-heal: in-window auto rows of THIS run's securities that the run no longer
     # produces — the event left the feed, the holding became 0 after a transaction fix,
-    # or a manual row now overlaps (manual wins; the auto duplicate removes itself).
+    # a manual row now overlaps (manual wins; the auto duplicate removes itself), or the
+    # position became a stand-in.
     stale_ids = [row.id for key, row in existing.items() if key not in desired]
     if stale_ids:
         await db.execute(delete(DividendPayment).where(DividendPayment.id.in_(stale_ids)))

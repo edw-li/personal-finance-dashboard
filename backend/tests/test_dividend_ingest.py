@@ -5,9 +5,17 @@ import pytest
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 
-from app.models import DividendPayment, PortfolioAccount, PositionTransaction, Security
+from app.models import (
+    DividendPayment,
+    PortfolioAccount,
+    PortfolioLink,
+    PortfolioLinkPosition,
+    PositionTransaction,
+    Security,
+)
 from app.services.dividend_ingest import DividendIngestResult, ingest_dividends, shares_on
 from app.services.price_provider import DailyBar
+from tests import connections_factories as cf
 from tests.portfolio_factories import acct
 
 TODAY = date(2026, 8, 20)
@@ -421,3 +429,39 @@ async def test_self_heal_scope_is_keyed_by_the_account_row(db):
     await db.commit()
     assert counts(second) == (0, 1, 1, 0)  # RH rewritten, Fidelity's row removed
     assert [r.account for r in await dividend_rows(db)] == ["RH Taxable"]
+
+
+async def test_a_stand_in_records_no_dividends_and_loses_the_ones_it_had(db):
+    """2026-12-18 portfolio positions spec §6.6: a plan fund shown as a public fund it tracks
+    (a stand-in) gets no automatic dividends, since that fund pays none into the plan. The
+    self-heal removes the in-window rows it was given before it became a stand-in; the same
+    security held directly elsewhere is paid as before."""
+    sec = await seed_security(db, "ACMX")
+    login = await cf.login(db, "login-1", provider="snaptrade", institution="Example Brokerage")
+    plan = await cf.external(db, login, "plan-1", kind="investment", name="Example Plan")
+    link = PortfolioLink(connection_account_id=plan.id, account="Example Plan")
+    db.add(link)
+    await db.flush()
+    db.add(
+        PortfolioLinkPosition(
+            link_id=link.id, part="all", symbol="PLN1", shown_as="ACMX", cost_source="carried"
+        )
+    )
+    stand_in = txn(sec.id, "Example Plan", "10", sort_index=10)
+    stand_in.source = "sync"
+    db.add_all(
+        [
+            stand_in,
+            txn(sec.id, "Example IRA", "5", sort_index=20),
+            auto(sec.id, "Example Plan", date(2026, 6, 19), "8.20"),  # before it stood in
+        ]
+    )
+    await db.commit()
+
+    result = await ingest_dividends(db, {sec.id: [bar(date(2026, 6, 19), "0.8200")]}, today=TODAY)
+    await db.commit()
+
+    assert counts(result) == (1, 0, 1, 0)
+    assert [(r.account, r.ex_date, r.amount) for r in await dividend_rows(db)] == [
+        ("Example IRA", date(2026, 6, 19), Decimal("4.10")),
+    ]
