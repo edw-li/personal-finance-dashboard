@@ -8,9 +8,11 @@ the way `alembic check` does, run downgrade(), and see the six gone. The full ch
 run through the alembic CLI on a scratch database (upgrade head, check, downgrade -1).
 
 f12026121703 later added three columns to one of the six (a reading's share count), and
-f12026121705 four more to two of them (what a reading held, and the holding a split is by), so
-the comparison with the models is made after those revisions' upgrades too, as the chain runs
-them."""
+f12026121705 four more to two of them (what a reading held, and the holding a split is by), and
+f12026121801 one more (a reading's deposits), so the comparison with the models is made after
+those revisions' upgrades too, as the chain runs them. f12026121801 also creates the portfolio
+link tables, which hold a foreign key into the six, and an index on position_transactions; both
+are dropped first, as a downgrade past that revision would drop them."""
 
 import importlib.util
 from pathlib import Path
@@ -18,7 +20,7 @@ from pathlib import Path
 from alembic.autogenerate import compare_metadata
 from alembic.migration import MigrationContext
 from alembic.operations import Operations
-from sqlalchemy import inspect
+from sqlalchemy import inspect, text
 
 from app.database import Base
 
@@ -36,10 +38,18 @@ SIX = (
     "account_rules",
     "sync_months",
 )
-LATER = ("bank_transactions", "bank_transaction_feeds", "spending_feed_accounts")
+LATER = (
+    "bank_transactions",
+    "bank_transaction_feeds",
+    "spending_feed_accounts",
+    "portfolio_link_changes",
+    "portfolio_link_positions",
+    "portfolio_links",
+)
 # The later revisions that alter the six.
 SHARE_COUNTS = MIGRATION.with_name("20261217_0300_f12026121703_reading_share_counts.py")
 HOLDINGS = MIGRATION.with_name("20261217_0500_f12026121705_reading_holdings.py")
+PORTFOLIO_LINKS = MIGRATION.with_name("20261218_0100_f12026121801_portfolio_links.py")
 
 
 def _migration(path: Path = MIGRATION):
@@ -82,18 +92,22 @@ def _prove(sync_conn) -> dict[str, object]:
     # so they go too, as a downgrade past that revision would drop them first.
     tables = [Base.metadata.tables[name] for name in (*SIX, *LATER)]
     Base.metadata.drop_all(sync_conn, tables=tables)
+    sync_conn.execute(text("DROP INDEX ux_position_txn_sync"))
     before = set(inspect(sync_conn).get_table_names())
     context = MigrationContext.configure(sync_conn, opts={"target_metadata": Base.metadata})
     share_counts = _migration(SHARE_COUNTS)
     holdings = _migration(HOLDINGS)
+    portfolio_links = _migration(PORTFOLIO_LINKS)
     with Operations.context(context):
         migration.upgrade()
     after_up = set(inspect(sync_conn).get_table_names())
     with Operations.context(context):
         share_counts.upgrade()
         holdings.upgrade()
+        portfolio_links.upgrade()
     drift = [diff for diff in compare_metadata(context, Base.metadata) if _table_of(diff)]
     with Operations.context(context):
+        portfolio_links.downgrade()
         holdings.downgrade()
         share_counts.downgrade()
         migration.downgrade()
