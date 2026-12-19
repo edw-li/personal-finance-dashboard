@@ -598,8 +598,13 @@ async def plan_link(
 
     # A holding no row can be worked out for at this reading, with a typed position under its
     # ticker, takes that position over as it stands (§7.1): its typed rows go to `before`, so
-    # the link's row must hold what they held until a read can value it.
+    # the link's row must hold what they held until a read can value it. Where its cost is
+    # carried in dollars, the typed cost is the figure carried on from here (a cost the reader
+    # typed for it in this review, before that): the first read that can value the holding
+    # grows or shrinks it by the carry rule, and never replaces it with what the units are
+    # worth that day.
     taken_over: set[tuple[str, str]] = set()
+    typed_cost: dict[tuple[str, str], Decimal] = {}
     for outcome in outcomes:
         key = (outcome.part, outcome.symbol)
         mem = remembered.get(key)
@@ -618,11 +623,19 @@ async def plan_link(
         if not _held(pos):
             continue
         assert pos is not None
-        remembered[key] = replace(
-            mem or Remembered(part=key[0], symbol=key[1]),
-            shares=_units(pos.shares),
-            cost=_cents(pos.cost_basis),
-        )
+        mem = mem or Remembered(part=key[0], symbol=key[1])
+        cost = typed_cost[key] = _cents(pos.cost_basis)
+        if key in given and mem.carried_cost is not None:
+            cost = mem.carried_cost
+        elif outcome.cost_source == CARRIED and mem.carried_cost is None:
+            # It covers the typed shares; a stand-in's units are the plan's, not shares, so
+            # its cost has no count beside it: "as of" the first read that values it (§5.5).
+            mem = replace(
+                mem,
+                carried_cost=cost,
+                carried_units=None if outcome.stand_in else _units(pos.shares),
+            )
+        remembered[key] = replace(mem, shares=_units(pos.shares), cost=cost)
         taken_over.add(key)
     if taken_over:
         outcomes = work_out(holdings, list(remembered.values()), context)
@@ -719,6 +732,8 @@ async def plan_link(
                 carried = _carried_out(seeds[key].before, seeds[key].added)
             elif key in given:
                 carried = _carried_out(None, ())
+            elif key in typed_cost:
+                carried = _carried_out(typed_cost[key], ())
             else:
                 mem = stored.get(key)
                 if mem is None:

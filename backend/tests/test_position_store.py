@@ -488,6 +488,17 @@ async def test_a_cost_the_brokerage_stops_reporting_is_carried_on_and_says_so_on
     )
 
 
+async def test_a_cost_no_longer_reported_for_a_holding_left_off_the_page_says_nothing(db):
+    link, row = await linked(db, [held("ACMT", "10", "110.00", "100")])
+    await remember(db, link, "all", "ACMT", left_off=True)
+    assert await apply(db, link) == 0
+    day2 = TODAY + timedelta(days=1)
+    await read(db, row, [held("ACMT", "10", "110.00")], day=day2)
+    # It has no row for a cost to be carried on: nothing to say.
+    assert await apply(db, link, today=day2) == 0
+    assert await rows_in(db, TAXABLE) == {}
+
+
 async def test_a_cost_reported_again_at_the_same_figure_says_nothing(db):
     link, row = await linked(db, [held("ACMT", "10", "110.00")])
     await remember(db, link, "all", "ACMT", carried_cost=D("1000.00"), carried_units=D("10"))

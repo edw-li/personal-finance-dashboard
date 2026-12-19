@@ -358,14 +358,17 @@ how a carried cost grew (for the change line), `present`, and whether the row is
    no row; a sync row in the link's Portfolio accounts that no position accounts for is deleted.
 5. The position rows of §4.2 are upserted, removed positions deleted.
 6. Change lines (§4.3) are written for: a row added or removed; a brokerage count that changed (for a
-   stand-in, only when the plan's units changed — the daily re-derivation of stand-in shares is not news); a
+   stand-in, only when the plan's units changed — the daily re-derivation of stand-in shares is not news);
+   the count of a typed position taken over as it stands (§7.1), at the first read that can count or value
+   it and gives it another ("Shares {typed} → {now}", for a stand-in "as {ticker}, first valued at this
+   read"); a
    reported cost per share that moved by a cent or more; a cost the brokerage stopped reporting (one line,
    "Cost basis now carried in dollars", "{institution} no longer reports an average cost", in place of the
    carried cost's own line that read); a cost it reports again after one carried or none, when the row's
    cost basis moves by a cent or more (one line, "Average cost {was} → {now}" by the row's averages,
    "{institution} now reports it"); a carried cost that grew or shrank, with how; a figure that lapsed.
-   Neither switch is said on a first read or for a position held over, and the ESPP part's cost is always
-   its lots'. A row that comes back because the reader put the position back on the page, or
+   Neither switch is said on a first read, for a position held over, or (the cost no longer reported) for
+   one with no row, and the ESPP part's cost is always its lots'. A row that comes back because the reader put the position back on the page, or
    chose its ticker, is theirs: it is recorded where they made the change (§8.2), not as `added`.
 7. Prices (§6.4). `applied_at` is set to when the reading was fetched (not to when this ran, so a link
    saved or a setting changed days after a read does not make that read look current), `applied_reading`
@@ -468,8 +471,12 @@ saves exactly what was shown):
   link remembers no figures for, and whose ticker has a typed position in its account: the link's row holds
   that position's folded shares and cost basis (stored as the position's `shares` and `cost`), so the typed
   rows it replaces (§7.2 step 2) are never taken away with nothing in their place. Its status is `same`;
-  later reads keep the row as it is until one can value the holding. A holding left off gives its typed
-  rows up as any other; one with no typed position has no row (`unvalued`).
+  later reads keep the row as it is until one can value the holding. Where its cost is carried in dollars,
+  the typed cost basis is the carried cost from here on (a cost the reader types for it in the review
+  instead, which is then the row's cost at once): it covers the typed shares, or for a stand-in has no
+  count beside it ("as of" the first read that values it, §5.5), so that read grows or shrinks it by the
+  carry rule and never replaces it with what the units are worth that day. A holding left off gives its
+  typed rows up as any other; one with no typed position has no row (`unvalued`).
 
 Answer `PortfolioLinkPreviewOut`:
 

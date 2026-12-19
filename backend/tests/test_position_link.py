@@ -631,8 +631,45 @@ async def test_a_taken_over_stand_in_follows_the_reading_once_it_can_be_valued(d
     link = await link_row(db, row)
     await apply_link(db, link, today=TODAY, now=NOW, lapse=True)
     await db.commit()
-    # 40 plan units × 25 ÷ 50 = 20 shares; with no carried cost, 40 units at the read's 25.
-    assert await folded(db, PLAN) == {"ACMX": (D("20"), D("1000.00"))}
+    # 40 plan units × 25 ÷ 50 = 20 shares, at the typed position's cost: the cost it took over
+    # is carried on, never replaced by what the units are worth at this read.
+    assert await folded(db, PLAN) == {"ACMX": (D("20"), D("810.00"))}
+    stored = (await positions_of(db, link))[("all", "PLN1")]
+    assert (stored.carried_cost, stored.carried_units) == (D("810.00"), D("40"))
+    # The count and the cost are what they were: nothing to say.
+    assert [line[0] for line in await lines_of(db, link)] == ["linked"]
+
+
+async def test_a_taken_over_stand_in_first_valued_at_another_count_says_so(db):
+    row, positions = await unvalued_setup(db)
+    await save(db, row, account=PLAN, positions=positions)
+    acmx = await db.scalar(select(Security).where(Security.ticker == "ACMX"))
+    db.add(LatestPrice(security_id=acmx.id, price=D("40.00"), quoted_at=NOW, source="yfinance"))
+    await db.commit()
+    link = await link_row(db, row)
+    await apply_link(db, link, today=TODAY, now=NOW, lapse=True)
+    await db.commit()
+    # 40 plan units × 25 ÷ 40 = 25 shares, where 20 were typed; the cost stays the typed 810.00.
+    assert await folded(db, PLAN) == {"ACMX": (D("25"), D("810.00"))}
+    assert (await lines_of(db, link))[1:] == [
+        ("shares", PLAN, "ACMX", "Shares 20 → 25", "as ACMX, first valued at this read"),
+    ]
+
+
+async def test_a_cost_typed_for_a_stand_in_that_cannot_be_valued_is_its_rows_cost(db):
+    row, positions = await unvalued_setup(db)
+    positions = [{**positions[0], "cost": "700"}]
+    pln1 = by_key(await plan(db, row, account=PLAN, positions=positions))["all:PLN1"]
+    assert pln1.status == "cost"
+    assert figures(pln1) == (("20", "40.5000", "810.00"), ("20", "35.0000", "700.00"))
+    await save(db, row, account=PLAN, positions=positions)
+    assert await folded(db, PLAN) == {"ACMX": (D("20"), D("700.00"))}
+    acmx = await db.scalar(select(Security).where(Security.ticker == "ACMX"))
+    db.add(LatestPrice(security_id=acmx.id, price=D("50.00"), quoted_at=NOW, source="yfinance"))
+    await db.commit()
+    await apply_link(db, await link_row(db, row), today=TODAY, now=NOW, lapse=True)
+    await db.commit()
+    assert await folded(db, PLAN) == {"ACMX": (D("20"), D("700.00"))}
 
 
 async def test_a_holding_whose_count_was_not_read_takes_the_typed_position_over(db):
@@ -652,6 +689,37 @@ async def test_a_holding_whose_count_was_not_read_takes_the_typed_position_over(
     await apply_link(db, link, today=TODAY, now=NOW, lapse=True)
     await db.commit()
     assert await folded(db, TAXABLE) == {"ACMT": (D("12"), D("246.00"))}
+    # The first read that counts it says what moved from the typed figures.
+    assert (await lines_of(db, link))[1:] == [
+        ("shares", TAXABLE, "ACMT", "Shares 10 → 12", "Example Brokerage reported"),
+        (
+            "cost",
+            TAXABLE,
+            "ACMT",
+            "Average cost $20.00 → $20.50",
+            "Example Brokerage now reports it",
+        ),
+    ]
+
+
+async def test_a_taken_over_holding_with_no_reported_cost_carries_the_typed_cost_on(db):
+    await security(db, "ACMT", price="25.00")
+    await typed(db, TAXABLE, "ACMT", "10", "20", sort_index=10)
+    row = await brokerage(db, [held("ACMT", None, "25.00")])
+    await save(db, row)
+    assert await folded(db, TAXABLE) == {"ACMT": (D("10"), D("200.00"))}
+
+    await read(db, row, [held("ACMT", "12", "25.00")])
+    link = await link_row(db, row)
+    await apply_link(db, link, today=TODAY, now=NOW, lapse=True)
+    await db.commit()
+    # The 200.00 typed for 10 shares, and the 2 more at the read's 25.00: never 12 at 25.00.
+    assert await folded(db, TAXABLE) == {"ACMT": (D("12"), D("250.00"))}
+    said = (await lines_of(db, link))[1:]
+    assert [line[:4] for line in said] == [
+        ("shares", TAXABLE, "ACMT", "Shares 10 → 12"),
+        ("cost", TAXABLE, "ACMT", "Cost basis $200.00 → $250.00"),
+    ]
 
 
 async def test_a_stand_in_that_cannot_be_valued_with_no_typed_position_has_no_row(db):

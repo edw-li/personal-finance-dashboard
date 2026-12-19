@@ -402,6 +402,22 @@ def _moved(
             lines.append(("shares", f"Shares {change}", f"{institution} less ESPP"))
         else:
             lines.append(("shares", f"Shares {change}", f"{institution} reported"))
+    elif old.units is None and old.shares is not None and row is not None:
+        # A typed position the link took over before it could count or value the holding
+        # (position_link.plan_link): the first read that can says what its count moved by.
+        was, now = _q(old.shares, UNIT), _q(row[0], UNIT)
+        if was != now:
+            assert was is not None and now is not None
+            change = f"{_shares_text(was)} → {_shares_text(now)}"
+            if outcome.stand_in:
+                detail = f"as {outcome.ticker}, first valued at this read"
+            elif outcome.part == ESPP:
+                detail = "from your ESPP lots"
+            elif outcome.part == REST:
+                detail = f"{institution} less ESPP"
+            else:
+                detail = f"{institution} reported"
+            lines.append(("shares", f"Shares {change}", detail))
 
     was_cost, now_cost = old.reported_cost, outcome.reported_cost
     if (
@@ -417,9 +433,10 @@ def _moved(
                 f"{institution} reported",
             )
         )
-    if outcome.cost_source == CARRIED and old.reported_cost is not None:
+    if outcome.cost_source == CARRIED and old.reported_cost is not None and row is not None:
         # Carried from the cost it last reported (position_rules.was_reported): one line says
-        # so, whatever the carried figure was before the brokerage reported one.
+        # so, whatever the carried figure was before the brokerage reported one. A position
+        # with no row (left off the page, waiting for a ticker) has no cost to say it of.
         lines.append(
             (
                 "cost",
