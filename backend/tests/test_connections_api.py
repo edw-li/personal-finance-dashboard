@@ -1970,7 +1970,10 @@ async def test_a_linked_account_is_not_moved_to_other_portfolio_accounts(
     assert again.json()["portfolio"]["award_cost"] == "none"
 
 
-@pytest.mark.parametrize("cost", ["1e30", "5000000000000", "-1e30"])
+# The last two round to a figure one cent past the column once kept to the cent.
+@pytest.mark.parametrize(
+    "cost", ["1e30", "5000000000000", "-1e30", "999999999999.995", "-999999999999.995"]
+)
 async def test_a_carried_cost_past_what_the_column_holds_is_refused(
     auth_client, db, providers, cost
 ):

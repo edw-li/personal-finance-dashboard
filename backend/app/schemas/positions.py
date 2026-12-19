@@ -30,9 +30,10 @@ Shares = Annotated[Decimal, _places(UNIT)]
 PerShare = Annotated[Decimal, _places(PER_SHARE)]
 
 # What the columns hold: shares Numeric(16,6), an own cost per share Numeric(20,10), a carried
-# cost Numeric(14,2). A figure past them is refused as a 422, not a database error.
-SHARES_LIMIT = Decimal("1e10")
-PER_SHARE_LIMIT = Decimal("1e10")
+# cost Numeric(14,2). A figure past the largest one holds is refused as a 422, not a database
+# error; each bound is that largest figure, so nothing under it rounds up past the column.
+SHARES_LIMIT = Decimal("9999999999.999999")
+PER_SHARE_LIMIT = Decimal("9999999999.9999999999")
 # CARRIED_LIMIT (the carried cost's) comes from schemas/connections.py: the link's body bounds a
 # carried cost by the same figure.
 
@@ -149,19 +150,19 @@ class OwnSharesPatch(_Patch):
     mode: Literal["own"]
     # At least one unit of the six places a share count is kept to: less would be stored as no
     # shares at all, and the row would vanish.
-    value: Decimal = Field(ge=UNIT, lt=SHARES_LIMIT)
+    value: Decimal = Field(ge=UNIT, le=SHARES_LIMIT)
     keep: bool = False
 
 
 class OwnCostPatch(_Patch):
     mode: Literal["own"]
-    value: Decimal = Field(ge=0, lt=PER_SHARE_LIMIT)  # per share
+    value: Decimal = Field(ge=0, le=PER_SHARE_LIMIT)  # per share
     keep: bool = False
 
 
 class CarriedCostPatch(_Patch):
     mode: Literal["carried"]
-    value: Decimal = Field(ge=0, lt=CARRIED_LIMIT)  # a dollar total, as of today
+    value: Decimal = Field(ge=0, le=CARRIED_LIMIT)  # a dollar total, as of today
 
 
 SharesPatch = Annotated[FollowPatch | OwnSharesPatch, Field(discriminator="mode")]

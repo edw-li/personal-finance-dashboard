@@ -967,6 +967,14 @@ async def test_a_patch_body_is_checked(auth_client, db):
     # Less than one unit of the share precision would be stored as no shares at all.
     tiny = {"shares": {"mode": "own", "value": "0.0000001", "keep": False}}
     await patch(auth_client, acmt.id, tiny, 422)
+    # A figure that rounds to one past what its column holds is refused the same way.
+    over = {"shares": {"mode": "own", "value": "9999999999.9999999", "keep": False}}
+    await patch(auth_client, acmt.id, over, 422)
+    over = {"cost": {"mode": "own", "value": "9999999999.99999999999", "keep": False}}
+    await patch(auth_client, acmt.id, over, 422)
+    plan = await position_of(db, link, "PLN1")
+    over = {"cost": {"mode": "carried", "value": "999999999999.995"}}
+    await patch(auth_client, plan.id, over, 422)
     assert await set_lines(db, link) == []
 
 
