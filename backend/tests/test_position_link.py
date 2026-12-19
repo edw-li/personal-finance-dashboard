@@ -832,6 +832,34 @@ async def test_a_re_review_applies_a_changed_setting_and_restarts_a_paused_link(
     assert [line[3].split(":")[0] for line in await lines_of(db, link)] == ["Linked", "Reviewed"]
 
 
+async def test_a_re_review_carries_a_cost_the_brokerage_stopped_reporting_from_its_last(db):
+    await security(db, "ACMT", price="110.00")
+    row = await brokerage(db, [held("ACMT", "10", "110.00", "100")])
+    await save(db, row)
+    link = await link_row(db, row)
+    link.status, link.paused_reason = "paused", "Paused for a test."
+    await db.commit()
+    await read(db, row, [held("ACMT", "12", "110.00")])
+
+    acmt = by_key(await plan(db, row))["all:ACMT"]
+    assert (acmt.cost_source, figures(acmt)[1]) == ("carried", ("12", "101.6667", "1220.00"))
+    assert (acmt.carried.before, acmt.carried.added) == (D("1000.00"), D("220.00"))
+    await save(db, row)
+    assert await folded(db, TAXABLE) == {"ACMT": (D("12"), D("1220.00"))}
+
+    # A carried cost the reader types in the same review stands over the one last reported.
+    link = await link_row(db, row)
+    link.status, link.paused_reason = "paused", "Paused for a test."
+    position = (await positions_of(db, link))[("all", "ACMT")]
+    position.reported_cost, position.follow_cost, position.units = D("100"), D("1000.00"), D("10")
+    await db.commit()
+    positions = [{"part": "all", "symbol": "ACMT", "cost": "1500"}]
+    acmt = by_key(await plan(db, row, positions=positions))["all:ACMT"]
+    assert figures(acmt)[1] == ("12", "125.0000", "1500.00")
+    await save(db, row, positions=positions)
+    assert await folded(db, TAXABLE) == {"ACMT": (D("12"), D("1500.00"))}
+
+
 async def test_a_re_review_changes_the_cost_of_award_shares(db):
     row = await awards_setup(db)
     await save(db, row, account=ESPP, rest_account=AWARDS, award_cost="none")

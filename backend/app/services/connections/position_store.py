@@ -51,6 +51,8 @@ from app.services.connections.position_rules import (
     LOTS,
     MAIN,
     MANUAL_PRICED,
+    NONE,
+    REPORTED,
     REST,
     SHARES,
     Added,
@@ -352,7 +354,7 @@ def _lines(
             added = f"Added: {_shares_text(shares)} shares at {_per_share(cost / shares)}"
             lines.append(("added", added, f"{institution} reported"))
     elif outcome.held_over is None:
-        lines += _moved(outcome, old, institution=institution)
+        lines += _moved(outcome, old, row, institution=institution)
     following = (
         "following your ESPP lots again"
         if outcome.part == ESPP
@@ -367,11 +369,16 @@ def _lines(
 
 
 def _moved(
-    outcome: Outcome, old: PortfolioLinkPosition, *, institution: str
+    outcome: Outcome,
+    old: PortfolioLinkPosition,
+    row: tuple[Decimal, Decimal] | None,
+    *,
+    institution: str,
 ) -> list[tuple[str, str, str | None]]:
     """The lines for a position read before: its brokerage count, a reported cost per share
-    that moved by a cent or more, a carried cost that grew or shrank, the lots' cost. A
-    stand-in's count is its plan units, so a quote that moves its shares is not news."""
+    that moved by a cent or more, a cost the brokerage stopped or started reporting, a carried
+    cost that grew or shrank, the lots' cost. A stand-in's count is its plan units, so a quote
+    that moves its shares is not news."""
     lines: list[tuple[str, str, str | None]] = []
     units_moved = (
         old.units is not None
@@ -410,7 +417,31 @@ def _moved(
                 f"{institution} reported",
             )
         )
-    if outcome.cost_source == CARRIED and old.carried_cost is not None:
+    if outcome.cost_source == CARRIED and old.reported_cost is not None:
+        # Carried from the cost it last reported (position_rules.was_reported): one line says
+        # so, whatever the carried figure was before the brokerage reported one.
+        lines.append(
+            (
+                "cost",
+                "Cost basis now carried in dollars",
+                f"{institution} no longer reports an average cost",
+            )
+        )
+    elif (
+        outcome.cost_source == REPORTED
+        and old.cost_source in (CARRIED, NONE)
+        and row is not None
+        and old.cost is not None
+        and abs(row[1] - old.cost) >= CENT
+    ):
+        shares, cost = row
+        now = _per_share(cost / shares)
+        if old.shares is not None and old.shares > ZERO:
+            text = f"Average cost {_per_share(old.cost / old.shares)} → {now}"
+        else:
+            text = f"Average cost {now}"
+        lines.append(("cost", text, f"{institution} now reports it"))
+    elif outcome.cost_source == CARRIED and old.carried_cost is not None:
         was, now = _q(old.carried_cost, CENT), _q(outcome.carried_cost, CENT)
         if was is not None and now is not None and was != now:
             text = f"Cost basis {_money(was)} → {_money(now)}"

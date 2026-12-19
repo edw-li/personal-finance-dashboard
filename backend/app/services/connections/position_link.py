@@ -69,6 +69,7 @@ from app.services.connections.position_rules import (
     Outcome,
     Remembered,
     added_cost,
+    was_reported,
     work_out,
 )
 from app.services.connections.position_store import (
@@ -150,6 +151,8 @@ class Plan:
     # link takes over as it stands: their remembered shares and cost are the typed fold's, so
     # the link's row holds those until a read can value the holding.
     taken_over: set[tuple[str, str]] = field(default_factory=set)
+    # Positions whose carried cost the reader typed in the body.
+    given: set[tuple[str, str]] = field(default_factory=set)
     # Whether anything a reader would call a change is in it (a re-review that changes
     # nothing records no line).
     changes: bool = False
@@ -540,10 +543,13 @@ async def plan_link(
         if entry is not None and entry.cost is not None:
             if outcome.cost_source != CARRIED:
                 raise Refused(NOT_CARRIED.format(symbol=outcome.symbol))
+            # The reader's figure is the cost of record: no cost the brokerage reported at the
+            # last read is carried on instead of it (position_rules.was_reported).
             remembered[key] = replace(
                 remembered.get(key) or Remembered(part=key[0], symbol=key[1]),
                 carried_cost=_cents(entry.cost),
                 carried_units=outcome.units,
+                reported_cost=None,
             )
             given.add(key)
             continue
@@ -553,6 +559,8 @@ async def plan_link(
             or outcome.needs_choice
             or outcome.held_over is not None
             or (mem is not None and mem.carried_cost is not None)
+            # A cost the brokerage stops reporting is carried from the one it last reported.
+            or (mem is not None and was_reported(mem))
             or outcome.units is None
         ):
             continue
@@ -639,6 +647,7 @@ async def plan_link(
         remembered=remembered,
         cost_sources={(o.part, o.symbol): o.cost_source for o in outcomes},
         taken_over=taken_over,
+        given=given,
     )
 
     def price_after(outcome: Outcome, security: Security | None) -> Decimal | None:
@@ -712,7 +721,11 @@ async def plan_link(
                 carried = _carried_out(None, ())
             else:
                 mem = stored.get(key)
-                carried = _carried_out(None if mem is None else mem.carried_cost, outcome.added)
+                if mem is None:
+                    was = None
+                else:
+                    was = mem.follow_cost if was_reported(mem) else mem.carried_cost
+                carried = _carried_out(was, outcome.added)
         rows.append(
             PreviewRowOut(
                 key=f"{outcome.part}:{outcome.symbol}",
@@ -1050,6 +1063,9 @@ async def save_link(
         if taken_over:
             # The typed position as it stands: the application writes the link's row with it.
             values |= {"shares": mem.shares, "cost": mem.cost}
+        if key in plan.given:
+            # The reader's carried cost stands over one the brokerage reported at the last read.
+            values["reported_cost"] = None
         for name, value in values.items():
             if getattr(position, name) != value:
                 setattr(position, name, value)

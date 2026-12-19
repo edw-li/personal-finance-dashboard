@@ -259,6 +259,11 @@ stand-in shares). At a read with `units` now:
 - `units > carried_units`: `carried_cost + added(units − carried_units)`.
 - No carried cost yet (a holding that appeared after the link): `added(units)`.
 - With no usable price where one is needed, nothing is carried this read; the next read tries again.
+- **A cost the brokerage stops reporting.** When the last read found a reported cost (its `reported_cost`,
+  `follow_cost` and `units` all known) and this one reports none, the carry starts from `carried_cost =
+  follow_cost` covering `carried_units = units` of the last read — never from a carried figure older than
+  that — and the rules above then apply this read's units to it. A carried cost the reader types in a
+  re-review of that same reading stands instead (§7.1; the save clears the remembered `reported_cost`).
 
 `added(n)`, the cost of `n` new units:
 
@@ -354,8 +359,13 @@ how a carried cost grew (for the change line), `present`, and whether the row is
 5. The position rows of §4.2 are upserted, removed positions deleted.
 6. Change lines (§4.3) are written for: a row added or removed; a brokerage count that changed (for a
    stand-in, only when the plan's units changed — the daily re-derivation of stand-in shares is not news); a
-   reported cost per share that moved by a cent or more; a carried cost that grew or shrank, with how; a
-   figure that lapsed. A row that comes back because the reader put the position back on the page, or
+   reported cost per share that moved by a cent or more; a cost the brokerage stopped reporting (one line,
+   "Cost basis now carried in dollars", "{institution} no longer reports an average cost", in place of the
+   carried cost's own line that read); a cost it reports again after one carried or none, when the row's
+   cost basis moves by a cent or more (one line, "Average cost {was} → {now}" by the row's averages,
+   "{institution} now reports it"); a carried cost that grew or shrank, with how; a figure that lapsed.
+   Neither switch is said on a first read or for a position held over, and the ESPP part's cost is always
+   its lots'. A row that comes back because the reader put the position back on the page, or
    chose its ticker, is theirs: it is recorded where they made the change (§8.2), not as `added`.
 7. Prices (§6.4). `applied_at` is set to when the reading was fetched (not to when this ran, so a link
    saved or a setting changed days after a read does not make that read look current), `applied_reading`

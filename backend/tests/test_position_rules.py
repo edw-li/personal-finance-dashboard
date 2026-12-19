@@ -240,6 +240,64 @@ def test_a_carried_cost_with_no_units_recorded_covers_the_units_read_now():
     assert (result.carried_cost, result.carried_units, result.added) == (D("900"), D("12"), ())
 
 
+def reported_last(**fields) -> Remembered:
+    """ACMT as the last read left it: 10 units the brokerage reported at 100.00 each."""
+    return remembered(
+        units=D("10"),
+        reported_cost=D("100"),
+        follow_shares=D("10"),
+        follow_cost=D("1000.00"),
+        shares=D("10"),
+        cost=D("1000.00"),
+        **fields,
+    )
+
+
+def test_a_cost_the_brokerage_stops_reporting_is_carried_from_the_last_one_known():
+    (result,) = work_out([held(units="10", price="120.00")], [reported_last()], context())
+    assert (result.cost_source, result.carried_cost, result.carried_units, result.added) == (
+        CARRIED,
+        D("1000.00"),
+        D("10"),
+        (),
+    )
+    assert (result.shares, result.cost) == (D("10"), D("1000.00"))
+
+
+def test_units_added_as_the_cost_stops_being_reported_add_at_the_reads_price():
+    (result,) = work_out([held(units="12", price="110.00")], [reported_last()], context())
+    assert (result.carried_cost, result.carried_units, result.cost) == (
+        D("1220.00"),
+        D("12"),
+        D("1220.00"),
+    )
+    assert [(part.units, part.close) for part in result.added] == [(D("2"), D("110.00"))]
+
+
+def test_units_that_leave_as_the_cost_stops_being_reported_take_the_last_average():
+    (result,) = work_out([held(units="4", price="110.00")], [reported_last()], context())
+    assert (result.carried_cost, result.carried_units) == (D("400.00"), D("4"))
+
+
+def test_a_stale_carried_cost_from_before_the_brokerage_reported_one_is_ignored():
+    stale = reported_last(carried_cost=D("50.00"), carried_units=D("2"))
+    (result,) = work_out([held(units="10", price="120.00")], [stale], context())
+    assert (result.carried_cost, result.carried_units, result.cost) == (
+        D("1000.00"),
+        D("10"),
+        D("1000.00"),
+    )
+
+
+def test_a_cost_carried_since_the_last_read_carries_on_as_before():
+    # The read after the switch: nothing reported last time, so the carried figure stands.
+    carrying = remembered(
+        units=D("10"), carried_cost=D("1000.00"), carried_units=D("10"), follow_cost=D("1000.00")
+    )
+    (result,) = work_out([held(units="11", price="130.00")], [carrying], context())
+    assert (result.carried_cost, result.carried_units) == (D("1130.00"), D("11"))
+
+
 # --- the cost of units added (§5.5 added) --------------------------------------------------------
 
 DEPOSITS = (

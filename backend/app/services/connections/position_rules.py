@@ -424,6 +424,13 @@ def _carry(
     return _cents(before + grown[0]), units, grown[1]
 
 
+def was_reported(mem) -> bool:
+    """Whether the last read found a reported cost for the position, with the cost and the
+    units it came to (a Remembered, or a stored position): a cost carried from this read on
+    starts from those (§5.5)."""
+    return mem.reported_cost is not None and mem.follow_cost is not None and mem.units is not None
+
+
 def _listed(
     holding: Holding,
     part: str,
@@ -499,7 +506,13 @@ def _listed(
         follow_cost = _cents(ZERO)
     else:
         by_deposits = part == REST and context.award_cost == AWARD_CLOSE
-        carried, covered, added = _carry(units, mem, holding.price, context, by_deposits)
+        start = mem
+        if was_reported(mem):
+            # The brokerage reported a cost at the last read and no longer does: the carry
+            # starts from the cost it last reported, for the units it covered then, never from
+            # a carried figure older than that.
+            start = replace(mem, carried_cost=mem.follow_cost, carried_units=mem.units)
+        carried, covered, added = _carry(units, start, holding.price, context, by_deposits)
         follow_cost = carried
 
     shares = own_shares if own_shares is not None else follow_shares

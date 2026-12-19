@@ -444,6 +444,69 @@ async def test_a_carried_cost_that_shrinks_says_the_shares_took_their_average_co
     ]
 
 
+async def test_a_cost_the_brokerage_stops_reporting_is_carried_on_and_says_so_once(db):
+    link, row = await linked(db, [held("ACMT", "10", "110.00", "100")])
+    await apply(db, link)
+    day2 = TODAY + timedelta(days=1)
+    await read(db, row, [held("ACMT", "12", "110.00")], day=day2)
+    assert await apply(db, link, today=day2) == 2
+    # 1000.00 it last reported for 10, and 2 more at the read's 110.00.
+    assert await folded(db, TAXABLE) == {"ACMT": (D("12"), D("1220.00"))}
+    assert (await lines_of(db, link))[1:] == [
+        ("shares", TAXABLE, "ACMT", "Shares 10 → 12", SAID),
+        (
+            "cost",
+            TAXABLE,
+            "ACMT",
+            "Cost basis now carried in dollars",
+            "Example Brokerage no longer reports an average cost",
+        ),
+    ]
+    position = (await positions_of(db, link))[("all", "ACMT")]
+    assert (position.cost_source, position.carried_cost, position.carried_units) == (
+        "carried",
+        D("1220.00"),
+        D("12"),
+    )
+
+    # The next read carries on as any carried cost does, with no word about the switch.
+    day3 = TODAY + timedelta(days=2)
+    await read(db, row, [held("ACMT", "12", "120.00")], day=day3)
+    assert await apply(db, link, today=day3) == 0
+
+    # The brokerage reports a cost again: one line, from the row's average to its own.
+    day4 = TODAY + timedelta(days=3)
+    await read(db, row, [held("ACMT", "12", "120.00", "105")], day=day4)
+    assert await apply(db, link, today=day4) == 1
+    assert await folded(db, TAXABLE) == {"ACMT": (D("12"), D("1260.00"))}
+    assert (await lines_of(db, link))[-1] == (
+        "cost",
+        TAXABLE,
+        "ACMT",
+        "Average cost $101.6667 → $105.00",
+        "Example Brokerage now reports it",
+    )
+
+
+async def test_a_cost_reported_again_at_the_same_figure_says_nothing(db):
+    link, row = await linked(db, [held("ACMT", "10", "110.00")])
+    await remember(db, link, "all", "ACMT", carried_cost=D("1000.00"), carried_units=D("10"))
+    await apply(db, link)
+    day2 = TODAY + timedelta(days=1)
+    await read(db, row, [held("ACMT", "10", "110.00", "100")], day=day2)
+    assert await apply(db, link, today=day2) == 0
+    assert (await positions_of(db, link))[("all", "ACMT")].cost_source == "reported"
+
+
+async def test_a_cost_reported_on_the_first_read_or_held_over_says_nothing_of_a_switch(db):
+    link, row = await linked(db, [held("ACMT", "10", "110.00", "100")])
+    assert await apply(db, link) == 1  # the row is added: one `added` line
+    day2 = TODAY + timedelta(days=1)
+    # The count could not be read: the position is held over, whatever the cost says.
+    await read(db, row, [held("ACMT", None, "110.00")], day=day2)
+    assert await apply(db, link, today=day2) == 0
+
+
 # --- an awards account (§5.4) -----------------------------------------------------------------
 
 
