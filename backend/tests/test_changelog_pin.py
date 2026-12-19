@@ -130,6 +130,14 @@ EXEMPT: dict[str, dict[str, str]] = {
         "revoke_feed_token": "an undo would revive a revoked credential; a new link is the way "
         "back",
     },
+    # 2026-12-18 portfolio positions spec §8: a linked holding's figures and settings are a
+    # link's settings, kept in tables the export leaves out, like the connection routes'.
+    "positions.py": {
+        "patch_position": "stores a link's settings and applies the link's reading; the ledger "
+        "rows it rewrites are a read's, undone by the link's own way back (spec §7.4)",
+        "delete_position": "removes a holding the brokerage no longer lists, which the next "
+        "whole read would remove anyway; the link's settings are not book data",
+    },
 }
 
 
@@ -156,6 +164,15 @@ def test_every_write_path_in_the_two_routers_is_logged_or_exempt():
         assert expected <= seen, (
             f"{module}: listed paths missing or no longer writing: {expected - seen}"
         )
+
+
+def test_a_router_with_no_logged_route_names_every_write_exempt():
+    for module, entries in EXEMPT.items():
+        if module in LOGGED:
+            continue
+        source = (API / module).read_text(encoding="utf-8")
+        seen = {name for name, _ in _committing_functions(source)}
+        assert seen == set(entries), f"{module}: writes {seen}, exempt {set(entries)}"
 
 
 def test_exempt_entries_name_a_reason():
