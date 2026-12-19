@@ -268,14 +268,15 @@ async def test_a_linked_accounts_row_is_hidden_and_keeps_its_slot(auth_client, d
     """2026-12-18 portfolio positions spec §6.6: a sync row belongs to a brokerage link and
     lives on Positions. The ledger neither lists it nor takes it in a reorder, and the
     renumbering leaves it in its slot, as it does a row an owner scope hides."""
-    me, _, sec, acct = await seed_book(db)
-    linked = txn(sec["NVDA"], acct["Mine"], "buy", 20, "3", "30")
+    me, _, _, acct = await seed_book(db)
+    sec = await invented(db)
+    linked = txn(sec["ACMX"], acct["Mine"], "buy", 20, "3", "30")
     linked.source = "sync"
     t1, synced, t2 = await add_rows(
         db,
-        txn(sec["VOO"], acct["Mine"], "buy", 10, "1", "10"),
+        txn(sec["ACMT"], acct["Mine"], "buy", 10, "1", "10"),
         linked,
-        txn(sec["VOO"], acct["Mine"], "buy", 30, "2", "20"),
+        txn(sec["ACMT"], acct["Mine"], "buy", 30, "2", "20"),
     )
     assert [t["id"] for t in (await auth_client.get(TRANSACTIONS)).json()] == [t1, t2]
     scoped = (await auth_client.get(f"{TRANSACTIONS}?owner={me.id}")).json()
