@@ -133,7 +133,8 @@ class PortfolioLinkPosition(Base):
     quote: Mapped[Decimal | None] = mapped_column(Numeric(14, 4))  # the stand-in price used
     cost_source: Mapped[str] = mapped_column(String(12))  # one of COST_SOURCES
     needs_choice: Mapped[bool] = mapped_column(default=False, server_default=text("false"))
-    missing_since: Mapped[date | None] = mapped_column(Date)  # first product day not listed
+    # The day of the first whole reading that no longer listed it (spec §5.7).
+    missing_since: Mapped[date | None] = mapped_column(Date)
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=_now, onupdate=_now, server_default=func.now()
     )

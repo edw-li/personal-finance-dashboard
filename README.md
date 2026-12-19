@@ -334,6 +334,10 @@ tax what-if read it like any other row, and the Transactions tab does not list i
   from the unsold ESPP lots and cost what the lots paid; the **award shares** (the rest) cost the close on
   the day each vests, read from the account's deposits, or no cost at all, as chosen.
 
+A cost the brokerage stops reporting for a holding is carried on in dollars from the row's last cost
+(the reader's own average, where one stood), and no row's cost basis moves without a line in the record
+of changes saying from what, to what, and why.
+
 A fund with no public quote (a plan fund) is shown as a public ticker it tracks, a stand-in, with as many
 shares as keep the brokerage's value; the account's cash position is left off. A holding the brokerage
 stops listing is removed only once a whole reading of a later day still leaves it out (the same reading

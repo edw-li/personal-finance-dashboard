@@ -184,6 +184,10 @@ when zero, never negative). The fold's cost basis for the row is then within hal
 half a cent only below it, so to the cent half up — as Holdings and the link's preview round a fold — it is
 `C`, whatever `S` is (half up on the fees would fold a remainder of exactly half a cent a cent high).
 
+Figures no row can hold (a count of 10¹⁰ or more, a cost basis of 10¹² or more, a cost per share of 10¹⁰
+or more) give the position no cost at that read: its row stays as the last read left it, and when that
+cannot be written either it has no row. Nothing typed can overflow a column into an error.
+
 ## 5. The rules for one holding (`services/connections/position_rules.py`, pure)
 
 No DB, no HTTP, no clock. Given what the brokerage reported, what the link remembers and a small context, it
@@ -264,6 +268,15 @@ stand-in shares). At a read with `units` now:
   follow_cost` covering `carried_units = units` of the last read — never from a carried figure older than
   that — and the rules above then apply this read's units to it. A carried cost the reader types in a
   re-review of that same reading stands instead (§7.1; the save clears the remembered `reported_cost`).
+  Where the reader's cost per share stood at the last read (`own_cost`, not lapsing at this one), theirs was
+  the row's cost, so theirs is what is carried on: `carried_cost = own_cost × follow_shares` of the last
+  read, and `own_cost` is cleared (a carried cost has no figure per share, §5.6). The row's cost does not
+  move at the switch.
+- **A holding held over.** A position this read leaves as it was (a stand-in that cannot be valued, a count
+  not read, a holding not listed) keeps its row, with one exception: a carried cost the reader set with no
+  `carried_units` beside it ("as of now": §7.1, §8.2) is the cost of its row at once, and the read that next
+  counts or values the holding carries it on unchanged. A position with no row gets none from it; one under
+  a share count of the reader's keeps its row until a read can scale the cost by that count.
 
 `added(n)`, the cost of `n` new units:
 
@@ -364,12 +377,20 @@ how a carried cost grew (for the change line), `present`, and whether the row is
    read"); a
    reported cost per share that moved by a cent or more; a cost the brokerage stopped reporting (one line,
    "Cost basis now carried in dollars", "{institution} no longer reports an average cost", in place of the
-   carried cost's own line that read); a cost it reports again after one carried or none, when the row's
-   cost basis moves by a cent or more (one line, "Average cost {was} → {now}" by the row's averages,
-   "{institution} now reports it"); a carried cost that grew or shrank, with how; a figure that lapsed.
+   carried cost's own line that read; where the reader's own average is what is carried on, §5.5, the
+   detail is "from your average cost: {institution} no longer reports one"); a cost it reports again after
+   one carried or none, when the row's cost basis moves by a cent or more (one line, "Average cost {was} →
+   {now}" by the row's averages, "{institution} now reports it"); a carried cost that grew or shrank, with
+   how; a figure that lapsed.
    Neither switch is said on a first read, for a position held over, or (the cost no longer reported) for
-   one with no row, and the ESPP part's cost is always its lots'. A row that comes back because the reader put the position back on the page, or
-   chose its ticker, is theirs: it is recorded where they made the change (§8.2), not as `added`.
+   one with no row, and the ESPP part's cost is always its lots'. **No row's cost basis moves without a
+   line**: when none of the above says it and the row's cost moved by a cent or more, either at the first
+   read that counts a typed position taken over as it stands or because the cost now comes from somewhere
+   else (award shares the brokerage no longer reports a cost for, counted at none), one line says "Cost
+   basis {was} → {now}" with where it comes from ("from your ESPP lots", "award shares at no cost",
+   "carried in dollars", "{institution} reported"). A row that comes back because the reader put the
+   position back on the page, or chose its ticker, is theirs: it is recorded where they made the change
+   (§8.2), not as `added`.
 7. Prices (§6.4). `applied_at` is set to when the reading was fetched (not to when this ran, so a link
    saved or a setting changed days after a read does not make that read look current), `applied_reading`
    set, `problem` cleared.
@@ -418,11 +439,14 @@ leaves rows behind under labels its link stopped naming.
   brokerage's symbol) gets no automatic dividend rows: the fund it stands in for pays none into the plan.
 - **Restore** (`lifecycle/restore.py`): after the inserts, every link is paused ("The books were restored
   from a snapshot. Review this link to start it again.") and `release_orphans` runs. A paused link writes
-  nothing until its preview is confirmed again. A link whose Portfolio accounts hold no `source = 'sync'`
-  row in the restored ledger is older than that ledger, which holds the typed rows it took over again: its
-  `before` is cleared (`position_guards.forget_rows_from_before`), so a re-review does not keep them twice
-  and an unlink with restore does not put them back twice. A link whose accounts do hold sync rows keeps
-  its `before`.
+  nothing until its preview is confirmed again. Each link then forgets the rows of its `before` that the
+  restored ledger holds again as typed rows (`position_guards.forget_rows_from_before`), holding by holding
+  (a ticker in a Portfolio account): one the ledger has a typed row for and no `source = 'sync'` row is
+  back as it was typed, from before the link took it over, so its entries leave `before`; a re-review does
+  not keep them twice and an unlink with restore does not put them back twice. The entries of every other
+  holding stay, since nothing else has them: one the ledger has a sync row for (the link's own, written
+  after it took the typed rows over) and one it has no row for at all (typed rows that went as no longer
+  held, from a link that wrote no row of its own).
 - **Removing a login** (`DELETE /connections/{id}`): its links are removed first, rows kept as typed rows.
 - **Attention** (`attention.py`): one sentence per paused link, per link with a `problem`, and per link with
   holdings that need a choice.
@@ -442,12 +466,18 @@ Writes nothing. Body `PortfolioLinkIn`:
 ```
 
 - `account` (required) and `rest_account`: Portfolio account labels, existing or new (trimmed, 1–80
-  characters). `rest_account` makes it an awards link; it is refused unless the ESPP ticker is set and the
-  account's newest reading holds that ticker.
+  characters). `rest_account` makes it an awards link; a new one is refused unless the ESPP ticker is set
+  and the account's newest reading holds that ticker. A link that already keeps two accounts is reviewed
+  without either (the stock sold, the ticker cleared): it cannot be made a link of one account in place
+  (§7.3), its reads go on, and so must its review, with nothing left to divide.
 - `positions`: only the holdings the reader chose something for; each field is optional. `shown_as: ""`
   means "itself". `cost` is a carried cost in dollars and is refused for a holding whose cost is not carried;
-  its size is below 10¹² (`CARRIED_LIMIT`, what `carried_cost` holds, as Positions' carried cost is), a
-  figure past it a 422 from the schema, and a negative one within it refused by the plan's own sentence.
+  its size is at most 999,999,999,999.99 (`CARRIED_LIMIT`, the largest `carried_cost` holds, as Positions'
+  carried cost is; not the next power of ten, which a figure just under it would round up to), a figure
+  past it a 422 from the schema, and a negative one within it refused by the plan's own sentence. It covers
+  the units of the reading; for a holding that reading cannot count or value it is stored with no
+  `carried_units` ("as of" the read that next counts it, never the older count remembered) and is its
+  row's cost at once (§5.5).
 - `keep`: the typed positions no longer held that stay as typed rows. Omitted (null) means the default: none
   on a first link, all of them when the account is already linked.
 
@@ -473,10 +503,12 @@ saves exactly what was shown):
   rows it replaces (§7.2 step 2) are never taken away with nothing in their place. Its status is `same`;
   later reads keep the row as it is until one can value the holding. Where its cost is carried in dollars,
   the typed cost basis is the carried cost from here on (a cost the reader types for it in the review
-  instead, which is then the row's cost at once): it covers the typed shares, or for a stand-in has no
-  count beside it ("as of" the first read that values it, §5.5), so that read grows or shrinks it by the
-  carry rule and never replaces it with what the units are worth that day. A holding left off gives its
-  typed rows up as any other; one with no typed position has no row (`unvalued`).
+  instead, which is then the row's cost at once, as one typed in a later review or on Positions is, §5.5):
+  it covers the typed shares, or for a stand-in has no count beside it ("as of" the first read that values
+  it, §5.5), so that read grows or shrinks it by the carry rule and never replaces it with what the units
+  are worth that day. A holding whose count was read but whose added units have no price to be costed at
+  follows the count at once and keeps the typed cost until a read prices them (status `shares`). A holding
+  left off gives its typed rows up as any other; one with no typed position has no row (`unvalued`).
 
 Answer `PortfolioLinkPreviewOut`:
 
@@ -505,6 +537,9 @@ Answer `PortfolioLinkPreviewOut`:
   "lot_units", "lots": [{ "purchase_date", "units", "price", "cost" }], "deposits_read": bool }`.
 - `status`: `same` (shares within 0.000001 and cost within a cent), `shares`, `cost`, `added`, `removed`,
   `left_off`, `needs_choice`, `unvalued`. A row whose shares and cost both change counts as `shares`.
+  `unvalued` is a stand-in with no price to value it by: with no row, or (in a review of a link that
+  already has it) with its row left as it is; a cost typed for it in that review moves its row's cost and
+  reads `cost`.
 - `before`: the fold of every row (typed and sync) under that ticker in that account; null when none.
 - `stand_in`: `{ "units", "price", "value", "quote", "suggested" }` for a holding shown as another ticker.
 - `carried`: `{ "before", "added", "estimate", "parts": [{ "on", "units", "of", "close", "cost" }] }` for a
@@ -621,7 +656,10 @@ Every field optional. `shares.mode`: `follow` or `own` (`value ≥ 0.000001`, on
 count is kept to: less would be stored as no shares). `cost.mode`: `follow`; `own` (`value`
 per share, `≥ 0`; refused for a carried cost); `carried` (`value` a dollar total `≥ 0`; refused unless the
 cost is carried; stored with no `carried_units`, so it covers the units of the reading applied next — the
-newest one, applied right away unless the link is paused — not the count of the last read applied).
+newest one, applied right away unless the link is paused — not the count of the last read applied; for a
+holding that reading cannot count or value it is the row's cost at once, §5.5). Each figure is bounded by
+the largest its column holds (a count 9,999,999,999.999999, a cost per share 9,999,999,999.9999999999, a
+carried cost 999,999,999,999.99): a figure past it is a 422, never one that rounds up past the column.
 `shown_as: ""` means itself. Sets the figure with today's product day, records a `set`
 line, and applies the link again from its newest reading (`lapse=False`). 409 `sync_busy` while a read
 runs; 404 for an unknown position; 422 with a sentence otherwise. Answers the position as §8.1's row.
@@ -784,7 +822,8 @@ Backend, beside each module's own tests:
   without `lapse`; a carried cost set by the reader; the two awards parts incl. fewer shares than lots and no
   lots; stand-in shares and the value they preserve; unvalued; needs a choice; cash left out; the removal
   rule (zero units, missing once, missing twice, not whole, listed again); the row's price and fees giving
-  the cost back to the cent.
+  the cost back to the cent; the reader's average cost carried on when the brokerage stops reporting; a
+  carried cost set as of now for a holding held over.
 - provider: cost, cash equivalent, kind, exchange parsed and merged; deposits parsed, classified, bad shapes.
 - sync: a reading stores the new fields and deposits; a link is applied after a read; a failing application
   leaves the read ok and sets `problem`; a paused link is not applied; lapse happens only on a read.
@@ -800,8 +839,23 @@ dialogs, follow again, leave off, remove, add, typed fallback to Transactions); 
 column (eligibility, taken accounts, notes, small-screen label); the link dialog in its three shapes, not
 ready, save, unlink; the guide's fences.
 
-## 14. Out of scope
+## 14. Out of scope, and edges accepted
 
-Dividends and realized gains from the activity list; a dated ledger rebuilt from activity; holdings from
-Plaid; more than one brokerage account behind one Portfolio account; currency conversion (a holding quoted
-in another currency has no price, connections §6.3, and is left as `unvalued`).
+Out of scope: dividends and realized gains from the activity list; a dated ledger rebuilt from activity;
+holdings from Plaid; more than one brokerage account behind one Portfolio account; currency conversion (a
+holding quoted in another currency has no price, connections §6.3, and is left as `unvalued`).
+
+Edges accepted as they are:
+
+- **A cent across two accounts.** Each link row folds to its cost basis to the cent (§4.6). Holdings adds a
+  security's cost basis across accounts before rounding it, so a security kept in two linked accounts (the
+  employer's stock of an awards link) can show a total one cent off the sum of its two rows.
+- **Left off, then put back, before it can be valued.** A typed position taken over as it stands (§7.1)
+  that is left off the page loses its row. Put back while the holding still cannot be counted or valued, it
+  has no row until a read can: the figures it was typed at are in `before`, and come back with an unlink
+  that restores.
+- **A typed row beside the link's.** A typed row added later under a ticker the link keeps (by hand, or by
+  the Undo of a ledger change from before the link) shows beside the link's row, and both count, until one
+  is removed.
+- **A cost no row can hold.** A carried cost typed so large that the row's cost per share would not fit
+  (§4.6) is stored and never written: the row stays as the last read left it, and the preview says so.
