@@ -277,12 +277,62 @@ describe('settings.css — Account connections', () => {
     )
   })
 
+  // Portfolio positions spec §9: the link dialog is portaled out of the page, so its rules are here.
+  it('gives the link dialog’s changes and funds a capped scroll box of their own', () => {
+    for (const selector of ['.settings-scroll.connections-link-changes', '.settings-scroll.connections-link-funds']) {
+      expect(declarationsFor(settings, selector)).toContain('max-height: min(40vh, 22rem);')
+    }
+    expect(declarationsFor(settings, '.connections-link .field-input')).toContain('text-align: left;')
+  })
+
+  it('lays the link dialog’s five tiles in a row, two to a row on a narrow sheet', () => {
+    expect(declarationsFor(settings, '.connections-link-tiles')).toContain('grid-template-columns: repeat(5, minmax(0, 1fr));')
+    expect(stripComments(settings)).toMatch(
+      /@container \(width < 560px\) \{\s*\.connections-link-tiles \{ grid-template-columns: repeat\(2, minmax\(0, 1fr\)\); \}/,
+    )
+  })
+
+  it('marks a link not ready in the stale amber and dims a preview on its way', () => {
+    expect(declarationsFor(settings, '.connections-link-unready')).toContain('border: 1px solid var(--warn);')
+    expect(declarationsFor(settings, ".connections-link-preview[aria-busy='true']")).toContain('opacity: 0.6;')
+  })
+
   it('draws the section with colour tokens only', () => {
     const start = settings.indexOf('/* --- Account connections')
     expect(start).toBeGreaterThan(0)
     const section = stripComments(settings.slice(start))
     expect(section).toContain('.connections-sentence')
     expect(section).not.toMatch(/#[0-9a-f]{3,8}\b|rgb\(|hsl\(/i)
+  })
+})
+
+// The Connections page's own sheet (pages/ConnectionsPage.css): its logins table took a fifth column,
+// Portfolio (portfolio positions spec §9.1). jsdom lays nothing out, so the widths and the small-screen
+// grid the cell joins are pinned as text.
+const connectionsPage = readFileSync(path.resolve(__dirname, '../../pages/ConnectionsPage.css'), 'utf8')
+
+describe('ConnectionsPage.css — the Portfolio column', () => {
+  it('shares the old Fills width between Fills and Portfolio', () => {
+    expect(declarationsFor(connectionsPage, '.connections-table thead th:first-child')).toContain('width: 21%;')
+    expect(declarationsFor(connectionsPage, '.connections-table thead th:nth-child(2)')).toContain('width: 30%;')
+    expect(declarationsFor(connectionsPage, '.connections-table thead th:nth-child(3)')).toContain('width: 22%;')
+    expect(declarationsFor(connectionsPage, '.connections-table thead th:nth-child(4)')).toContain('width: 12%;')
+  })
+
+  it('puts the cell under Fills in the account’s small-screen grid, with its own label column', () => {
+    const cell = declarationsFor(connectionsPage, '.connections-page .connections-account-row td.connections-portfolio')
+    expect(cell).toContain('grid-area: 4 / 1 / 5 / -1;')
+    expect(cell).toContain('grid-template-columns: 36px minmax(0, 1fr);')
+    expect(declarationsFor(connectionsPage, '.connections-page .connections-table tbody > tr.connections-account-row')).toContain(
+      'grid-template-rows: auto 1fr auto auto;',
+    )
+  })
+
+  it('says a paused link in the stale amber, and a dash for an account that cannot keep Portfolio quietly', () => {
+    expect(declarationsFor(connectionsPage, '.connections-page .connections-account-row .settings-note.is-paused')).toContain(
+      'color: var(--warn);',
+    )
+    expect(declarationsFor(connectionsPage, '.connections-portfolio-none')).toContain('color: var(--muted);')
   })
 })
 

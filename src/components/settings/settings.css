@@ -955,6 +955,77 @@
 .connections-holding-loan { display: flex; align-items: center; gap: 0.4rem; }
 .connections-rule { display: grid; gap: 0.75rem; }
 
+/* Keep a Portfolio account up to date (portfolio positions spec §9.2–§9.3). The dialogs are portaled
+   out of the page, so their rules live here. The boxes read from the left; the changes and the funds
+   each scroll inside a capped box of their own, so a long account never grows the dialog past its
+   foot. A preview still on its way dims what it will replace; its words never change meaning. */
+.connections-link { display: grid; gap: 0.9rem; }
+.connections-link .field-input { text-align: left; }
+.connections-link-accounts {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr));
+  align-items: end;
+  gap: 0.6rem 1rem;
+}
+.connections-link-choices {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem 1.2rem;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.connections-link-choice { display: inline-flex; align-items: center; gap: 0.4rem; }
+.connections-link-section { display: grid; gap: 0.5rem; }
+.connections-link-section > h3 { margin: 0; }
+.connections-link-section > p { margin: 0; }
+.connections-link-tiles {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 0.5rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.connections-link-tiles li {
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+  padding: 0.6rem 0.75rem;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface-2);
+  color: var(--ink-secondary);
+  font-size: 0.8rem;
+}
+.connections-link-tiles strong { color: var(--text); font-size: 1.2rem; font-variant-numeric: tabular-nums; }
+@container (width < 560px) {
+  .connections-link-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+.connections-link-totals { display: flex; flex-wrap: wrap; gap: 0.25rem 1.5rem; margin: 0; font-variant-numeric: tabular-nums; }
+.settings-scroll.connections-link-changes { max-height: min(40vh, 22rem); }
+.settings-scroll.connections-link-funds { max-height: min(40vh, 22rem); }
+.connections-link-table td { vertical-align: top; overflow-wrap: anywhere; }
+.connections-link-holding { display: flex; flex-direction: column; gap: 0.1rem; }
+.connections-link-keep { display: flex; align-items: center; gap: 0.35rem; margin-top: 0.3rem; font-size: 0.8rem; }
+.connections-link-same { display: flex; flex-wrap: wrap; align-items: center; gap: 0.4rem; margin: 0; }
+.connections-link-cost { display: flex; flex-direction: column; gap: 0.2rem; }
+.connections-link .connections-link-cost .field-input { max-width: 9rem; text-align: right; font-variant-numeric: tabular-nums; }
+.connections-link-parts { margin: 0; padding-left: 1.1rem; font-size: 0.85rem; font-variant-numeric: tabular-nums; }
+.connections-link-unready {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.6rem 1rem;
+  padding: 0.75rem 1rem;
+  border: 1px solid var(--warn);
+  border-radius: 8px;
+}
+.connections-link-unready > p { margin: 0; }
+.connections-link-preview { display: grid; gap: 0.9rem; transition: opacity var(--t-fast) var(--ease-out); }
+.connections-link-preview[aria-busy='true'] { opacity: 0.6; }
+
 /* --- Spending from transactions: the Connections page's Spending card (2026-12-17 spec §10) --- */
 
 /* The head, the accounts table and three disclosures, one under the other. The body may shrink with
