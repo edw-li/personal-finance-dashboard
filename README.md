@@ -335,8 +335,9 @@ tax what-if read it like any other row, and the Transactions tab does not list i
   the day each vests, read from the account's deposits, or no cost at all, as chosen.
 
 A cost the brokerage stops reporting for a holding is carried on in dollars from the row's last cost
-(the reader's own average, where one stood), and no row's cost basis moves without a line in the record
-of changes saying from what, to what, and why.
+(the reader's own average, where one stood: it stays stored, and is the cost again when the brokerage
+reports one again). A read that moves a row's cost basis records a line saying from what, to what, and
+why; the few that do not are listed with the accepted edges of the design record (§14).
 
 A fund with no public quote (a plan fund) is shown as a public ticker it tracks, a stand-in, with as many
 shares as keep the brokerage's value; the account's cash position is left off. A holding the brokerage
