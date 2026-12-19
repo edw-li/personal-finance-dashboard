@@ -766,9 +766,16 @@ async def plan_link(
             or 0
         )
 
+    # Offered for an awards account, which reports no cost for the employer's stock: an ordinary
+    # brokerage account that happens to hold a few of its shares reports one, and is not asked
+    # to divide them. An awards link has the block whatever is reported.
     awards = None
     employer_held = next((held for held in holdings if held.symbol == employer), None)
-    if employer is not None and employer_held is not None:
+    if (
+        employer is not None
+        and employer_held is not None
+        and (rest is not None or employer_held.cost is None)
+    ):
         lots = (
             await db.execute(
                 select(EsppLot.purchase_date, EsppLot.shares, EsppLot.purchase_price)

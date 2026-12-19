@@ -560,7 +560,7 @@ async def test_the_automatic_dividends_of_a_stand_in_are_deleted(db):
 # --- an awards account -------------------------------------------------------------------------
 
 
-async def awards_setup(db, *, deposits=None):
+async def awards_setup(db, *, deposits=None, cost: str | None = None):
     db.add(AppSetting(key="espp_ticker", value={"value": "ACME"}))
     acme = await security(db, "ACME", price="20.00")
     for bought, shares, price in ((date(2026, 6, 30), "10", "8.5"), (date(2026, 12, 31), "5", "9")):
@@ -576,7 +576,7 @@ async def awards_setup(db, *, deposits=None):
         )
     db.add(PriceHistory(security_id=acme.id, price_date=date(2027, 1, 7), close=D("18.00")))
     await db.commit()
-    return await brokerage(db, [held("ACME", "40", "20.00")], deposits=deposits)
+    return await brokerage(db, [held("ACME", "40", "20.00", cost)], deposits=deposits)
 
 
 async def test_an_awards_link_divides_the_employers_stock_and_costs_the_vests_at_the_close(db):
@@ -641,6 +641,18 @@ async def test_the_awards_block_is_offered_before_the_link_is_an_awards_link(db)
     row = await awards_setup(db)
     preview = await plan(db, row, account=ESPP)
     assert preview.awards is not None and by_key(preview)["all:ACME"].cost_source == "carried"
+
+
+async def test_an_ordinary_account_holding_the_employers_stock_is_not_offered_the_division(db):
+    # A brokerage account that bought a few of the employer's shares reports their cost: it is
+    # not an awards account, so the preview does not offer to divide them by the ESPP lots.
+    row = await awards_setup(db, cost="15.00")
+    preview = await plan(db, row, account=TAXABLE)
+    assert preview.awards is None
+    assert by_key(preview)["all:ACME"].cost_source == "reported"
+    # Asked for as an awards link all the same, it is one, and says what it divides.
+    divided = await plan(db, row, account=ESPP, rest_account=AWARDS)
+    assert divided.awards is not None and divided.awards.held == "40"
 
 
 # --- re-reviewing ------------------------------------------------------------------------------
