@@ -3,8 +3,11 @@ import type {
   ConnectionOut,
   ConnectionsOverviewOut,
   CoverageRowOut,
+  PortfolioLinkOut,
+  PortfolioLinkPreviewOut,
+  PreviewRowOut,
 } from '../../../api/connections'
-import type { AccountGroup, AccountOut, PersonOut } from '../../../types/api'
+import type { AccountGroup, AccountOut, PersonOut, PortfolioAccountOut, SecurityOut } from '../../../types/api'
 
 // Invented institutions, accounts and figures for the Account connections suites (spec §3.6): no real
 // name, number or balance appears here.
@@ -76,6 +79,111 @@ export function login(overrides: Partial<ConnectionOut> = {}): ConnectionOut {
     ...overrides,
   }
 }
+
+/** A Portfolio link as the overview names it (portfolio positions spec §7.5): one account, active. */
+export function portfolioLink(overrides: Partial<PortfolioLinkOut> = {}): PortfolioLinkOut {
+  return {
+    account: 'Example Taxable',
+    rest_account: null,
+    award_cost: 'close',
+    status: 'active',
+    paused_reason: null,
+    problem: null,
+    positions: 3,
+    stand_ins: [],
+    needs_choice: 0,
+    applied_at: '2026-12-18T14:00:00+00:00',
+    ...overrides,
+  }
+}
+
+/** One preview row (spec §7.1): a public fund whose share count changes. */
+export function previewRow(overrides: Partial<PreviewRowOut> = {}): PreviewRowOut {
+  return {
+    key: 'all:ACMT',
+    part: 'all',
+    account: 'Example Taxable',
+    symbol: 'ACMT',
+    name: 'Acme Total Market',
+    ticker: 'ACMT',
+    security_id: 7,
+    new_security: false,
+    public: true,
+    status: 'shares',
+    before: { shares: '10', avg_cost: '20.0000', cost: '200.00' },
+    after: { shares: '12', avg_cost: '20.0000', cost: '240.00' },
+    cost_source: 'reported',
+    stand_in: null,
+    carried: null,
+    kept: false,
+    realized: null,
+    ...overrides,
+  }
+}
+
+/** A preview that is ready, of one plain brokerage account, with nothing to say beyond its rows. */
+export function preview(overrides: Partial<PortfolioLinkPreviewOut> = {}): PortfolioLinkPreviewOut {
+  return {
+    ready: true,
+    reason: null,
+    read_on: '2026-12-18',
+    read_at: null,
+    institution: 'Example Brokerage',
+    account_name: 'Individual',
+    account: 'Example Taxable',
+    rest_account: null,
+    award_cost: 'close',
+    linked: false,
+    new_accounts: [],
+    awards: null,
+    tiles: { same: 0, shares: 1, cost: 0, removed: 0, added: 0 },
+    cost_before: '200.00',
+    cost_after: '240.00',
+    value_before: '250.00',
+    value_after: '300.00',
+    rows: [previewRow()],
+    left_out: [],
+    dividends_removed: 0,
+    ...overrides,
+  }
+}
+
+/** The answer when the account's holdings have not been read since the update. */
+export const NOT_READY: PortfolioLinkPreviewOut = {
+  ...preview(),
+  ready: false,
+  reason: 'Read balances now first: this account’s holdings have not been read since the update.',
+  read_on: null,
+  institution: null,
+  account_name: null,
+  account: null,
+  award_cost: null,
+  tiles: null,
+  cost_before: null,
+  cost_after: null,
+  value_before: null,
+  value_after: null,
+  rows: [],
+}
+
+/** The Portfolio accounts (labels) and securities the page loads beside the overview. */
+export const PORTFOLIO_ACCOUNTS: PortfolioAccountOut[] = [
+  { id: 1, label: 'Example Taxable', person_id: 1 },
+  { id: 2, label: 'Example Roth', person_id: 1 },
+  { id: 3, label: 'Example ESPP', person_id: 1 },
+  { id: 4, label: 'Example Awards', person_id: 1 },
+]
+
+const security = (id: number, ticker: string, name: string): SecurityOut => ({
+  id, ticker, name, industry: null, holding_type: 'etf', is_manual_priced: false, is_active: true,
+  annual_dividend: null, ex_div_date: null,
+})
+
+export const SECURITIES: SecurityOut[] = [
+  security(7, 'ACMT', 'Acme Total Market'),
+  security(8, 'ACMX', 'Acme Index Fund'),
+  security(9, 'ACME', 'Acme Corp'),
+]
 
 export function overview(overrides: Partial<ConnectionsOverviewOut> = {}): ConnectionsOverviewOut {
   return {
