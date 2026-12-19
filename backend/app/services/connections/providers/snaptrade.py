@@ -15,8 +15,15 @@ gives the call no paging parameter, so the list is taken as the whole of the acc
 one answer gives both the employer stock's count (spec §8.5) and every symbol held (§8.6).
 
 An account's cash comes from GET /accounts/{id}/balances: a list of {currency: {code}, cash,
-buying_power}, one row per currency. Nothing held (a symbol, a count, a price, the cash) is
-ever logged.
+buying_power}, one row per currency.
+
+What else a position carries was read live on 2026-12-18 (positions spec §3): `cost_basis`, the
+average cost of ONE share as a string (null where the brokerage reports none), `cash_equivalent`
+on a money-market core position, and the instrument's `kind` and `exchange` (null for a plan
+fund, crypto or a private company). GET /accounts/{id}/activities, asked with no parameter, is
+{data, pagination}, newest first: an awards account lists each vest or purchase as a DEPOSIT row.
+
+Nothing held (a symbol, a count, a price, a cost, the cash, an activity) is ever logged.
 """
 
 import base64
@@ -26,8 +33,8 @@ import json
 import logging
 import time
 from collections.abc import Callable, Iterator
-from datetime import datetime
-from decimal import Decimal, InvalidOperation
+from datetime import date, datetime
+from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from typing import Any
 from urllib.parse import quote
 
@@ -37,6 +44,7 @@ from app.models.connections import INVERTED_KINDS
 from app.services.connections.providers.base import (
     MAX_ABS_BALANCE,
     AccountPositions,
+    Deposit,
     Holding,
     ProviderAccount,
     ProviderError,
@@ -66,6 +74,11 @@ NOT_SHARES = frozenset(
 # past these cannot be stored, and none is a real holding or a real price.
 UNITS_PLACES, MAX_UNITS = Decimal("0.000001"), Decimal("1e12")
 PRICE_PLACES, MAX_PRICE = Decimal("0.0001"), Decimal("1e10")
+# portfolio_link_positions.reported_cost is Numeric(20,8): a cost per share kept to eight places,
+# so a fraction of a cent per share is not lost across thousands of shares.
+COST_PLACES, MAX_COST = Decimal("0.00000001"), Decimal("1e12")
+# A deposit whose description names the purchase plan is a purchase, not an award's vest.
+PURCHASE_PLAN = ("PURCHASE PLAN", "ESPP")
 # A holding's name is shown beside its symbol in a select: a description longer than this is
 # cut there.
 NAME_LENGTH = 60
@@ -240,6 +253,25 @@ class SnapTradeClient:
             raise _bad_answer()  # several rows can add up past what the column holds
         return total
 
+    async def deposits(self, account_id: str, symbol: str) -> tuple[Deposit, ...]:
+        """The deposits of `symbol` the account lists (positions spec §6.1), newest first as the
+        service answers: the rows of type DEPOSIT naming the symbol with a positive count. ONE
+        request with no parameter: the service then answers up to 1000 rows, about two years,
+        which covers every vest a carried cost needs. A row that cannot be read is passed over,
+        not a failure: a deposit missed is costed at the day's price instead."""
+        path = f"/accounts/{quote(account_id, safe='')}/activities"
+        answer = await self._request("GET", path)
+        rows = answer.get("data") if isinstance(answer, dict) else None
+        if not isinstance(rows, list):
+            raise _bad_answer()
+        wanted = symbol.strip().upper()
+        found = []
+        for raw in rows:
+            deposit = _deposit(raw, wanted)
+            if deposit is not None:
+                found.append(deposit)
+        return tuple(found)
+
     async def _positions(self, account_id: str) -> list:
         path = f"/accounts/{quote(account_id, safe='')}/positions/all"
         answer = await self._request("GET", path)
@@ -401,12 +433,21 @@ def _holdings(results: list, currency: str | None = None) -> tuple[Holding, ...]
     `currency` is the account's own (US dollars when it states none). A symbol with an entry
     quoted in another currency is given no price: its shares times that price is not an
     amount of the account's total, and nothing here converts one currency to another. An
-    entry that states no currency is taken to be in the account's."""
+    entry that states no currency is taken to be in the account's.
+
+    Its cost is the mean cost per share over its entries, weighted by their counts, when every
+    entry has a count and a cost that is not negative; else None. It is a cash position when any
+    entry says so; its kind and exchange are its first entry's (positions spec §6.1)."""
     wanted = (currency or USD).strip().upper()
     units: dict[str, Decimal | None] = {}
     prices: dict[str, Decimal | None] = {}
     names: dict[str, str | None] = {}
     foreign: set[str] = set()
+    # Per symbol, each entry's (count, cost per share); None once one entry has no usable pair.
+    costs: dict[str, list[tuple[Decimal, Decimal]] | None] = {}
+    cash_like: set[str] = set()
+    kinds: dict[str, str | None] = {}
+    exchanges: dict[str, str | None] = {}
     for raw in results:
         instrument = raw.get("instrument") if isinstance(raw, dict) else None
         if not isinstance(instrument, dict):
@@ -422,8 +463,20 @@ def _holdings(results: list, currency: str | None = None) -> tuple[Holding, ...]
             units[symbol] = Decimal("0")
             names[symbol] = _name(instrument)
             prices[symbol] = None
+            costs[symbol] = []
+            kinds[symbol] = None if kind is None else kind.lower()
+            exchanges[symbol] = optional_str(instrument.get("exchange"))
         before = units[symbol]
         held = _figure(raw.get("units"), UNITS_PLACES, MAX_UNITS)
+        if raw.get("cash_equivalent") is True:
+            cash_like.add(symbol)
+        cost = _figure(raw.get("cost_basis"), COST_PLACES, MAX_COST)
+        entries = costs[symbol]
+        if entries is not None:
+            if held is not None and held >= 0 and cost is not None and cost >= 0:
+                entries.append((held, cost))
+            else:
+                costs[symbol] = None
         if held is None or held < 0 or before is None:
             units[symbol] = None
         else:
@@ -442,9 +495,56 @@ def _holdings(results: list, currency: str | None = None) -> tuple[Holding, ...]
             name=names[symbol],
             units=count,
             price=None if symbol in foreign else prices[symbol],
+            cost=_mean_cost(costs[symbol]),
+            cash_equivalent=symbol in cash_like,
+            kind=kinds[symbol],
+            exchange=exchanges[symbol],
         )
         for symbol, count in units.items()
     )
+
+
+def _mean_cost(entries: list[tuple[Decimal, Decimal]] | None) -> Decimal | None:
+    """The cost of one share over a symbol's entries, weighted by their counts, at the stored
+    eight places; None when an entry had no usable count or cost (a mean over the others would
+    misstate the whole), or when the entries hold nothing to weigh."""
+    if not entries:
+        return None
+    held = sum((count for count, _ in entries), Decimal("0"))
+    if held == 0:
+        return None
+    paid = sum((count * cost for count, cost in entries), Decimal("0"))
+    return (paid / held).quantize(COST_PLACES, rounding=ROUND_HALF_UP)
+
+
+def _deposit(raw: object, symbol: str) -> Deposit | None:
+    """One activity row as a deposit of `symbol`, or None when it is not one or cannot be read."""
+    if not isinstance(raw, dict):
+        return None
+    kind = optional_str(raw.get("type"))
+    if kind is None or kind.upper() != "DEPOSIT":
+        return None
+    named = raw.get("symbol")
+    if not isinstance(named, dict):
+        return None
+    names = (optional_str(named.get("symbol")), optional_str(named.get("raw_symbol")))
+    if symbol not in {name.upper() for name in names if name is not None}:
+        return None
+    units = _figure(raw.get("units"), UNITS_PLACES, MAX_UNITS)
+    if units is None or units <= 0:
+        return None
+    written = raw.get("trade_date")
+    try:
+        # The day as written: the trade day is what the close is looked up by, and converting
+        # the timestamp to another zone could move it to the day before.
+        on = date.fromisoformat(written[:10]) if isinstance(written, str) else None
+    except ValueError:
+        on = None
+    if on is None:
+        return None
+    described = (optional_str(raw.get("description")) or "").upper()
+    award = not any(words in described for words in PURCHASE_PLAN)
+    return Deposit(on=on, units=units, award=award)
 
 
 def _name(instrument: dict[str, Any]) -> str | None:

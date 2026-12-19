@@ -2,7 +2,7 @@
 
 import json
 import logging
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from decimal import Decimal
 
 import httpx
@@ -11,6 +11,7 @@ import pytest
 from app.services.connections.providers import snaptrade
 from app.services.connections.providers.base import (
     AccountPositions,
+    Deposit,
     Holding,
     ProviderError,
     ProviderUnavailable,
@@ -815,8 +816,17 @@ async def test_one_positions_request_gives_every_holding_and_the_stocks_count():
     read = await client(recorder).positions("acct-1", "ACME")
     assert read == AccountPositions(
         holdings=(
-            Holding("ACMT", "Acme Treasury Fund", Decimal("120.5"), Decimal("100.43")),
-            Holding("ACME", "Acme Corp", Decimal("300"), Decimal("20.00")),
+            Holding(
+                "ACMT",
+                "Acme Treasury Fund",
+                Decimal("120.5"),
+                Decimal("100.43"),
+                kind="stock",
+                exchange="XNYS",
+            ),
+            Holding(
+                "ACME", "Acme Corp", Decimal("300"), Decimal("20.00"), kind="stock", exchange="XNYS"
+            ),
         ),
         position=StockPosition("ACME", Decimal("300"), Decimal("20.00")),
     )
@@ -926,7 +936,9 @@ async def test_entries_adding_up_past_what_a_count_can_be_have_no_count():
 async def test_a_stock_count_that_cannot_be_read_fails_only_the_count():
     read = await client(positions([held(units="many")])).positions("acct-1", "ACME")
     assert read.position is None and read.position_error == "bad_response"
-    assert read.holdings == (Holding("ACME", "Acme Corp", None, Decimal("20.00")),)
+    assert read.holdings == (
+        Holding("ACME", "Acme Corp", None, Decimal("20.00"), kind="stock", exchange="XNYS"),
+    )
 
 
 @pytest.mark.parametrize(
@@ -954,6 +966,216 @@ async def test_a_holdings_name_is_its_description_trimmed(instrument, expected):
     entry["instrument"].update(instrument)
     (holding,) = (await client(positions([entry])).positions("acct-1", None)).holdings
     assert holding.name == expected
+
+
+# --- cost, cash, kind and exchange (positions spec §3, §6.1) -------------------------------------
+
+
+async def test_a_holding_carries_its_cost_per_share_cash_flag_kind_and_exchange():
+    entries = [
+        {**held(symbol="ACMT", units="12", kind="ETF", exchange="ARCX"), "cost_basis": "20.5"},
+        {
+            **held(symbol="CASHX", units="250", price="1.00", kind="mutualfund", exchange=None),
+            "cost_basis": "1",
+            "cash_equivalent": True,
+        },
+        {**held(symbol="PLN1", units="40", kind="other", exchange=None), "cost_basis": None},
+    ]
+    holdings = (await client(positions(entries)).positions("acct-1", None)).holdings
+    assert [(h.symbol, h.cost, h.cash_equivalent, h.kind, h.exchange) for h in holdings] == [
+        ("ACMT", Decimal("20.5"), False, "etf", "ARCX"),
+        ("CASHX", Decimal("1"), True, "mutualfund", None),
+        ("PLN1", None, False, "other", None),
+    ]
+
+
+async def test_a_cost_is_read_to_eight_places_and_never_rounded_to_cents():
+    entry = {**held(symbol="ACMT", units="3"), "cost_basis": "20.123456789"}
+    (holding,) = (await client(positions([entry])).positions("acct-1", None)).holdings
+    assert holding.cost == Decimal("20.12345679")
+
+
+@pytest.mark.parametrize("cost", ["-1.00", "abc", "NaN", True, "1e13", {"amount": "2"}])
+async def test_a_cost_that_is_negative_or_cannot_be_read_is_no_cost(cost):
+    entry = {**held(symbol="ACMT", units="3"), "cost_basis": cost}
+    (holding,) = (await client(positions([entry])).positions("acct-1", None)).holdings
+    assert holding.cost is None and holding.units == Decimal("3")
+
+
+async def test_entries_of_one_symbol_merge_their_costs_weighted_by_units():
+    entries = [
+        {**held(symbol="ACMT", units="1", kind="etf", exchange="ARCX"), "cost_basis": "10"},
+        {**held(symbol="ACMT", units="2", kind="stock", exchange="XNAS"), "cost_basis": "11"},
+        {**held(symbol="ACMT", units="0.5"), "cost_basis": "4", "cash_equivalent": True},
+    ]
+    (holding,) = (await client(positions(entries)).positions("acct-1", None)).holdings
+    # (1 × 10 + 2 × 11 + 0.5 × 4) ÷ 3.5 = 9.71428571…; the first entry's kind and exchange.
+    assert holding.cost == Decimal("9.71428571")
+    assert (holding.cash_equivalent, holding.kind, holding.exchange) == (True, "etf", "ARCX")
+
+
+@pytest.mark.parametrize(
+    "second",
+    [
+        {"units": "2", "cost_basis": None},
+        {"units": "2", "cost_basis": "-3"},
+        {"units": "many", "cost_basis": "3"},
+        {"units": "2"},
+    ],
+)
+async def test_one_entry_without_a_usable_cost_leaves_the_symbol_without_one(second):
+    entries = [
+        {**held(symbol="ACMT", units="1"), "cost_basis": "10"},
+        {**held(symbol="ACMT"), **second},
+    ]
+    (holding,) = (await client(positions(entries)).positions("acct-1", None)).holdings
+    assert holding.cost is None
+
+
+async def test_a_symbol_whose_entries_hold_nothing_has_no_cost():
+    entry = {**held(symbol="ACMT", units="0"), "cost_basis": "10"}
+    (holding,) = (await client(positions([entry])).positions("acct-1", None)).holdings
+    assert (holding.units, holding.cost) == (Decimal("0"), None)
+
+
+async def test_an_instrument_without_kind_or_exchange_reports_none():
+    entry = held(symbol="ACMT")
+    del entry["instrument"]["kind"], entry["instrument"]["exchange"]
+    (holding,) = (await client(positions([entry])).positions("acct-1", None)).holdings
+    assert (holding.kind, holding.exchange, holding.cash_equivalent) == (None, None, False)
+
+
+# --- the deposits of one stock (positions spec §3, §6.1) ------------------------------------------
+
+ACTIVITIES = "/accounts/acct-1/activities"
+
+
+def activity(
+    kind: object = "DEPOSIT",
+    symbol: object = "ACME",
+    units: object = "42",
+    trade_date: object = "2026-12-09T00:00:00Z",
+    description: object = "RESTRICTED STOCK DEPOSIT",
+    *,
+    raw_symbol: object = None,
+) -> dict:
+    """One row of /accounts/{id}/activities' `data`, in the shape the live service answered
+    with on 2026-12-18."""
+    return {
+        "id": "activity-1",
+        "type": kind,
+        "description": description,
+        "symbol": {"id": "symbol-1", "symbol": symbol, "raw_symbol": raw_symbol or symbol},
+        "units": units,
+        "price": 0,
+        "amount": None,
+        "trade_date": trade_date,
+    }
+
+
+def activities(body: object, status: int = 200) -> Recorder:
+    if isinstance(body, list):
+        body = {"data": body, "pagination": {"offset": 0, "limit": 1000, "total": len(body)}}
+    return Recorder({("GET", ACTIVITIES): httpx.Response(status, json=body)})
+
+
+async def test_deposits_are_asked_once_with_no_query_but_the_signed_one():
+    recorder = activities([activity()])
+    assert await client(recorder).deposits("acct-1", "ACME") == (
+        Deposit(on=date(2026, 12, 9), units=Decimal("42"), award=True),
+    )
+    (request,) = recorder.requests
+    assert (request.method, request.url.path) == ("GET", ACTIVITIES)
+    assert request.url.query == QUERY.encode()
+    assert request.headers["Signature"] == signature(CONSUMER_KEY, ACTIVITIES, QUERY, None)
+
+
+async def test_only_deposits_of_the_stock_asked_for_with_positive_units_are_kept_in_order():
+    rows = [
+        activity(units="10", trade_date="2026-12-09T00:00:00Z"),
+        activity(kind="BUY", units="5"),
+        activity(symbol="ACMT", units="7"),
+        activity(units="0"),
+        activity(units="-3"),
+        activity(kind="deposit", symbol="acme", units="2.5", trade_date="2026-09-08T12:00:00Z"),
+        activity(symbol="ACME.X", raw_symbol="acme", units="4", trade_date="2026-06-09"),
+        activity(kind="DIVIDEND", units=None),
+    ]
+    found = await client(activities(rows)).deposits("acct-1", "acme")
+    assert found == (
+        Deposit(date(2026, 12, 9), Decimal("10"), True),
+        Deposit(date(2026, 9, 8), Decimal("2.5"), True),
+        Deposit(date(2026, 6, 9), Decimal("4"), True),
+    )
+
+
+@pytest.mark.parametrize(
+    ("description", "award"),
+    [
+        ("RESTRICTED STOCK DEPOSIT", True),
+        ("EMPLOYEE STOCK PURCHASE PLAN DEPOSIT", False),
+        ("Employee stock purchase plan", False),
+        ("espp purchase", False),
+        (None, True),
+        ("", True),
+    ],
+)
+async def test_a_deposit_naming_the_purchase_plan_is_not_an_award(description, award):
+    (found,) = await client(activities([activity(description=description)])).deposits(
+        "acct-1", "ACME"
+    )
+    assert found.award is award
+
+
+@pytest.mark.parametrize(
+    "row",
+    [
+        "x",
+        None,
+        activity(trade_date=None),
+        activity(trade_date="yesterday"),
+        activity(trade_date="2026-13-40T00:00:00Z"),
+        activity(units="many"),
+        activity(units=True),
+        {**activity(), "symbol": "ACME"},
+        {**activity(), "symbol": None},
+    ],
+)
+async def test_a_row_that_cannot_be_read_is_skipped_and_the_others_stand(row):
+    found = await client(activities([row, activity(units="3")])).deposits("acct-1", "ACME")
+    assert found == (Deposit(date(2026, 12, 9), Decimal("3"), True),)
+
+
+@pytest.mark.parametrize(
+    # A bare list is not the documented {data, pagination} either.
+    "body",
+    [[activity()], {}, {"data": None}, {"data": "x"}, {"results": []}, "x", None],
+)
+async def test_an_activities_answer_of_the_wrong_shape_is_a_provider_error(body):
+    recorder = Recorder({("GET", ACTIVITIES): httpx.Response(200, json=body)})
+    with pytest.raises(ProviderError) as caught:
+        await client(recorder).deposits("acct-1", "ACME")
+    assert caught.value.code == "bad_response"
+
+
+async def test_an_account_with_no_activity_has_no_deposits():
+    assert await client(activities([])).deposits("acct-1", "ACME") == ()
+
+
+async def test_a_refused_or_unavailable_activities_call_raises_like_any_other():
+    with pytest.raises(ProviderError) as caught:
+        await client(Recorder({("GET", ACTIVITIES): snap_error(410)})).deposits("acct-1", "ACME")
+    assert not isinstance(caught.value, ProviderUnavailable)
+    with pytest.raises(ProviderUnavailable):
+        await client(Recorder({("GET", ACTIVITIES): snap_error(503)})).deposits("acct-1", "ACME")
+
+
+async def test_the_deposits_call_logs_nothing_it_read(caplog):
+    caplog.set_level(logging.DEBUG)
+    row = activity(symbol="ZQXT", units="317.25", description="ZQX AWARD DEPOSIT")
+    await client(activities([row])).deposits("acct-1", "ZQXT")
+    for value in ("ZQXT", "317.25", "ZQX AWARD", CONSUMER_KEY):
+        assert value not in caplog.text
 
 
 # --- an account's cash (spec §8.6) ----------------------------------------------------------------
