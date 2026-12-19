@@ -38,6 +38,7 @@ from app.models import (
     NetWorthSnapshot,
     Person,
     PortfolioAccount,
+    PortfolioLink,
     PortfolioValueHistory,
     PositionTransaction,
     RewardCategory,
@@ -52,6 +53,7 @@ from app.security import hash_password
 from app.services import clock
 from app.services.portfolio_calc import fold_transactions
 from app.tax_keys import DERIVED_KEYS, STATUS_FIGURE_KEYS
+from tests import connections_factories as cf
 from tests.portfolio_factories import acct
 from tests.workbook_builder import (
     build_workbook,
@@ -404,6 +406,81 @@ async def test_an_import_row_without_a_key_is_swept_as_left_the_sheet(db):
     assert f"position_transactions[id {keyless_id}]: deleted (no sheet key)" in report.samples
     keys = (await db.execute(select(PositionTransaction.import_key))).scalars().all()
     assert sorted(keys) == [20, 40, 50]
+
+
+async def test_a_linked_accounts_sheet_rows_and_import_rows_are_left_alone(db):
+    """2026-12-18 portfolio positions spec §6.6: an account a brokerage link keeps is not the
+    sheet's. Its sheet rows are skipped with one warning for the account, and its import rows
+    are neither matched nor deleted, even when the sheet no longer carries them."""
+    login = await cf.login(db, "login-1", provider="snaptrade", institution="Example Brokerage")
+    row = await cf.external(db, login, "acct-1", kind="investment", name="Individual")
+    db.add(PortfolioLink(connection_account_id=row.id, account="Example Taxable"))
+    await db.commit()
+    header = default_positions_rows()[0]
+    rows = [
+        header,
+        ["Example Taxable", "Buy", "Acme ETF", 4.0, 50.0, None, None, 0, 0, 0, 0, 0],
+        ["Example IRA", "Buy", "Acme ETF", 2.0, 40.0, None, None, 0, 0, 0, 0, 0],
+        ["Example Taxable", "Buy", "Unlisted Fund", 1.0, 9.0, None, None, 0, 0, 0, 0, 0],
+    ]
+    wb = sheets(positions=rows)
+    report = SheetReport()
+    by_name = await apply_reference_data(db, parse_reference_data(wb["ReferenceData"]), report)
+    await db.commit()
+    acme_id = (await db.execute(select(Security).where(Security.ticker == "ACME"))).scalar_one().id
+    db.add_all(
+        [
+            PositionTransaction(  # an import row the sheet no longer carries
+                security_id=acme_id,
+                portfolio_account=acct("Example Taxable"),
+                type="buy",
+                shares=Decimal("7"),
+                price=Decimal("30"),
+                sort_index=5,
+                import_key=900,
+                source="import",
+            ),
+            PositionTransaction(  # an import row whose trade and key the sheet still carries
+                security_id=acme_id,
+                portfolio_account=acct("Example Taxable"),
+                type="buy",
+                shares=Decimal("4"),
+                price=Decimal("50"),
+                sort_index=6,
+                import_key=20,
+                source="import",
+            ),
+        ]
+    )
+    await db.commit()
+
+    report = SheetReport()
+    await apply_positions(db, parse_positions(wb["Positions"]), by_name, report)
+    await db.commit()
+
+    counts = report.entities["position_transactions"]
+    assert (counts.creates, counts.updates, counts.deletes, counts.skips) == (1, 0, 0, 0)
+    stored = (
+        await db.execute(
+            select(PositionTransaction)
+            .order_by(PositionTransaction.id)
+            .execution_options(populate_existing=True)
+        )
+    ).scalars()
+    assert [(t.account, t.shares, t.import_key, t.source) for t in stored] == [
+        ("Example Taxable", Decimal("7.000000"), 900, "import"),
+        ("Example Taxable", Decimal("4.000000"), 20, "import"),
+        ("Example IRA", Decimal("2.000000"), 30, "import"),
+    ]
+    skipped = [w for w in report.warnings if "Example Taxable" in w]
+    assert skipped == [
+        "Positions: skipped 2 row(s) of 'Example Taxable': that account is kept up to date "
+        "from a linked brokerage account"
+    ]
+    # A skipped row creates nothing, not even the security it names.
+    assert (
+        await db.execute(select(Security).where(Security.name == "Unlisted Fund"))
+    ).first() is None
 
 
 # ── sheet rows shift; trades keep their rows (2026-09-23 reorder spec §3.4, amended) ────────

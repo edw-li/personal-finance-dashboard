@@ -39,6 +39,7 @@ from app.models import (
     MonthlySpending,
     NetWorthSnapshot,
     PaycheckProfile,
+    PortfolioAccount,
     PortfolioValueHistory,
     PositionTransaction,
     PriceHistory,
@@ -52,6 +53,7 @@ from app.models import (
 )
 from app.seed import seed_tax_definitions
 from app.services import clock
+from app.services.connections.position_guards import linked_labels
 from app.services.employer_ticker import read_employer_ticker
 from app.services.espp_calc import (
     EmployerCloses,
@@ -197,6 +199,22 @@ async def apply_positions(
 ) -> None:
     txn_counts = report.counts("position_transactions")
     security_counts = report.counts("securities")
+    # An account a brokerage link keeps up to date is the link's, not the sheet's (2026-12-18
+    # portfolio positions spec §6.6): its sheet rows are skipped, one warning per account, and
+    # its import rows are left out of the matching below, so they are neither matched nor
+    # deleted. Skipped before anything else, so a skipped row creates nothing, not even its
+    # security.
+    linked = await linked_labels(db)
+    skipped: dict[str, int] = {}
+    for txn in parsed.transactions:
+        if txn.account in linked:
+            skipped[txn.account] = skipped.get(txn.account, 0) + 1
+    for label, count in sorted(skipped.items()):
+        report.warnings.append(
+            f"Positions: skipped {count} row(s) of {label!r}: that account is kept up to date "
+            "from a linked brokerage account"
+        )
+    transactions = [txn for txn in parsed.transactions if txn.account not in linked]
     # Merge the DB view over the ReferenceData map: on RE-imports, previously auto-created
     # securities (synthetic tickers) exist in the DB but not in the refdata map — without
     # this merge they would be created twice and violate the unique ticker constraint.
@@ -204,7 +222,7 @@ async def apply_positions(
     taken_tickers = {s.ticker for s in all_securities}
     lookup = {s.name: s for s in all_securities}
     lookup.update(securities_by_name)
-    for txn in parsed.transactions:
+    for txn in transactions:
         if txn.name not in lookup:
             ticker = synthetic_ticker(txn.name, taken_tickers)
             taken_tickers.add(ticker)
@@ -225,12 +243,20 @@ async def apply_positions(
     await db.flush()
 
     # Existing importer-owned rows in REPLAY order: of two identical trades, the one the
-    # user put earlier is matched first. UI rows are invisible here throughout (Plan 4).
+    # user put earlier is matched first. UI rows are invisible here throughout (Plan 4), and
+    # so are the import rows of a linked account.
     imported = list(
         (
             await db.execute(
                 select(PositionTransaction)
-                .where(PositionTransaction.source == "import")
+                .join(
+                    PortfolioAccount,
+                    PortfolioAccount.id == PositionTransaction.portfolio_account_id,
+                )
+                .where(
+                    PositionTransaction.source == "import",
+                    PortfolioAccount.label.not_in(linked),
+                )
                 .order_by(PositionTransaction.sort_index, PositionTransaction.id)
             )
         ).scalars()
@@ -243,10 +269,10 @@ async def apply_positions(
     # a label the user re-tagged in Settings keeps its owner (resolve_portfolio_account).
     accounts = {
         label: (await resolve_portfolio_account(db, label))[0]
-        for label in sorted({txn.account for txn in parsed.transactions})
+        for label in sorted({txn.account for txn in transactions})
     }
     incoming: list[tuple[ParsedTransaction, dict, _Trade]] = []
-    for txn in parsed.transactions:
+    for txn in transactions:
         account = accounts[txn.account]
         fields = {
             "security_id": lookup[txn.name].id,
