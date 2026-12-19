@@ -20,7 +20,10 @@ from app.database import Base
 
 HOLDING_TYPES = ("etf", "mutual_fund", "stock", "private")
 TRANSACTION_TYPES = ("buy", "sell", "split")
-TRANSACTION_SOURCES = ("import", "ui")
+# `sync` rows are owned by a link to a brokerage account (2026-12-18 portfolio positions spec
+# §4.6): one undated buy per holding, rewritten by each read; neither the ledger API nor the
+# importer changes one.
+TRANSACTION_SOURCES = ("import", "ui", "sync")
 DIVIDEND_SOURCES = ("manual", "auto")
 PRICE_SOURCES = ("yfinance", "manual")
 
@@ -121,6 +124,15 @@ class PositionTransaction(Base):
             unique=True,
             postgresql_where=text("source = 'import'"),
         ),
+        # One link row per security per Portfolio account (2026-12-18 portfolio positions spec
+        # §4.6); declared here as well as in migration f12026121801, for the same reason.
+        Index(
+            "ux_position_txn_sync",
+            "portfolio_account_id",
+            "security_id",
+            unique=True,
+            postgresql_where=text("source = 'sync'"),
+        ),
     )
 
     id: Mapped[int] = mapped_column(primary_key=True)
@@ -161,7 +173,8 @@ class PositionTransaction(Base):
     # ever appends new sheet rows after the max (2026-09-23 drag-to-reorder spec §3.4).
     sort_index: Mapped[int] = mapped_column(default=0)
     # Ownership contract (supersedes Plan 2's sort_index-0 rule): the importer keys and
-    # sync-deletes ONLY source='import' rows; UI rows are invisible to re-imports.
+    # sync-deletes ONLY source='import' rows; UI rows are invisible to re-imports, and
+    # source='sync' rows belong to a brokerage link (TRANSACTION_SOURCES).
     source: Mapped[str] = mapped_column(String(10), default="ui", server_default="ui")
     notes: Mapped[str | None] = mapped_column(Text)
     # The importer's identity for a sheet row: the sheet key (sheet row x 10) on

@@ -72,12 +72,23 @@ from app.models.portfolio import (
     Security,
     SecurityDividendEvent,
 )
+from app.models.positions import (
+    AWARD_COSTS,
+    CHANGE_KINDS,
+    COST_SOURCES,
+    LINK_STATUSES,
+    POSITION_PARTS,
+    PortfolioLink,
+    PortfolioLinkChange,
+    PortfolioLinkPosition,
+)
 from app.models.spending import CategoryBudget, MonthlyCashflow, MonthlySpending, SpendingCategory
 from app.models.taxes import TaxBracket, TaxInput, TaxInputDefinition, TaxStatusFigure, TaxYear
 from app.models.user import User
 
 __all__ = [
     "ACCOUNT_GROUPS",
+    "AWARD_COSTS",
     "Account",
     "AccountBalance",
     "AccountRule",
@@ -87,9 +98,11 @@ __all__ = [
     "BalanceReading",
     "BankTransaction",
     "BankTransactionFeed",
+    "CHANGE_KINDS",
     "CHOSEN_BY",
     "CONNECTION_PROVIDERS",
     "CONNECTION_STATUSES",
+    "COST_SOURCES",
     "CREDIT_RESET_CADENCES",
     "CalendarEventOverride",
     "CalendarFeedToken",
@@ -113,6 +126,7 @@ __all__ = [
     "FEED_STATUSES",
     "HOLDING_TYPES",
     "INVERTED_KINDS",
+    "LINK_STATUSES",
     "LatestPrice",
     "LifecycleRun",
     "MAPPING_MODES",
@@ -121,10 +135,14 @@ __all__ = [
     "MonthReviewAdoption",
     "MonthlySpending",
     "NetWorthSnapshot",
+    "POSITION_PARTS",
     "PRICE_SOURCES",
     "PaycheckProfile",
     "Person",
     "PortfolioAccount",
+    "PortfolioLink",
+    "PortfolioLinkChange",
+    "PortfolioLinkPosition",
     "PortfolioValueHistory",
     "PositionTransaction",
     "PriceHistory",

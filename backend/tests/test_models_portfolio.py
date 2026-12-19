@@ -81,7 +81,9 @@ async def test_position_transaction_source_defaults_to_ui(db):
     db.add(txn)
     await db.commit()
     assert txn.source == "ui"
-    assert TRANSACTION_SOURCES == ("import", "ui")
+    # 'sync' rows are owned by a link to a brokerage account (2026-12-18 portfolio positions
+    # spec §4.6).
+    assert TRANSACTION_SOURCES == ("import", "ui", "sync")
 
 
 async def test_import_key_is_unique_among_import_rows_only(db):
@@ -120,6 +122,50 @@ async def test_import_key_is_unique_among_import_rows_only(db):
     with pytest.raises(IntegrityError):
         await db.commit()
     await db.rollback()  # shared-session contract (conftest): unpoison after IntegrityError
+
+
+async def test_one_sync_row_per_security_and_account(db):
+    """2026-12-18 portfolio positions spec §4.6: a link writes one row per security per
+    Portfolio account. Typed and imported rows sit outside the partial unique index. Declared
+    in the model as well as migration f12026121801 because this schema is create_all-built."""
+    acmt = Security(ticker="ACMT", name="Acme Total Market", holding_type="etf")
+    acmx = Security(ticker="ACMX", name="Acme Index", holding_type="etf")
+    db.add_all([acmt, acmx])
+    await db.commit()
+    acmt_id, acmx_id = acmt.id, acmx.id
+
+    def row(security_id: int, label: str, source: str) -> PositionTransaction:
+        return PositionTransaction(
+            security_id=security_id,
+            portfolio_account=acct(label),
+            type="buy",
+            shares=Decimal("1"),
+            price=Decimal("1"),
+            source=source,
+        )
+
+    db.add_all(
+        [
+            row(acmt_id, "Example Taxable", "sync"),
+            row(acmx_id, "Example Taxable", "sync"),
+            row(acmt_id, "Example Other", "sync"),
+            row(acmt_id, "Example Taxable", "ui"),
+            row(acmt_id, "Example Taxable", "ui"),
+            row(acmt_id, "Example Taxable", "import"),
+        ]
+    )
+    await db.commit()
+    db.add(row(acmt_id, "Example Taxable", "sync"))
+    with pytest.raises(IntegrityError):
+        await db.commit()
+    await db.rollback()
+    index = next(
+        i for i in PositionTransaction.__table__.indexes if i.name == "ux_position_txn_sync"
+    )
+    assert [c.name for c in index.columns] == ["portfolio_account_id", "security_id"]
+    assert index.unique and str(index.dialect_options["postgresql"]["where"]) == (
+        "source = 'sync'"
+    )
 
 
 async def test_one_close_per_day(db):

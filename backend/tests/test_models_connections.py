@@ -240,3 +240,37 @@ async def test_a_sync_month_is_a_first_of_month(db):
     with pytest.raises(IntegrityError):
         await db.commit()
     await db.rollback()
+
+
+async def test_a_reading_keeps_the_employer_stock_deposits_it_was_read_with(db):
+    """2026-12-18 portfolio positions spec §4.4: newest first, null when not read."""
+    login = _login(provider="snaptrade")
+    db.add(login)
+    await db.flush()
+    acct = ConnectionAccount(
+        connection_id=login.id, external_id="awards", name="Awards", kind="investment"
+    )
+    db.add(acct)
+    await db.flush()
+    deposits = [
+        {"on": "2027-01-04", "units": "42", "award": True},
+        {"on": "2026-12-31", "units": "7.5", "award": False},
+    ]
+    db.add_all(
+        [
+            BalanceReading(
+                connection_account_id=acct.id,
+                reading_date=date(2027, 1, 4),
+                balance=Decimal("1"),
+                deposits=deposits,
+            ),
+            BalanceReading(
+                connection_account_id=acct.id, reading_date=date(2027, 1, 5), balance=Decimal("1")
+            ),
+        ]
+    )
+    await db.commit()
+    stored = (
+        await db.execute(select(BalanceReading.deposits).order_by(BalanceReading.reading_date))
+    ).scalars()
+    assert list(stored) == [deposits, None]  # None is SQL NULL, not a JSON null

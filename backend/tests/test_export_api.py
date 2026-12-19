@@ -179,7 +179,9 @@ def test_export_pins_the_lifecycle_decisions():
     # The six account-connection tables describe this server's links (2026-12-17 account
     # connections spec §4): its Plaid tokens and the record of the slots it spent. The six
     # spending-from-transactions tables (2026-12-17 spending from transactions spec §4) hold
-    # the transactions those links read and what the reader decided about them.
+    # the transactions those links read and what the reader decided about them. The three
+    # portfolio-link tables (2026-12-18 portfolio positions spec §4) are those links' settings
+    # for Portfolio and the record of what each read changed there.
     assert EXCLUDED_TABLES == frozenset(
         {
             "users",
@@ -197,6 +199,9 @@ def test_export_pins_the_lifecycle_decisions():
             "spending_rules",
             "spending_category_map",
             "spending_sync_months",
+            "portfolio_links",
+            "portfolio_link_positions",
+            "portfolio_link_changes",
         }
     )
     assert "user_preferences" in {table for _, table in EXPORTED_TABLES}

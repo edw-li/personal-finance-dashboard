@@ -137,7 +137,10 @@ EXPORTED_TABLES: tuple[tuple[type, str], ...] = (
 # spending-from-transactions tables (2026-12-17 spending from transactions spec §4) stay here
 # for the same reason the logins do: the transactions those links read, and what the reader
 # decided about them, never leave this server. Their category and person references are
-# re-checked by name the same way.
+# re-checked by name the same way. The three portfolio-link tables (2026-12-18 portfolio
+# positions spec §4) are the links' settings and the record of what each read changed: they
+# name Portfolio accounts by label and securities by ticker, so a restore leaves them alone and
+# then pauses every link (restore.apply_restore, services/connections/position_guards.py).
 EXCLUDED_TABLES = frozenset(
     {
         "users",
@@ -155,6 +158,9 @@ EXCLUDED_TABLES = frozenset(
         "spending_rules",
         "spending_category_map",
         "spending_sync_months",
+        "portfolio_links",
+        "portfolio_link_positions",
+        "portfolio_link_changes",
     }
 )
 

@@ -167,6 +167,10 @@ class BalanceReading(Base):
     # negative when money is borrowed on margin. Null = not asked or not answered.
     holdings: Mapped[list[dict[str, Any]] | None] = mapped_column(JSONB(none_as_null=True))
     cash: Mapped[Decimal | None] = mapped_column(Numeric(14, 2))
+    # The employer-stock deposits the brokerage lists (2026-12-18 portfolio positions spec §4.4),
+    # newest first, each {"on", "units", "award"}: stored only for an account that holds the
+    # employer's stock with no reported cost. Null = not asked or not answered.
+    deposits: Mapped[list[dict[str, Any]] | None] = mapped_column(JSONB(none_as_null=True))
 
 
 class AccountRule(Base):
