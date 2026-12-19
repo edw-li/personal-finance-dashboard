@@ -1135,6 +1135,21 @@ def position_paths(fake: FakeProviders) -> list[str]:
     return [path for path in fake.paths() if path.endswith("/positions/all")]
 
 
+def stored_holding(symbol: str, name: str | None, units: str | None, price: str | None) -> dict:
+    """One stored holdings entry as the fake's stock entries are read: a stock with no cost
+    reported, no exchange and no cash flag (positions spec §4.5)."""
+    return {
+        "symbol": symbol,
+        "name": name,
+        "units": units,
+        "price": price,
+        "cost": None,
+        "cash_equivalent": False,
+        "kind": "stock",
+        "exchange": None,
+    }
+
+
 async def held_of(db, row_id: int) -> list[tuple]:
     """Each reading's stored holdings and cash, oldest first."""
     rows = await db.execute(
@@ -1188,9 +1203,7 @@ async def test_without_an_espp_ticker_the_holdings_are_read_and_no_share_count_i
     assert await counts_of(db, row.id) == [(TODAY, D("6150.00"), None, None, None)]
     # The positions are asked all the same (spec §8.6): what the account held is stored.
     assert position_paths(fake) == ["/accounts/st-1/positions/all"]
-    assert await held_of(db, row.id) == [
-        ([{"symbol": "ACME", "name": None, "units": "300", "price": "20.00"}], None)
-    ]
+    assert await held_of(db, row.id) == [([stored_holding("ACME", None, "300", "20.00")], None)]
 
 
 @pytest.mark.parametrize(
@@ -1398,13 +1411,8 @@ async def test_a_brokerage_reading_carries_what_the_account_held_and_its_cash(
     assert await held_of(db, row.id) == [
         (
             [
-                {
-                    "symbol": "ACMT",
-                    "name": "Acme Treasury Fund",
-                    "units": "120.5",
-                    "price": "100.43",
-                },
-                {"symbol": "ACME", "name": None, "units": "300", "price": "20.00"},
+                stored_holding("ACMT", "Acme Treasury Fund", "120.5", "100.43"),
+                stored_holding("ACME", None, "300", "20.00"),
             ],
             D("-325.12"),
         )
@@ -1436,8 +1444,8 @@ async def test_a_holding_whose_count_cannot_be_read_leaves_the_others_and_fails_
     assert await held_of(db, row.id) == [
         (
             [
-                {"symbol": "ACME", "name": None, "units": None, "price": "20.00"},
-                {"symbol": "ACMT", "name": None, "units": "10", "price": "100.00"},
+                stored_holding("ACME", None, None, "20.00"),
+                stored_holding("ACMT", None, "10", "100.00"),
             ],
             None,  # no balance rows: no cash figure
         )
@@ -1472,7 +1480,7 @@ async def test_cash_that_cannot_be_read_costs_the_reading_and_its_holdings_nothi
     created = (await db.execute(select(Connection))).scalar_one()
     rows = await accounts_of(db, created.id)
     assert await held_of(db, rows["st-1"].id) == [
-        ([{"symbol": "ACMT", "name": None, "units": "10", "price": "100.00"}], None)
+        ([stored_holding("ACMT", None, "10", "100.00")], None)
     ]
     assert await held_of(db, rows["st-2"].id) == [([], D("80.00"))]
     assert "cash not read" in caplog.text
@@ -1511,10 +1519,10 @@ async def test_once_the_cash_is_not_answered_only_the_cash_is_no_longer_asked(
     created = (await db.execute(select(Connection))).scalar_one()
     rows = await accounts_of(db, created.id)
     assert await held_of(db, rows["st-1"].id) == [
-        ([{"symbol": "ACMT", "name": None, "units": "10", "price": "100.00"}], None)
+        ([stored_holding("ACMT", None, "10", "100.00")], None)
     ]
     assert await held_of(db, rows["st-2"].id) == [
-        ([{"symbol": "ACME", "name": None, "units": "4", "price": "20.00"}], None)
+        ([stored_holding("ACME", None, "4", "20.00")], None)
     ]
     assert await counts_of(db, rows["st-2"].id) == [(TODAY, D("80.00"), "ACME", D("4"), D("20.00"))]
 
@@ -1566,7 +1574,7 @@ async def test_a_later_read_the_same_day_replaces_the_holdings_and_the_cash_too(
     created = (await db.execute(select(Connection))).scalar_one()
     row = (await accounts_of(db, created.id))["st-1"]
     assert await held_of(db, row.id) == [
-        ([{"symbol": "ACMT", "name": None, "units": "12", "price": "100.00"}], D("7.00"))
+        ([stored_holding("ACMT", None, "12", "100.00")], D("7.00"))
     ]
     # A later read that could not ask leaves neither: they belong to the balance beside them.
     fake.positions["st-1"] = httpx.Response(500, json={"detail": "broken"})

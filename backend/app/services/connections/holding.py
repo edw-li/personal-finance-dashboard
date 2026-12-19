@@ -17,10 +17,11 @@ other account was deleted) is neither whole split, and divides nothing (`split_t
 
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
+from datetime import date
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from typing import Any
 
-from app.services.connections.providers.base import Holding
+from app.services.connections.providers.base import Deposit, Holding
 from app.services.connections.shares import REST, names_shares
 
 # The member that takes the holding's value; the other is shares.REST, the rest of the
@@ -158,7 +159,9 @@ def _plain(value: Decimal) -> str:
 
 
 def holdings_to_json(holdings: Sequence[Holding] | None) -> list[dict[str, Any]] | None:
-    """The holdings as stored: one object per symbol, decimals as plain strings."""
+    """The holdings as stored: one object per symbol, decimals as plain strings. Every entry
+    carries the "cost" key, null or not (positions spec §4.5): its presence is how a reading
+    taken after costs were read is told from one taken before (costs_read)."""
     if holdings is None:
         return None
     return [
@@ -167,6 +170,10 @@ def holdings_to_json(holdings: Sequence[Holding] | None) -> list[dict[str, Any]]
             "name": held.name,
             "units": None if held.units is None else _plain(held.units),
             "price": None if held.price is None else _plain(held.price),
+            "cost": None if held.cost is None else _plain(held.cost),
+            "cash_equivalent": held.cash_equivalent,
+            "kind": held.kind,
+            "exchange": held.exchange,
         }
         for held in holdings
     ]
@@ -182,23 +189,75 @@ def _stored_decimal(value: object) -> Decimal | None:
     return figure if figure.is_finite() else None
 
 
+def _stored_text(value: object) -> str | None:
+    return value if isinstance(value, str) else None
+
+
 def holdings_from_json(stored: object) -> tuple[Holding, ...] | None:
     """The stored holdings read back; None when nothing is stored, or when what is stored
     cannot be read whole. An entry passed over would leave its symbol held by nobody, which
-    the division reads as zero shares, so one unreadable entry leaves the whole list unread."""
+    the division reads as zero shares, so one unreadable entry leaves the whole list unread.
+
+    An entry stored before costs were read has no cost, cash flag, kind or exchange: it reads
+    as None and False for them. A stored cost below zero is no cost, as the provider reads it."""
     if not isinstance(stored, list):
         return None
     holdings = []
     for entry in stored:
         if not isinstance(entry, dict) or not isinstance(entry.get("symbol"), str):
             return None
-        name = entry.get("name")
+        cost = _stored_decimal(entry.get("cost"))
         holdings.append(
             Holding(
                 symbol=entry["symbol"],
-                name=name if isinstance(name, str) else None,
+                name=_stored_text(entry.get("name")),
                 units=_stored_decimal(entry.get("units")),
                 price=_stored_decimal(entry.get("price")),
+                cost=cost if cost is not None and cost >= 0 else None,
+                cash_equivalent=entry.get("cash_equivalent") is True,
+                kind=_stored_text(entry.get("kind")),
+                exchange=_stored_text(entry.get("exchange")),
             )
         )
     return tuple(holdings)
+
+
+def costs_read(stored: object) -> bool:
+    """Whether stored holdings were read after costs were (positions spec §4.5): some entry has
+    the "cost" key. A list in which none has it, or nothing at all, cannot seed a link."""
+    return isinstance(stored, list) and any(
+        isinstance(entry, dict) and "cost" in entry for entry in stored
+    )
+
+
+def deposits_to_json(deposits: Sequence[Deposit] | None) -> list[dict[str, Any]] | None:
+    """The deposits as stored (balance_readings.deposits, positions spec §4.4), in their order:
+    newest first, as read."""
+    if deposits is None:
+        return None
+    return [
+        {"on": deposit.on.isoformat(), "units": _plain(deposit.units), "award": deposit.award}
+        for deposit in deposits
+    ]
+
+
+def deposits_from_json(stored: object) -> tuple[Deposit, ...] | None:
+    """The stored deposits read back; None when nothing is stored, or when what is stored cannot
+    be read whole. A deposit passed over would cost its shares at the day's price rather than
+    the close of their vest day, so one unreadable entry leaves the whole list unread."""
+    if not isinstance(stored, list):
+        return None
+    deposits = []
+    for entry in stored:
+        if not isinstance(entry, dict) or not isinstance(entry.get("award"), bool):
+            return None
+        units = _stored_decimal(entry.get("units"))
+        written = entry.get("on")
+        try:
+            on = date.fromisoformat(written) if isinstance(written, str) else None
+        except ValueError:
+            on = None
+        if on is None or units is None or units <= 0:
+            return None
+        deposits.append(Deposit(on=on, units=units, award=entry["award"]))
+    return tuple(deposits)

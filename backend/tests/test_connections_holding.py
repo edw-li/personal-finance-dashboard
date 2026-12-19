@@ -4,6 +4,7 @@ spec §8.6).
 Pure module, so no database. Every figure and ticker is invented.
 """
 
+from datetime import date
 from decimal import Decimal
 
 import pytest
@@ -15,6 +16,9 @@ from app.services.connections.holding import (
     HOLDING,
     HOLDING_KINDS,
     HoldingDivision,
+    costs_read,
+    deposits_from_json,
+    deposits_to_json,
     divide_by_holding,
     divide_reading,
     holding_of,
@@ -26,7 +30,7 @@ from app.services.connections.holding import (
     names_holding,
     split_type,
 )
-from app.services.connections.providers.base import Holding
+from app.services.connections.providers.base import Deposit, Holding
 from app.services.connections.shares import REST, is_share_split, names_shares
 
 D = Decimal
@@ -222,10 +226,12 @@ def test_a_whole_split_by_a_holding_is_no_split_by_shares():
 
 def test_the_stored_form_reads_back_as_it_was_written():
     stored = holdings_to_json(HELD)
+    bare = {"cost": None, "cash_equivalent": False, "kind": None, "exchange": None}
     assert stored == [
-        {"symbol": "ACMT", "name": "Acme Treasury Fund", "units": "120.5", "price": "100.43"},
-        {"symbol": "ACME", "name": None, "units": "300", "price": "20.00"},
-        {"symbol": "ACMX", "name": None, "units": None, "price": "5.00"},
+        {"symbol": "ACMT", "name": "Acme Treasury Fund", "units": "120.5", "price": "100.43"}
+        | bare,
+        {"symbol": "ACME", "name": None, "units": "300", "price": "20.00"} | bare,
+        {"symbol": "ACMX", "name": None, "units": None, "price": "5.00"} | bare,
     ]
     assert holdings_from_json(stored) == HELD
     assert holdings_to_json(None) is None
@@ -250,3 +256,90 @@ def test_a_stored_figure_that_is_not_a_number_is_no_figure():
         holdings_from_json([{"symbol": "ACMT", "name": 5, "units": "many", "price": "NaN"}]) or ()
     )
     assert held == Holding("ACMT", None, None, None)
+
+
+def test_the_cost_cash_flag_kind_and_exchange_are_stored_and_read_back():
+    held = (
+        Holding("ACMT", "Acme Total Market", D("12"), D("20.50"), D("1E-8"), False, "etf", "ARCX"),
+        Holding("CASHX", None, D("250"), D("1.00"), D("1"), True, "mutualfund", None),
+    )
+    stored = holdings_to_json(held) or []
+    assert [(e["cost"], e["cash_equivalent"], e["kind"], e["exchange"]) for e in stored] == [
+        ("0.00000001", False, "etf", "ARCX"),
+        ("1", True, "mutualfund", None),
+    ]
+    assert holdings_from_json(stored) == held
+
+
+def test_an_entry_stored_before_costs_were_read_reads_back_with_none_of_them():
+    stored = [{"symbol": "ACMT", "name": None, "units": "10", "price": "100.00"}]
+    assert holdings_from_json(stored) == (Holding("ACMT", None, D("10"), D("100.00")),)
+
+
+@pytest.mark.parametrize(
+    ("extra", "expected"),
+    [
+        ({"cost": "abc", "cash_equivalent": "yes", "kind": 5, "exchange": ["X"]}, (None, False)),
+        ({"cost": 12, "cash_equivalent": 1}, (None, False)),
+        ({"cost": "-1", "cash_equivalent": True}, (None, True)),
+    ],
+)
+def test_a_stored_cost_or_flag_of_the_wrong_kind_reads_as_none_or_false(extra, expected):
+    entry = {"symbol": "ACMT", "name": None, "units": "10", "price": "100.00"} | extra
+    (held,) = holdings_from_json([entry]) or ()
+    assert (held.cost, held.cash_equivalent) == expected
+    assert (held.kind, held.exchange) == (None, None)
+
+
+@pytest.mark.parametrize(
+    ("stored", "expected"),
+    [
+        (holdings_to_json(HELD), True),
+        ([{"symbol": "ACMT", "units": "1"}, {"symbol": "ACME", "units": "2", "cost": None}], True),
+        ([{"symbol": "ACMT", "name": None, "units": "10", "price": "100.00"}], False),
+        ([], False),
+        (None, False),
+        ("x", False),
+        ([None], False),
+    ],
+)
+def test_costs_were_read_when_any_stored_entry_has_a_cost_key(stored, expected):
+    # A list read before costs were read has no entry with the key, and cannot seed a link.
+    assert costs_read(stored) is expected
+
+
+DEPOSITS = (
+    Deposit(date(2026, 12, 9), D("42"), True),
+    Deposit(date(2026, 11, 30), D("1E+1"), False),
+)
+
+
+def test_deposits_are_stored_newest_first_and_read_back():
+    stored = deposits_to_json(DEPOSITS)
+    assert stored == [
+        {"on": "2026-12-09", "units": "42", "award": True},
+        {"on": "2026-11-30", "units": "10", "award": False},
+    ]
+    assert deposits_from_json(stored) == DEPOSITS
+    assert deposits_to_json(None) is None
+    assert deposits_to_json(()) == []
+    assert deposits_from_json([]) == ()
+
+
+@pytest.mark.parametrize(
+    "stored",
+    [
+        None,
+        "x",
+        {"on": "2026-12-09"},
+        [None],
+        [{"on": "2026-12-09", "units": "42"}],
+        [{"on": "yesterday", "units": "42", "award": True}],
+        [{"on": "2026-12-09", "units": "many", "award": True}],
+        [{"on": "2026-12-09", "units": "0", "award": True}],
+        [{"on": 20261209, "units": "42", "award": True}],
+    ],
+)
+def test_stored_deposits_that_cannot_be_read_whole_are_not_read(stored):
+    # A deposit passed over would cost its shares at the day's price, so none is read.
+    assert deposits_from_json(stored) is None
