@@ -427,6 +427,8 @@ async def test_a_label_kept_by_another_account_is_refused(db):
     link.rest_account = AWARDS
     await db.commit()
     assert "already kept" in await refused(db, second, account=TAXABLE, rest_account=AWARDS)
+    link.rest_account = None
+    await db.commit()
     # The account's own link is no conflict.
     assert (await plan(db, first, account=ESPP)).ready
 
@@ -831,12 +833,58 @@ async def test_by_default_a_linked_account_keeps_typed_positions_no_longer_held(
     assert set(await rows_in(db, TAXABLE, "ui")) == {"ACMY"}
 
 
-async def test_moving_a_link_to_another_label_releases_the_old_rows_as_typed_rows(db):
+MOVED_TO_OTHER = (
+    f"This account already keeps {TAXABLE} up to date. Choose Not on Portfolio to stop that "
+    "first, then link it again."
+)
+
+
+async def test_a_link_is_not_moved_to_another_label_in_place(db):
     row = await brokerage(db, [held("ACMT", "2", "25.00", "20")])
     await save(db, row)
-    await save(db, row, account="Example Other")
-    assert set(await rows_in(db, TAXABLE, "ui")) == {"ACMT"}
-    assert set(await rows_in(db, "Example Other")) == {"ACMT"}
+    link_id = (await link_row(db, row)).id
+    sync_rows = await rows_in(db, TAXABLE)
+    assert await refused(db, row, account="Example Other") == MOVED_TO_OTHER
+    with pytest.raises(Refused) as caught:
+        await save_link(db, row.id, body(account="Example Other"), today=TODAY, now=NOW)
+    assert caught.value.message == MOVED_TO_OTHER
+    await db.commit()  # whatever the save had written would be kept
+    assert await rows_in(db, TAXABLE) == sync_rows
+    assert await rows_in(db, TAXABLE, "ui") == {}
+    assert await count(db, PortfolioAccount, PortfolioAccount.label == "Example Other") == 0
+    assert await count(db, PositionTransaction) == 1
+    again = await link_row(db, row)
+    assert (again.id, again.account, again.rest_account) == (link_id, TAXABLE, None)
+    assert [line[0] for line in await lines_of(db, again)] == ["linked"]
+
+
+async def test_a_paused_link_is_not_moved_either(db):
+    row = await brokerage(db, [held("ACMT", "2", "25.00", "20")])
+    await save(db, row)
+    link = await link_row(db, row)
+    link.status, link.paused_reason = "paused", "Paused for a test."
+    await db.commit()
+    assert await refused(db, row, account="Example Other") == MOVED_TO_OTHER
+
+
+async def test_a_link_of_one_account_is_not_made_an_awards_link_in_place_and_back(db):
+    row = await awards_setup(db)
+    await save(db, row, account=ESPP)
+    assert await refused(db, row, account=ESPP, rest_account=AWARDS) == (
+        f"This account already keeps {ESPP} up to date. Choose Not on Portfolio to stop that "
+        "first, then link it again."
+    )
+    await remove_link(db, row.id, rows="restore")
+    await db.commit()
+    await save(db, row, account=ESPP, rest_account=AWARDS)
+    assert await refused(db, row, account=ESPP) == (
+        f"This account already keeps {ESPP} and {AWARDS} up to date. Choose Not on Portfolio "
+        "to stop that first, then link it again."
+    )
+    assert await refused(db, row, account=AWARDS, rest_account=ESPP) == (
+        f"This account already keeps {ESPP} and {AWARDS} up to date. Choose Not on Portfolio "
+        "to stop that first, then link it again."
+    )
 
 
 # --- the way back ------------------------------------------------------------------------------

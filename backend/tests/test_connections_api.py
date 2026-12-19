@@ -1943,6 +1943,33 @@ async def test_a_refused_link_is_a_sentence_and_an_unknown_account_404(auth_clie
     assert (await db.execute(select(func.count()).select_from(PortfolioLink))).scalar_one() == 0
 
 
+async def test_a_linked_account_is_not_moved_to_other_portfolio_accounts(
+    auth_client, db, providers
+):
+    row_id = await linkable(db)
+    await auth_client.put(f"{BASE}/accounts/{row_id}/portfolio", json=LINK_BODY)
+    ledger = select(PositionTransaction.id, PositionTransaction.source, PositionTransaction.shares)
+    rows_before = (await db.execute(ledger)).all()
+    moved = {**LINK_BODY, "account": "Example Other"}
+    for method, path in (("POST", "/portfolio/preview"), ("PUT", "/portfolio")):
+        said = sentence(
+            await auth_client.request(method, f"{BASE}/accounts/{row_id}{path}", json=moved)
+        )
+        assert said == (
+            "This account already keeps Example Taxable up to date. Choose Not on Portfolio to "
+            "stop that first, then link it again."
+        )
+    assert (await db.execute(ledger)).all() == rows_before
+    link = await db.scalar(select(PortfolioLink).execution_options(populate_existing=True))
+    assert (link.account, link.rest_account) == ("Example Taxable", None)
+    # The same account with another cost for award shares is no move.
+    again = await auth_client.put(
+        f"{BASE}/accounts/{row_id}/portfolio", json={**LINK_BODY, "award_cost": "none"}
+    )
+    assert again.status_code == 200, again.text
+    assert again.json()["portfolio"]["award_cost"] == "none"
+
+
 async def test_a_holding_whose_symbol_is_too_long_for_a_ticker_can_be_shown_as_one(
     auth_client, db, providers
 ):

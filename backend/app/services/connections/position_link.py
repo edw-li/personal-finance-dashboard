@@ -108,6 +108,10 @@ UNKNOWN_TICKER = "No security has the ticker {ticker}."
 SHOWN_TWICE = "Two holdings in {label} cannot both be shown as {ticker}."
 NOT_CARRIED = "The cost of {symbol} is not carried in dollars, so it cannot be set here."
 NEGATIVE_COST = "A cost basis cannot be below zero."
+MOVED = (
+    "This account already keeps {old} up to date. Choose Not on Portfolio to stop that first, "
+    "then link it again."
+)
 
 
 class NotReady(Exception):
@@ -413,6 +417,11 @@ async def plan_link(
     row, connection = await _account(db, account_id)
     link = await _link_of(db, row.id)
     account, rest = await _labels(db, body, row.id)
+    if link is not None and (link.account, link.rest_account) != (account, rest):
+        # A link is not moved in place (§7.3): the rows it wrote under the old labels would stay
+        # as typed rows beside the new ones, and every holding would be counted twice.
+        old = " and ".join(label for label in (link.account, link.rest_account) if label)
+        raise Refused(MOVED.format(old=old))
     award_cost = body.award_cost or (link.award_cost if link is not None else AWARD_CLOSE)
 
     reading = await db.scalar(
@@ -951,10 +960,6 @@ async def save_link(
 
     link = plan.link
     linked = link is not None
-    moved = link is not None and (link.account, link.rest_account) != (
-        plan.account,
-        plan.rest_account,
-    )
     if link is None:
         link = PortfolioLink(connection_account_id=plan.row.id, linked_at=now)
         db.add(link)
@@ -965,9 +970,6 @@ async def save_link(
     link.paused_reason = None
     link.problem = None
     await db.flush()
-    if moved:
-        # The labels the link no longer names keep their rows, as typed rows (§6.5).
-        await release_orphans(db)
 
     # The typed rows the link takes over, and those no longer held that are not kept, are
     # kept in `before` and deleted; a kept row stays as a typed row.

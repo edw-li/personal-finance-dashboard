@@ -318,7 +318,9 @@ one opens a preview of exactly what changes today: share counts and average cost
 no longer held (each can be kept as a typed row), holdings added, the cost basis and value before and
 after. Saving it is the only confirmation; from then on each read is applied on its own, and Portfolio ›
 Manage › **Positions** keeps a record of what each read changed, for reading, not approving. **Review**
-reopens the preview. Only SnapTrade accounts report holdings; Plaid logins are not involved.
+reopens the preview; a linked account keeps its Portfolio accounts (to move it to others, choose **Not
+on Portfolio** first, then link it again). Only SnapTrade accounts report holdings; Plaid logins are not
+involved.
 
 **What a read writes.** Each linked holding is one row in the Portfolio ledger that the link owns (an
 undated buy), rewritten when a read changes it; holdings, allocation, the weekly value, dividends and the

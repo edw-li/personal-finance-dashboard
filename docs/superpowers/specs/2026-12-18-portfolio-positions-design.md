@@ -378,7 +378,8 @@ a reading today, with `lapse=True`, committing per link.
 
 `release_orphans(db)`: every `source = 'sync'` row whose Portfolio account is named by no link becomes
 `source = 'ui'` (a typed row). This is what keeps a removed link, a removed login or a restore from leaving
-rows nobody can edit.
+rows nobody can edit. A link is never moved to other Portfolio accounts in place (§7.3), so a save never
+leaves rows behind under labels its link stopped naming.
 
 ### 6.6 Guards elsewhere
 
@@ -421,7 +422,8 @@ Writes nothing. Body `PortfolioLinkIn`:
   on a first link, all of them when the account is already linked.
 
 Refusals are 422 with a sentence: a label kept by another brokerage account; the same label twice; an
-unknown `shown_as`; two holdings shown as one ticker; an account that is not a SnapTrade account.
+unknown `shown_as`; two holdings shown as one ticker; an account that is not a SnapTrade account; a linked
+account named to other Portfolio accounts than its link keeps (§7.3).
 
 Defaults the plan fills in (the same function plans the preview and the save, so a body that was previewed
 saves exactly what was shown):
@@ -503,6 +505,14 @@ Answers the account as `ConnectionAccountOut` (§7.5). Not change-logged: the wa
 
 The **Review** button opens the same dialog on a linked account: the preview shows what would change now
 (usually nothing), and saving it applies changed settings, changes `award_cost`, or restarts a paused link.
+
+A re-review keeps the link's Portfolio accounts: a body naming other labels than the stored `account` and
+`rest_account` (another account, a second account added, the second taken away, or the two swapped) is
+refused, preview and save alike, paused link or not, with 422 "This account already keeps {old} up to
+date. Choose Not on Portfolio to stop that first, then link it again." (`{old}` the stored account, or
+both joined with " and "). Moved in place, the rows the link wrote under the old labels would stay as
+typed rows beside the new ones and every holding would be counted twice; unlinking first (§7.4) says what
+happens to them.
 
 ### 7.4 `DELETE /connections/accounts/{id}/portfolio?rows=keep|restore`
 
