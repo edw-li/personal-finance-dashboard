@@ -17,11 +17,13 @@ import Dialog from '../../dialog/Dialog'
 import BusyButton from '../../feedback/BusyButton'
 import { FeedBanner } from '../../shell/Feed'
 import {
+  accountName,
   awardRestWords,
   carriedWords,
   leftOutWords,
   linkSubtitle,
   linkTitle,
+  linkedAccountsNote,
   moneyChange,
   optionLabel,
   perShare,
@@ -114,7 +116,9 @@ export default function PortfolioLinkDialog({
 }) {
   const seed = (): Choices => {
     const link = external.portfolio
-    if (link !== null && account === link.account) {
+    // A linked account opens on its own link whatever was chosen in the cell: a link is not moved in
+    // place, and the accounts section says how to keep another account instead.
+    if (link !== null) {
       return {
         account: link.account, newAccount: false, two: link.rest_account !== null, rest: link.rest_account ?? '',
         newRest: false, awardCost: link.award_cost, positions: {}, keep: null,
@@ -163,6 +167,8 @@ export default function PortfolioLinkDialog({
   }
 
   const bodyKey = keyOf(choices)
+  // The stored link, when the account has one: its Portfolio accounts are then fixed (spec §7.3).
+  const linked = external.portfolio
 
   useEffect(() => {
     if (!open || bodyKey === null) return
@@ -711,8 +717,9 @@ export default function PortfolioLinkDialog({
           </p>
         )}
         <section className="connections-link-accounts" aria-label="Accounts">
-          {accountField('account', 'Portfolio account', 'New account’s name')}
-          {awardsPossible && (
+          {linked !== null && <p className="settings-note">{linkedAccountsNote(accountName(external), linked, account)}</p>}
+          {linked === null && accountField('account', 'Portfolio account', 'New account’s name')}
+          {linked === null && awardsPossible && (
             <fieldset className="connections-link-choices">
               <legend className="visually-hidden">How the employer’s shares are kept</legend>
               <label className="connections-link-choice">
@@ -725,7 +732,7 @@ export default function PortfolioLinkDialog({
               </label>
             </fieldset>
           )}
-          {choices.two && accountField('rest', 'Award shares go to', 'New award account’s name')}
+          {linked === null && choices.two && accountField('rest', 'Award shares go to', 'New award account’s name')}
         </section>
         {view !== null && view.ready && view.new_accounts.length > 0 && (
           <p className="settings-note">

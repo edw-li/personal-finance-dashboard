@@ -635,8 +635,9 @@ independent of Fills.
 - Otherwise a select, named "Which Portfolio account {account} keeps up to date": **Not on Portfolio**; the
   current choice of an awards link ("{account} + {rest_account}"); the Portfolio accounts (one kept by
   another brokerage account is disabled and says "kept by {that account}"); **New Portfolio account…**.
-  Choosing an account or "New…" opens the link dialog (§9.2) with it. Choosing **Not on Portfolio** on a
-  linked account opens the unlink dialog (§9.3).
+  Choosing an account or "New…" opens the link dialog (§9.2) with it; on a linked account the dialog opens
+  on the link it has, whatever was chosen, and says how to keep another account instead (§9.2). Choosing
+  **Not on Portfolio** on a linked account opens the unlink dialog (§9.3).
 - A linked account also shows a **Review** button, and under the select one note: "{n} funds shown as
   {tickers}" (stand-ins), "divided by your ESPP lots" (awards), or the paused reason. An unlinked eligible
   account with holdings shows "{n} holdings, not on the page".
@@ -654,6 +655,11 @@ for an awards link). Sections, each shown only when it has something to say:
   yourself is left alone until the 1st of the next month."
 - **Accounts**: the Portfolio account (and, when `awards` is possible, a choice between "One account" and
   "ESPP shares and award shares in two accounts" with the second account). A new label is typed here.
+  A linked account's accounts are fixed (§7.3), so in place of those controls it has one note: "To keep a
+  different Portfolio account up to date, choose Not on Portfolio first, then link it again." ("different
+  Portfolio accounts" for an awards link), or, when another account was chosen in the cell, "{brokerage
+  account} already keeps {its accounts} up to date. To keep {the one chosen} up to date instead, choose Not
+  on Portfolio first, then link it again." The dialog never asks the server for a move.
 - **Tiles**: stay as they are · share counts change · average costs change · no longer held · added. Then
   "Cost basis {before} → {after}" and "Value at today's prices {before} → {after}".
 - **Changes table**: Holding | Shares now | {institution} | Avg cost now | {institution} | What happens.

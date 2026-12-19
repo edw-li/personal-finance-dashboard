@@ -329,6 +329,57 @@ describe('The link dialog', () => {
     expect(vi.mocked(putPortfolioLink).mock.calls[0][1]).toEqual({ ...FIRST_BODY, account: 'Example Roth' })
   })
 
+  it('names a linked account’s Portfolio account and offers no other: a link is not moved in place', async () => {
+    vi.mocked(fetchConnections).mockResolvedValue(page({ ...individual, portfolio: portfolioLink() }))
+    mount()
+    await portfolioSelect()
+    fireEvent.click(within(rowOf(5)).getByRole('button', { name: 'Review the Portfolio link of Individual ··1234' }))
+    const dialog = await linkDialog()
+    await within(dialog).findByRole('list', { name: 'What changes' })
+    expect(within(dialog).queryByRole('combobox', { name: 'Portfolio account' })).toBeNull()
+    expect(within(dialog).getByText(
+      'To keep a different Portfolio account up to date, choose Not on Portfolio first, then link it again.',
+    )).toBeTruthy()
+    expect(lastPreviewBody()).toEqual(FIRST_BODY)
+  })
+
+  it('opens a linked account’s own link when another account is chosen in the cell, and says how to change it', async () => {
+    // The server refuses to move a link: the rows it wrote would be left behind as typed rows and
+    // every holding counted twice. So the dialog never asks for it.
+    vi.mocked(fetchConnections).mockResolvedValue(page({ ...individual, portfolio: portfolioLink() }))
+    mount()
+    const select = await portfolioSelect()
+    await waitFor(() => expect(select.value).toBe('account:Example Taxable'))
+    fireEvent.change(select, { target: { value: 'account:Example Roth' } })
+    const dialog = await linkDialog('Example Taxable')
+    await within(dialog).findByRole('list', { name: 'What changes' })
+    expect(within(dialog).getByText(
+      'Individual ··1234 already keeps Example Taxable up to date. To keep Example Roth up to date instead, choose Not on Portfolio first, then link it again.',
+    )).toBeTruthy()
+    expect(previewBodies()).toEqual([FIRST_BODY])
+    expect(select.value).toBe('account:Example Taxable')
+  })
+
+  it('does the same for a new account chosen on a linked one, and for an awards link’s two accounts', async () => {
+    vi.mocked(previewPortfolioLink).mockResolvedValue(preview({
+      account: 'Example ESPP', rest_account: 'Example Awards', linked: true,
+      awards: { ticker: 'ACME', held: '100', lot_units: '42.5', lots: [], deposits_read: true },
+    }))
+    mount()
+    const select = await portfolioSelect('Awards')
+    fireEvent.change(select, { target: { value: 'new' } })
+    const dialog = await linkDialog('Example ESPP')
+    await within(dialog).findByRole('list', { name: 'What changes' })
+    expect(within(dialog).getByText(
+      'Awards already keeps Example ESPP and Example Awards up to date. To keep a new Portfolio account up to date instead, choose Not on Portfolio first, then link it again.',
+    )).toBeTruthy()
+    // Neither the accounts nor how the employer's shares are divided can be changed here.
+    expect(within(dialog).queryByRole('combobox', { name: 'Portfolio account' })).toBeNull()
+    expect(within(dialog).queryByRole('combobox', { name: 'Award shares go to' })).toBeNull()
+    expect(within(dialog).queryByRole('radio', { name: 'One account' })).toBeNull()
+    expect(lastPreviewBody()).toEqual({ ...FIRST_BODY, account: 'Example ESPP', rest_account: 'Example Awards' })
+  })
+
   it('says a refused choice inline and stays open, with Save quiet', async () => {
     vi.mocked(previewPortfolioLink).mockRejectedValue(new ApiError('Example Taxable is kept by another brokerage account.', 422))
     mount()

@@ -9,6 +9,7 @@ import {
   leftOutWords,
   linkSubtitle,
   linkTitle,
+  linkedAccountsNote,
   moneyChange,
   optionLabel,
   pairLabel,
@@ -96,6 +97,23 @@ describe('the link dialog’s words', () => {
     expect(unlinkTitle(portfolioLink({ account: 'Example Taxable' }))).toBe('Stop keeping Example Taxable up to date?')
     expect(unlinkTitle(portfolioLink({ account: 'Example ESPP', rest_account: 'Example Awards' }))).toBe(
       'Stop keeping Example ESPP and Example Awards up to date?',
+    )
+  })
+
+  it('says a link is not moved in place: plainly on a review, and against the account asked for in the cell', () => {
+    const one = portfolioLink({ account: 'Example Taxable' })
+    const two = portfolioLink({ account: 'Example ESPP', rest_account: 'Example Awards' })
+    expect(linkedAccountsNote('Individual ··1234', one, 'Example Taxable')).toBe(
+      'To keep a different Portfolio account up to date, choose Not on Portfolio first, then link it again.',
+    )
+    expect(linkedAccountsNote('Awards', two, 'Example ESPP')).toBe(
+      'To keep different Portfolio accounts up to date, choose Not on Portfolio first, then link it again.',
+    )
+    expect(linkedAccountsNote('Individual ··1234', one, 'Example Roth')).toBe(
+      'Individual ··1234 already keeps Example Taxable up to date. To keep Example Roth up to date instead, choose Not on Portfolio first, then link it again.',
+    )
+    expect(linkedAccountsNote('Awards', two, null)).toBe(
+      'Awards already keeps Example ESPP and Example Awards up to date. To keep a new Portfolio account up to date instead, choose Not on Portfolio first, then link it again.',
     )
   })
 

@@ -71,6 +71,23 @@ export function keptBy(logins: readonly ConnectionOut[], exceptId: number): Map<
   return kept
 }
 
+/** Why a linked account's dialog offers no other Portfolio account: a link is not moved in place (the
+ *  server refuses it, since the rows it wrote would stay behind as typed rows). `asked` is the account
+ *  chosen in the cell (null for a new one): when it is not the link's own, the note says what to do to
+ *  keep that one instead. */
+export function linkedAccountsNote(
+  name: string,
+  link: Pick<PortfolioLinkOut, 'account' | 'rest_account'>,
+  asked: string | null,
+): string {
+  const how = 'choose Not on Portfolio first, then link it again.'
+  if (asked === link.account) {
+    return `To keep ${link.rest_account === null ? 'a different Portfolio account' : 'different Portfolio accounts'} up to date, ${how}`
+  }
+  const kept = link.rest_account === null ? link.account : `${link.account} and ${link.rest_account}`
+  return `${name} already keeps ${kept} up to date. To keep ${asked ?? 'a new Portfolio account'} up to date instead, ${how}`
+}
+
 export function linkTitle(account: string): string {
   return `Keep ${account} up to date`
 }
