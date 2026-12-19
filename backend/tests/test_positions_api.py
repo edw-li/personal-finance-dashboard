@@ -6,7 +6,7 @@ from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 
 import pytest
-from sqlalchemy import select
+from sqlalchemy import select, update
 
 from app.models import (
     AppSetting,
@@ -132,8 +132,11 @@ def held(
     }
 
 
-async def read(db, row, entries: list[dict], *, day: date = TODAY) -> None:
-    """`day`'s reading of `row`: the balance is what the entries are worth, so it is whole."""
+async def read(
+    db, row, entries: list[dict], *, day: date = TODAY, at: datetime | None = None
+) -> None:
+    """`day`'s reading of `row`, fetched now unless `at` says when: the balance is what the
+    entries are worth, so it is whole."""
     worth = sum((D(e["units"]) * D(e["price"]) for e in entries if e["units"] and e["price"]), D(0))
     db.add(
         BalanceReading(
@@ -142,6 +145,7 @@ async def read(db, row, entries: list[dict], *, day: date = TODAY) -> None:
             balance=worth.quantize(D("0.01")),
             currency="USD",
             holdings=entries,
+            **({} if at is None else {"fetched_at": at}),
         )
     )
     await db.commit()
@@ -853,13 +857,21 @@ async def test_a_paused_links_settings_are_stored_and_nothing_is_applied(auth_cl
 
 
 async def test_an_edit_does_not_make_an_old_read_look_current(auth_client, db):
-    link, _ = await taxable_setup(db)
-    fresh = await db.get(PortfolioLink, link.id, populate_existing=True)
-    old = datetime.now(UTC) - timedelta(hours=100)
-    fresh.applied_at = old
+    link, row = await taxable_setup(db)
+    # The newest reading was fetched 100 hours ago: no read has succeeded since.
+    old = datetime.now(UTC).replace(microsecond=0) - timedelta(hours=100)
+    await db.execute(
+        update(BalanceReading)
+        .where(
+            BalanceReading.connection_account_id == row.id,
+            BalanceReading.reading_date == TODAY,
+        )
+        .values(fetched_at=old)
+    )
     await db.commit()
     acmt = await position_of(db, link, "ACMT")
     await patch(auth_client, acmt.id, {"left_off": True})
+    # The edit applied that reading again; the link is as current as the reading, not the edit.
     assert (await db.get(PortfolioLink, link.id, populate_existing=True)).applied_at == old
     assert group_of(await answer(auth_client), TAXABLE)["link"]["status"] == "stale"
 

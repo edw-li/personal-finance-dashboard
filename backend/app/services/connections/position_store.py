@@ -603,7 +603,9 @@ async def apply_link(
     await db.flush()
 
     await _write_prices(db, outcomes, rows, securities, latest, today=today)
-    link.applied_at = now
+    # When the brokerage was read, not when this ran: a link saved or a setting changed days
+    # after the last read must not make that read look current (Positions says "Last read …").
+    link.applied_at = reading.fetched_at
     link.applied_reading = reading.reading_date
     link.problem = None
     await db.flush()

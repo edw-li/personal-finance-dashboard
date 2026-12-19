@@ -646,13 +646,9 @@ async def edit_position(
             at=now,
         )
     await db.flush()
-    # The reading applied is the one already applied (unless a newer one was stored and could
-    # not be applied): its time stays the link's, so a settings change does not make an old
-    # read look current.
-    applied_at, applied_reading = link.applied_at, link.applied_reading
+    # The link's read time is its reading's (the store stamps it), so a settings change does not
+    # make an old read look current.
     await apply_link(db, link, today=today, now=now, lapse=False)
-    if applied_reading is not None and link.applied_reading == applied_reading:
-        link.applied_at = applied_at
     await db.flush()
 
 

@@ -79,9 +79,10 @@ async def read(
     cash: str | None = None,
     balance: str | None = None,
     deposits: list[dict] | None = None,
+    at: datetime = NOW,
 ) -> BalanceReading:
-    """`day`'s reading of `row`, replacing one already stored that day. The balance is what the
-    holdings and cash are worth unless given, so the answer is whole."""
+    """`day`'s reading of `row`, fetched at `at`, replacing one already stored that day. The
+    balance is what the holdings and cash are worth unless given, so the answer is whole."""
     old = await db.scalar(
         select(BalanceReading).where(
             BalanceReading.connection_account_id == row.id, BalanceReading.reading_date == day
@@ -99,6 +100,7 @@ async def read(
         holdings=entries,
         cash=None if cash is None else D(cash),
         deposits=deposits,
+        fetched_at=at,
     )
     db.add(reading)
     await db.commit()
@@ -310,7 +312,21 @@ async def test_a_second_identical_application_writes_nothing(db):
     assert await ids_in(db, TAXABLE) == ids
     assert await rows_in(db, TAXABLE) == before
     assert len(await lines_of(db, link)) == 1
-    assert (await link_of(db, link)).applied_at == later
+    # The same reading: the link was last read when it was, not when it was applied again.
+    assert (await link_of(db, link)).applied_at == NOW
+
+
+async def test_a_link_is_as_current_as_the_reading_applied_not_as_the_moment_it_was_applied(db):
+    # A link saved, or a setting changed, days after the last read applies that old reading:
+    # Positions must go on saying when the brokerage was last read.
+    read_at = NOW - timedelta(hours=100)
+    link, row = await linked(db, [held("ACMT", "12", "25.00", "20.5")], at=read_at)
+    await apply(db, link)
+    assert (await link_of(db, link)).applied_at == read_at
+    # A newer reading moves it.
+    await read(db, row, [held("ACMT", "13", "25.00", "20.5")], at=NOW)
+    await apply(db, link)
+    assert (await link_of(db, link)).applied_at == NOW
 
 
 async def test_a_quiet_application_writes_the_rows_and_records_no_line(db):
