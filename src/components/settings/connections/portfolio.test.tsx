@@ -254,7 +254,7 @@ describe('The link dialog', () => {
     const dialog = await openLink()
     expect(await within(dialog).findByText(/^From now on every read sets each holding in Example Taxable/)).toBeTruthy()
     expect(within(dialog).getByRole('list', { name: 'What changes' }).textContent).toBe(
-      '1 stay as they are1 share counts change0 average costs change0 no longer held0 added',
+      '1 stays as it is1 share count changes0 average costs change0 no longer held0 added',
     )
     expect(within(dialog).getByText('Cost basis $200.00 → $240.00')).toBeTruthy()
     expect(within(dialog).getByText('Value at today’s prices $250.00 → $300.00')).toBeTruthy()
@@ -277,6 +277,21 @@ describe('The link dialog', () => {
     // Not an awards account: no second account to choose, no stand-ins.
     expect(within(dialog).queryByRole('radio', { name: 'One account' })).toBeNull()
     expect(within(dialog).queryByRole('table', { name: 'Funds with no public quote' })).toBeNull()
+  })
+
+  it('offers the two accounts only when the preview has a division to offer', async () => {
+    // Every brokerage reading counts the employer's stock, even at none. That count alone is no reason
+    // to ask how the employer's shares are kept: the preview says when there is something to divide.
+    const counted = { ...individual, shares: {
+      symbol: 'ACME', read_on: '2026-12-18', units: '0', price: null, lot_units: '42.5', espp_units: '0',
+      espp_value: '0.00', rest_value: '0.00', short: true,
+    } }
+    vi.mocked(fetchConnections).mockResolvedValue(page(counted))
+    mount()
+    const dialog = await openLink()
+    await within(dialog).findByRole('list', { name: 'What changes' })
+    expect(within(dialog).queryByRole('radio', { name: 'One account' })).toBeNull()
+    expect(within(dialog).queryByRole('radio', { name: 'ESPP shares and award shares in two accounts' })).toBeNull()
   })
 
   it('saves with the body it last previewed, then closes and shows the account as linked', async () => {

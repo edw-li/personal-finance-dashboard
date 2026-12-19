@@ -111,9 +111,13 @@ describe('the link dialog’s words', () => {
     expect(tileWords({ same: 5, shares: 2, cost: 1, removed: 1, added: 0 })).toEqual([
       { key: 'same', count: 5, text: 'stay as they are' },
       { key: 'shares', count: 2, text: 'share counts change' },
-      { key: 'cost', count: 1, text: 'average costs change' },
+      { key: 'cost', count: 1, text: 'average cost changes' },
       { key: 'removed', count: 1, text: 'no longer held' },
       { key: 'added', count: 0, text: 'added' },
+    ])
+    // One of a kind is said in the singular.
+    expect(tileWords({ same: 1, shares: 1, cost: 0, removed: 0, added: 1 }).map((tile) => tile.text)).toEqual([
+      'stays as it is', 'share count changes', 'average costs change', 'no longer held', 'added',
     ])
     expect(moneyChange('Cost basis', '1000.00', '1200.00')).toBe('Cost basis $1,000.00 → $1,200.00')
     expect(moneyChange('Value at today’s prices', null, '1700.00')).toBe('Value at today’s prices — → $1,700.00')
@@ -130,6 +134,25 @@ describe('the link dialog’s words', () => {
         by,
       ),
     ).toBe('Shares and average cost follow Example Brokerage')
+    // A count the brokerage does not report as it stands says how it is worked out, and a cost the
+    // brokerage does not report says where it comes from.
+    const moved = { before: { shares: '10', avg_cost: '20.0000', cost: '200.00' }, after: { shares: '12', avg_cost: '20.5000', cost: '246.00' } }
+    const standIn = { units: '30', price: '10.0000', value: '300.00', quote: '25.0000', suggested: true }
+    expect(whatHappens(row({ status: 'shares', ...moved, cost_source: 'carried', stand_in: standIn, ticker: 'ACMX' }), by)).toBe(
+      'Shares from Example Brokerage’s units, shown as ACMX; cost carried in dollars',
+    )
+    expect(whatHappens(row({ status: 'shares', stand_in: standIn, ticker: 'ACMX' }), by)).toBe(
+      'Shares from Example Brokerage’s units, shown as ACMX',
+    )
+    expect(whatHappens(row({ status: 'shares', ...moved, part: 'rest', cost_source: 'carried' }), by)).toBe(
+      'Shares are what Example Brokerage holds less ESPP; cost carried in dollars',
+    )
+    expect(whatHappens(row({ status: 'shares', ...moved, part: 'rest', cost_source: 'none' }), by)).toBe(
+      'Shares are what Example Brokerage holds less ESPP; no cost',
+    )
+    expect(whatHappens(row({ status: 'shares', ...moved, part: 'espp', cost_source: 'lots' }), by)).toBe(
+      'Shares and average cost from your ESPP lots',
+    )
     expect(whatHappens(row({ status: 'cost' }), by)).toBe('Average cost follows Example Brokerage')
     expect(whatHappens(row({ status: 'cost', cost_source: 'lots' }), by)).toBe('Average cost from your ESPP lots')
     expect(whatHappens(row({ status: 'cost', cost_source: 'carried' }), by)).toBe('Cost carried in dollars')

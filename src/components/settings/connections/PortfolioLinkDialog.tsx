@@ -197,7 +197,10 @@ export default function PortfolioLinkDialog({
   const by = view?.institution ?? institution
   const hasDrafts = drafts.account !== undefined || drafts.rest !== undefined || Object.keys(drafts.costs).length > 0
   const unsaved = bodyKey !== openedKey || hasDrafts
-  const awardsPossible = external.shares !== null || view?.awards != null || choices.two
+  // The preview says when the employer's shares can be divided by the ESPP lots (it reports no cost for
+  // them, or the link is already an awards link). The reading's own count of the employer's stock does
+  // not: every brokerage account has one, even at none.
+  const awardsPossible = view?.awards != null || choices.two
 
   const update = (patch: Partial<Choices>) => {
     setChoices((now) => ({ ...now, ...patch }))

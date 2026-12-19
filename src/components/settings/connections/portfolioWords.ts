@@ -97,17 +97,17 @@ export function linkSubtitle(
   return [`From ${institution}`, accountName, when === null ? null : `read ${when}`].filter((part) => part !== null).join(' · ')
 }
 
-const TILES: { key: keyof PreviewTilesOut; text: string }[] = [
-  { key: 'same', text: 'stay as they are' },
-  { key: 'shares', text: 'share counts change' },
-  { key: 'cost', text: 'average costs change' },
+const TILES: { key: keyof PreviewTilesOut; text: string; one?: string }[] = [
+  { key: 'same', text: 'stay as they are', one: 'stays as it is' },
+  { key: 'shares', text: 'share counts change', one: 'share count changes' },
+  { key: 'cost', text: 'average costs change', one: 'average cost changes' },
   { key: 'removed', text: 'no longer held' },
   { key: 'added', text: 'added' },
 ]
 
-/** The five tiles, in the spec's order. */
+/** The five tiles, in the spec's order; one of a kind is said in the singular. */
 export function tileWords(tiles: PreviewTilesOut): { key: keyof PreviewTilesOut; count: number; text: string }[] {
-  return TILES.map((tile) => ({ ...tile, count: tiles[tile.key] }))
+  return TILES.map(({ key, text, one }) => ({ key, count: tiles[key], text: tiles[key] === 1 && one !== undefined ? one : text }))
 }
 
 /** "Cost basis $1,000.00 → $1,200.00"; a figure the server could not give is a dash. */
@@ -124,7 +124,18 @@ export function whatHappens(row: PreviewRowOut, institution: string): string {
       // The total moves with the shares; the average per share is what says the cost changed too.
       const costMoves =
         row.before !== null && row.after !== null && Number(row.before.avg_cost) !== Number(row.after.avg_cost)
-      return costMoves ? `Shares and average cost follow ${institution}` : `Shares follow ${institution}`
+      if (row.part === 'espp') return costMoves ? 'Shares and average cost from your ESPP lots' : 'Shares from your ESPP lots'
+      // A count the brokerage does not report as it stands says how it is worked out.
+      const shares =
+        row.stand_in !== null && row.ticker !== null
+          ? `Shares from ${institution}’s units, shown as ${row.ticker}`
+          : row.part === 'rest'
+            ? `Shares are what ${institution} holds less ESPP`
+            : `Shares follow ${institution}`
+      if (!costMoves) return shares
+      if (row.cost_source === 'carried') return `${shares}; cost carried in dollars`
+      if (row.cost_source === 'none') return `${shares}; no cost`
+      return row.stand_in === null && row.part === 'all' ? `Shares and average cost follow ${institution}` : shares
     }
     case 'cost':
       if (row.cost_source === 'lots') return 'Average cost from your ESPP lots'
