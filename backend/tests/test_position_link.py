@@ -21,7 +21,7 @@ from app.models import (
     PriceHistory,
     Security,
 )
-from app.schemas.connections import PortfolioLinkIn
+from app.schemas.connections import PortfolioLinkIn, PreviewTilesOut
 from app.services.connections.mapping import NotFound, Refused
 from app.services.connections.position_link import (
     NOT_READY,
@@ -30,6 +30,7 @@ from app.services.connections.position_link import (
     remove_link,
     remove_login_links,
     save_link,
+    tiles_text,
 )
 from app.services.portfolio_accounts import resolve_portfolio_account
 from tests import connections_factories as cf
@@ -282,8 +283,7 @@ async def test_a_first_link_previews_what_the_save_then_writes(db):
             "linked",
             TAXABLE,
             None,
-            "Linked: 0 stay as they are, 1 share counts change, 0 average costs change, "
-            "2 no longer held, 1 added",
+            "Linked: 1 share count changes, 2 no longer held, 1 added",
             None,
         )
     ]
@@ -293,6 +293,28 @@ async def test_a_first_link_previews_what_the_save_then_writes(db):
     assert again.tiles.model_dump() == {"same": 2, "shares": 0, "cost": 0, "removed": 0, "added": 0}
     assert str(again.cost_before) == str(preview.cost_after)
     assert str(again.value_before) == str(preview.value_after)
+
+
+@pytest.mark.parametrize(
+    ("tiles", "said"),
+    [
+        (
+            {"same": 36, "shares": 5, "cost": 17, "removed": 10, "added": 2},
+            "36 stay as they are, 5 share counts change, 17 average costs change, "
+            "10 no longer held, 2 added",
+        ),
+        (
+            {"same": 1, "shares": 1, "cost": 1, "removed": 1, "added": 1},
+            "1 stays as it is, 1 share count changes, 1 average cost changes, "
+            "1 no longer held, 1 added",
+        ),
+        ({"same": 0, "shares": 3, "cost": 0, "removed": 0, "added": 0}, "3 share counts change"),
+        ({"same": 0, "shares": 0, "cost": 0, "removed": 0, "added": 0}, "no holdings"),
+    ],
+)
+def test_the_line_a_save_records_names_only_what_happened(tiles, said):
+    """Each count in its own words, singular for one, and a count of none left out."""
+    assert tiles_text(PreviewTilesOut(**tiles)) == said
 
 
 async def test_kept_positions_stay_as_typed_rows_and_an_imported_one_becomes_typed(db):

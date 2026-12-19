@@ -874,14 +874,23 @@ def _before_entry(txn: PositionTransaction, ticker: str) -> dict:
     }
 
 
+def tiles_text(tiles: PreviewTilesOut) -> str:
+    """What a save did, in the preview's own counts: each in its words, singular for one, and
+    a count of none left out."""
+    parts = [
+        (tiles.same, "1 stays as it is", "stay as they are"),
+        (tiles.shares, "1 share count changes", "share counts change"),
+        (tiles.cost, "1 average cost changes", "average costs change"),
+        (tiles.removed, "1 no longer held", "no longer held"),
+        (tiles.added, "1 added", "added"),
+    ]
+    said = [one if count == 1 else f"{count} {many}" for count, one, many in parts if count]
+    return ", ".join(said) or "no holdings"
+
+
 def _linked_text(plan: Plan, linked: bool) -> str:
-    tiles = plan.preview.tiles
-    assert tiles is not None
-    said = (
-        f"{tiles.same} stay as they are, {tiles.shares} share counts change, {tiles.cost} "
-        f"average costs change, {tiles.removed} no longer held, {tiles.added} added"
-    )
-    return f"{'Reviewed' if linked else 'Linked'}: {said}"
+    assert plan.preview.tiles is not None
+    return f"{'Reviewed' if linked else 'Linked'}: {tiles_text(plan.preview.tiles)}"
 
 
 async def save_link(
