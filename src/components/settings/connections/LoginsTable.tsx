@@ -15,6 +15,8 @@ import BusyButton from '../../feedback/BusyButton'
 import { useConfirm } from '../../feedback/confirm'
 import { useToast } from '../../ToastProvider'
 import FillsControl from './FillsControl'
+import PortfolioControl from './PortfolioControl'
+import { keptBy } from './portfolioWords'
 import { directTargets, splitTargets } from './targets'
 import { consentWords, failureWords, statusWords, whenWords } from './words'
 
@@ -25,6 +27,10 @@ function typeWords(external: ConnectionAccountOut): string {
   return (external.subtype ?? external.kind).replace(/_/g, ' ')
 }
 
+/** What the Portfolio cell asks the page for: the link dialog on an account (null for a new one), or the
+ *  unlink dialog. */
+export type PortfolioChoice = { mode: 'link'; account: string | null } | { mode: 'unlink' }
+
 /** The row's kebab, which stays on screen when its menu closes; the item itself if there is none. */
 function kebabOf(item: HTMLElement): HTMLElement {
   return item.closest('.row-actions-group')?.querySelector<HTMLElement>('[data-row-more]') ?? item
@@ -33,7 +39,8 @@ function kebabOf(item: HTMLElement): HTMLElement {
 /**
  * The logins (2026-12-17 account connections spec §11.2): one row group per login — the institution,
  * its provider, whose login, its status and its last read, with Reconnect and Remove — and under it
- * the accounts the provider lists, each with its "Fills" control. The figures are the server's, as read.
+ * the accounts the provider lists, each with its "Fills" control and, beside it, which Portfolio account
+ * it keeps up to date (portfolio positions spec §9.1). The figures are the server's, as read.
  */
 export default function LoginsTable({
   logins,
@@ -42,8 +49,10 @@ export default function LoginsTable({
   coverage,
   employerTicker,
   busyLogin,
+  portfolioLabels,
   onReconnect,
   onAccountSaved,
+  onPortfolio,
   onChanged,
 }: {
   logins: ConnectionOut[]
@@ -54,8 +63,12 @@ export default function LoginsTable({
   employerTicker: string | null
   /** The login a reconnect is running for. */
   busyLogin: number | null
+  /** The Portfolio account labels the Portfolio column offers, in the roster's order. */
+  portfolioLabels: readonly string[]
   onReconnect: (login: ConnectionOut) => void
   onAccountSaved: (saved: ConnectionAccountOut) => void
+  /** The Portfolio cell of `external` asked for a dialog: the page owns them, so an arrival can open one. */
+  onPortfolio: (external: ConnectionAccountOut, choice: PortfolioChoice) => void
   /** A login changed or went: read the overview again. */
   onChanged: () => Promise<void>
 }) {
@@ -137,6 +150,7 @@ export default function LoginsTable({
           <tr>
             <th scope="col">Linked account</th>
             <th scope="col">Fills</th>
+            <th scope="col">Portfolio</th>
             <th scope="col" className="num">Balance read</th>
             <th scope="col">Last read</th>
           </tr>
@@ -164,7 +178,7 @@ export default function LoginsTable({
           return (
             <tbody key={login.id} data-login={login.id}>
               <tr className="connections-login-row">
-                <th scope="rowgroup" colSpan={4} aria-label={login.institution_name}>
+                <th scope="rowgroup" colSpan={5} aria-label={login.institution_name}>
                   <div
                     id={`connection-login-${login.id}`}
                     className="connections-institution"
@@ -237,7 +251,7 @@ export default function LoginsTable({
               </tr>
               {unchosen && (
                 <tr className="connections-note-row">
-                  <td colSpan={4} className="drill-hint">Choose what each account fills.</td>
+                  <td colSpan={5} className="drill-hint">Choose what each account fills.</td>
                 </tr>
               )}
               {login.accounts.map((external) => (
@@ -263,6 +277,16 @@ export default function LoginsTable({
                       splitTargets={splitTargets(accounts, coverage, logins, external.id)}
                       accountsById={accountsById}
                       onSaved={onAccountSaved}
+                    />
+                  </td>
+                  <td className="connections-portfolio">
+                    <span className="connections-phone-label" aria-hidden="true">Portfolio</span>
+                    <PortfolioControl
+                      external={external}
+                      labels={portfolioLabels}
+                      keptBy={keptBy(logins, external.id)}
+                      onLink={(account) => onPortfolio(external, { mode: 'link', account })}
+                      onUnlink={() => onPortfolio(external, { mode: 'unlink' })}
                     />
                   </td>
                   <td className="num">

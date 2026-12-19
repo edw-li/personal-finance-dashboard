@@ -12,6 +12,7 @@ import {
   moneyChange,
   optionLabel,
   pairLabel,
+  perShare,
   portfolioNote,
   saveLabel,
   tileWords,
@@ -148,6 +149,13 @@ describe('the link dialog’s words', () => {
     expect(carriedWords(null)).toBeNull()
     expect(carriedWords({ before: '1200.00', added: '300.00', estimate: true, parts: [] })).toBe('$1,200.00 typed + $300.00 since, an estimate')
     expect(carriedWords({ before: null, added: '300.00', estimate: false, parts: [] })).toBe('$300.00 since')
+  })
+
+  it('gives a price per share its cents, and up to four places', () => {
+    expect(perShare('20.0000')).toBe('$20.00')
+    expect(perShare('20.5')).toBe('$20.50')
+    expect(perShare('1234.5678')).toBe('$1,234.5678')
+    expect(perShare(null)).toBe('—')
   })
 
   it('says the award shares and the cash left off', () => {

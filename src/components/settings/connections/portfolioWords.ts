@@ -22,6 +22,12 @@ function listWords(names: readonly string[]): string {
 
 const plural = (count: number, one: string, many: string) => `${count} ${count === 1 ? one : many}`
 
+/** A price per share: cents always, and up to the four places the server keeps. */
+export function perShare(value: string | null): string {
+  if (value === null || value === '') return '—'
+  return `$${Number(value).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 4 })}`
+}
+
 /** An external account as the page names it: its name and the last digits the provider shows. */
 export function accountName(external: ConnectionAccountOut): string {
   return `${external.name}${external.mask ? ` ··${external.mask}` : ''}`

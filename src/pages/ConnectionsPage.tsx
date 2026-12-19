@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { ArrowDown, CircleAlert, Plus, RefreshCw } from 'lucide-react'
 import { Link } from 'react-router-dom'
 import { describeError } from '../api/client'
@@ -7,9 +7,11 @@ import {
   syncConnections,
   type ConnectionAccountOut,
   type ConnectionsOverviewOut,
+  type PortfolioLinkOut,
 } from '../api/connections'
 import { fetchHousehold } from '../api/household'
 import { fetchAccounts } from '../api/netWorth'
+import { fetchPortfolioAccounts, fetchSecurities } from '../api/portfolio'
 import type { SpendingFeedOverview } from '../api/spendingFeed'
 import { setSnapshot } from '../api/snapshotCache'
 import InfoHint from '../components/InfoHint'
@@ -21,26 +23,54 @@ import AddLoginDialog from '../components/settings/connections/AddLoginDialog'
 import ConnectionsSummary from '../components/settings/connections/ConnectionsSummary'
 import SectionHeading from '../components/settings/connections/SectionHeading'
 import CoverageTable from '../components/settings/connections/CoverageTable'
-import LoginsTable from '../components/settings/connections/LoginsTable'
+import LoginsTable, { type PortfolioChoice } from '../components/settings/connections/LoginsTable'
 import { usePendingSignIn } from '../components/settings/connections/pendingSignIn'
 import PendingSignInNotice from '../components/settings/connections/PendingSignInNotice'
+import PortfolioLinkDialog from '../components/settings/connections/PortfolioLinkDialog'
+import { keptBy } from '../components/settings/connections/portfolioWords'
 import RecentReads from '../components/settings/connections/RecentReads'
 import RecordingSwitch, { type RecordingSetting } from '../components/settings/connections/RecordingSwitch'
 import { takeReturning } from '../components/settings/connections/returning'
 import SpendingCard from '../components/settings/connections/spending/SpendingCard'
+import UnlinkDialog from '../components/settings/connections/UnlinkDialog'
 import { useLinking } from '../components/settings/connections/useLinking'
 import { asSentence, failureWords, syncResult } from '../components/settings/connections/words'
 import { FeedBanner } from '../components/shell/Feed'
 import { CONNECTIONS_ATTENTION_SNAPSHOT } from '../components/shell/navTasks'
 import PageFrame from '../components/shell/PageFrame'
 import { useToast } from '../components/ToastProvider'
-import type { AccountOut, PersonOut } from '../types/api'
+import { useArrivalValue } from '../components/useArrivalParam'
+import type { AccountOut, PersonOut, PortfolioAccountOut, SecurityOut } from '../types/api'
 import '../components/panels.css'
 import '../theme/refined.css'
 // The settings family sheet: the page's parts were Settings cards' and keep that grammar
 // (.settings-note, .settings-scroll, .settings-card-actions and the connections block).
 import '../components/settings/settings.css'
 import './ConnectionsPage.css'
+
+/** What the Portfolio column offers beside the overview: the Portfolio accounts and the securities. */
+interface PortfolioLists {
+  accounts: PortfolioAccountOut[]
+  securities: SecurityOut[]
+}
+
+/** Read with the overview, but never in its way: without them the column still offers what the overview
+ *  names (a link's own account, New Portfolio account…), so a failure here is not the page's. */
+function readPortfolioLists(): Promise<PortfolioLists | null> {
+  return Promise.all([fetchPortfolioAccounts(), fetchSecurities()])
+    .then(([accounts, securities]) => ({ accounts, securities }))
+    .catch(() => null)
+}
+
+/** The Portfolio dialog open (or closing) on one external account (portfolio positions spec §9.2–§9.3).
+ *  `link` is the link as the unlink dialog opened on it, kept while it closes. */
+interface PortfolioDialog {
+  id: number
+  mode: 'link' | 'unlink'
+  account: string | null
+  link: PortfolioLinkOut | null
+  open: boolean
+}
 
 /** The overview with one external account replaced by the server's answer for it. */
 function withAccount(overview: ConnectionsOverviewOut, saved: ConnectionAccountOut): ConnectionsOverviewOut {
@@ -99,6 +129,8 @@ export default function ConnectionsPage() {
   const [spending, setSpending] = useState<SpendingFeedOverview | null>()
   const [accounts, setAccounts] = useState<AccountOut[]>([])
   const [people, setPeople] = useState<PersonOut[]>([])
+  const [portfolioLists, setPortfolioLists] = useState<PortfolioLists | null>(null)
+  const [portfolioDialog, setPortfolioDialog] = useState<PortfolioDialog | null>(null)
   const [loadError, setLoadError] = useState<string | null>(null)
   const [syncing, setSyncing] = useState(false)
   const [adding, setAdding] = useState(false)
@@ -122,8 +154,8 @@ export default function ConnectionsPage() {
   const readOverview = (withSpending: boolean): Promise<ConnectionsOverviewOut | null> => {
     const seq = ++seqRef.current
     if (withSpending) spendingOwed.current = true
-    return Promise.all([fetchConnections(), fetchAccounts(), fetchHousehold()])
-      .then(([read, roster, household]) => {
+    return Promise.all([fetchConnections(), fetchAccounts(), fetchHousehold(), readPortfolioLists()])
+      .then(([read, roster, household, lists]) => {
         if (seq !== seqRef.current) return null
         // A read that started before a recording switch's save was answered may carry the old
         // setting: that switch's own saved answer wins over it, and only over its own key.
@@ -131,6 +163,8 @@ export default function ConnectionsPage() {
         setOverview(current)
         setAccounts(roster)
         setPeople(household.people)
+        // A failed read of the lists keeps the last ones: they change only on Portfolio's own pages.
+        if (lists !== null) setPortfolioLists(lists)
         setLoadError(null)
         if (spendingOwed.current) {
           spendingOwed.current = false
@@ -185,10 +219,11 @@ export default function ConnectionsPage() {
     if (returning !== null) reconcile(returning)
   }, [reconcile])
 
-  const readNow = () => {
-    if (syncing) return
+  // Returns its promise: the link dialog's own Read balances now waits for it before asking again.
+  const readNow = (): Promise<void> => {
+    if (syncing) return Promise.resolve()
     setSyncing(true)
-    syncConnections()
+    return syncConnections()
       .then(async (run) => {
         // Said once the overview after the run is in: it knows which failed logins now need the reader.
         const after = await load()
@@ -204,6 +239,35 @@ export default function ConnectionsPage() {
       .finally(() => setSyncing(false))
   }
 
+  const openPortfolio = (external: ConnectionAccountOut, choice: PortfolioChoice) => {
+    setPortfolioDialog(
+      choice.mode === 'link'
+        ? { id: external.id, mode: 'link', account: choice.account, link: external.portfolio, open: true }
+        : { id: external.id, mode: 'unlink', account: null, link: external.portfolio, open: true },
+    )
+  }
+  const closePortfolio = () => setPortfolioDialog((now) => (now === null ? now : { ...now, open: false }))
+  const accountSaved = (saved: ConnectionAccountOut) => {
+    setOverview((now) => (now === null ? now : withAccount(now, saved)))
+    void load()
+  }
+
+  // /connections?portfolio={id} (spec §9.1): Positions' Review link lands on that account's link dialog.
+  // Not judged until the overview is in; an id no eligible account has is dropped.
+  const arriveOnPortfolio = useCallback(
+    (value: string) => {
+      if (overview === null) return false
+      const id = Number(value)
+      const external = overview.connections.flatMap((login) => login.accounts).find((entry) => entry.id === id)
+      if (external === undefined || !external.portfolio_eligible) return
+      setPortfolioDialog({
+        id, mode: 'link', account: external.portfolio?.account ?? null, link: external.portfolio, open: true,
+      })
+    },
+    [overview],
+  )
+  useArrivalValue('portfolio', arriveOnPortfolio)
+
   const providers = overview?.providers
   const nothingConfigured = providers !== undefined && !providers.plaid.configured && !providers.snaptrade.configured
   const missing = providers === undefined ? [] : [...providers.plaid.missing, ...providers.snaptrade.missing]
@@ -216,15 +280,19 @@ export default function ConnectionsPage() {
       coverage={current.coverage}
       employerTicker={current.employer_ticker}
       busyLogin={typeof linking.linking === 'number' ? linking.linking : null}
+      portfolioLabels={portfolioLabels}
       onReconnect={linking.reconnect}
-      onAccountSaved={(saved) => {
-        setOverview((now) => (now === null ? now : withAccount(now, saved)))
-        void load()
-      }}
+      onAccountSaved={accountSaved}
+      onPortfolio={openPortfolio}
       onChanged={reload}
     />
   )
   const logins = overview?.connections ?? []
+  const portfolioLabels = portfolioLists?.accounts.map((account) => account.label) ?? []
+  // The account a Portfolio dialog is on, and its login, as the overview has them now.
+  const portfolioLogin =
+    portfolioDialog === null ? undefined : logins.find((login) => login.accounts.some((entry) => entry.id === portfolioDialog.id))
+  const portfolioExternal = portfolioLogin?.accounts.find((entry) => entry.id === portfolioDialog?.id)
   // Accounts no longer returned by their institution retain their last reading and controls below.
   const linked = logins.reduce((total, login) => total + login.accounts.filter((account) => !account.is_gone).length, 0)
   // A read or recording failure can also produce a notice. Use login status for this shortcut,
@@ -250,7 +318,7 @@ export default function ConnectionsPage() {
         actions={
           overview !== null && !nothingConfigured ? (
             <>
-              <BusyButton type="button" className="button button-primary" busy={syncing} onClick={readNow}>
+              <BusyButton type="button" className="button button-primary" busy={syncing} onClick={() => void readNow()}>
                 <RefreshCw size={15} aria-hidden="true" /> Read balances now
               </BusyButton>
               <BusyButton
@@ -408,6 +476,32 @@ export default function ConnectionsPage() {
                   onContinue={(choice, personId) => linking.addLogin(choice, personId)}
                 />
               </>
+            )}
+            {portfolioDialog !== null && portfolioLogin !== undefined && portfolioExternal !== undefined && (
+              portfolioDialog.mode === 'link' ? (
+                <PortfolioLinkDialog
+                  open={portfolioDialog.open}
+                  external={portfolioExternal}
+                  institution={portfolioLogin.institution_name}
+                  labels={portfolioLabels}
+                  keptBy={keptBy(logins, portfolioExternal.id)}
+                  securities={portfolioLists?.securities ?? []}
+                  account={portfolioDialog.account}
+                  onRead={readNow}
+                  onClose={closePortfolio}
+                  onSaved={accountSaved}
+                />
+              ) : (
+                portfolioDialog.link !== null && (
+                  <UnlinkDialog
+                    open={portfolioDialog.open}
+                    external={portfolioExternal}
+                    link={portfolioDialog.link}
+                    onClose={closePortfolio}
+                    onSaved={accountSaved}
+                  />
+                )
+              )
             )}
             <p className="connections-links span-12">
               <Link to="/update">Open the Monthly update →</Link>
