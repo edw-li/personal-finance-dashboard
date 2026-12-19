@@ -179,8 +179,10 @@ can: an account that holds nothing has nothing to cost.
 
 A sync row is `type = 'buy'`, `txn_date = NULL`, `notes = NULL`, `import_key = NULL`, appended at
 `next_sort_index()` under `order_lock(PositionTransaction)`. Its figures come from the position's shares `S`
-and cost `C`: `price = floor(C / S)` to 4 places and `fees = C − S × price` in cents (null when zero), so the
-fold's cost basis for the row is `C` to the cent, whatever `S` is.
+and cost `C`: `price = floor(C / S)` to 4 places and `fees = C − S × price` in cents rounded half DOWN (null
+when zero, never negative). The fold's cost basis for the row is then within half a cent of `C`, and exactly
+half a cent only below it, so to the cent half up — as Holdings and the link's preview round a fold — it is
+`C`, whatever `S` is (half up on the fees would fold a remainder of exactly half a cent a cent high).
 
 ## 5. The rules for one holding (`services/connections/position_rules.py`, pure)
 

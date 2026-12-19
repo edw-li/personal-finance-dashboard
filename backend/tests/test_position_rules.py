@@ -4,9 +4,10 @@ Pure module, so no database. Every ticker, fund and figure is invented: `ACME` i
 stock, `PLN1`/`PLN2` plan funds, `ACMT`/`ACMX` public tickers.
 """
 
+import random
 from dataclasses import replace
 from datetime import date
-from decimal import Decimal
+from decimal import ROUND_HALF_UP, Decimal
 
 import pytest
 
@@ -785,7 +786,53 @@ def test_a_rows_price_and_fees_give_its_cost_back_to_the_cent(shares, cost):
     assert price == price.quantize(D("0.0001"))
     assert fees is None or (fees > 0 and fees == fees.quantize(D("0.01")))
     folded = D(shares) * price + (fees or D("0"))
-    assert folded.quantize(D("0.01")) == D(cost)
+    assert as_holdings_shows(folded) == D(cost)
+
+
+def as_holdings_shows(cost_basis: Decimal) -> Decimal:
+    """A fold's cost basis as Holdings shows it (portfolio_calc: to the cent, half up)."""
+    return cost_basis.quantize(D("0.01"), rounding=ROUND_HALF_UP)
+
+
+def assert_folds_to(shares: Decimal, cost: Decimal) -> None:
+    price, fees = row_figures(shares, cost)
+    assert fees is None or fees > 0, (shares, cost, fees)
+    assert as_holdings_shows(shares * price + (fees or D("0"))) == cost, (shares, cost)
+
+
+def test_a_remainder_of_exactly_half_a_cent_does_not_fold_a_cent_high():
+    # 150 × 10.0001 = 1500.015: half a cent is left; as fees rounded up it would fold to
+    # 1500.025, which Holdings shows as 1500.03. Left out, the fold is 1500.015, shown 1500.02.
+    assert row_figures(D("150"), D("1500.02")) == (D("10.0001"), None)
+    assert_folds_to(D("150"), D("1500.02"))
+
+
+def test_a_rows_figures_fold_to_its_cost_across_many_shares_and_costs():
+    rng = random.Random(20261218)
+    for _ in range(4000):
+        if rng.random() < 0.5:
+            shares = D(rng.randint(1, 50000))
+        else:
+            shares = D(rng.randint(1, 50_000_000_000)) / D(1_000_000)
+        cost = D(rng.randint(0, 100_000_000)) / D(100)
+        assert_folds_to(shares, cost)
+
+
+def test_a_rows_figures_fold_to_its_cost_when_the_remainder_is_a_half_cent_tie():
+    # Shares and a price chosen so that cost − shares × price is exactly n + ½ cents.
+    ties = 0
+    for shares_int in (10, 50, 150, 250, 1000, 5000):
+        shares = D(shares_int)
+        for price_ten_thousandths in range(1, 2000, 7):
+            price = D(price_ten_thousandths) / D(10000) + D("10")
+            for half_cents in (1, 3, 5, 9):
+                cost = shares * price + D(half_cents) / D(200)
+                if cost != cost.quantize(D("0.01")):
+                    continue
+                remainder = cost - shares * row_figures(shares, cost)[0]
+                ties += remainder * 200 % 2 == 1
+                assert_folds_to(shares, cost)
+    assert ties > 100
 
 
 def test_a_rows_price_is_rounded_down_and_the_rest_is_fees():

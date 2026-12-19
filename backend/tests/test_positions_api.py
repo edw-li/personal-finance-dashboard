@@ -3,7 +3,7 @@ every holding grouped by Portfolio account, a linked holding's settings and figu
 removal of one the brokerage no longer lists. Invented names and figures only."""
 
 from datetime import UTC, date, datetime, timedelta
-from decimal import Decimal
+from decimal import ROUND_HALF_UP, Decimal
 
 import pytest
 from sqlalchemy import select, update
@@ -261,7 +261,8 @@ async def position_of(db, link, symbol: str, part: str = "all") -> PortfolioLink
 
 
 async def folded(db, label: str) -> dict[str, tuple[Decimal, Decimal]]:
-    """The fold of every row in `label`: ticker -> (shares, cost basis to the cent)."""
+    """The fold of every row in `label`: ticker -> (shares, cost basis to the cent, half up as
+    Holdings rounds it)."""
     txns = list(
         (
             await db.execute(
@@ -277,7 +278,10 @@ async def folded(db, label: str) -> dict[str, tuple[Decimal, Decimal]]:
     )
     tickers = dict((await db.execute(select(Security.id, Security.ticker))).tuples().all())
     return {
-        tickers[pos.security_id]: (pos.shares, pos.cost_basis.quantize(D("0.01")))
+        tickers[pos.security_id]: (
+            pos.shares,
+            pos.cost_basis.quantize(D("0.01"), rounding=ROUND_HALF_UP),
+        )
         for pos in fold_transactions(txns).values()
         if pos.shares > 0
     }

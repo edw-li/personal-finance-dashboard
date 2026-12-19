@@ -4,7 +4,7 @@ securities and the prices a read writes. Invented names and figures only."""
 
 import logging
 from datetime import UTC, date, datetime, timedelta
-from decimal import Decimal
+from decimal import ROUND_HALF_UP, Decimal
 
 from sqlalchemy import select
 
@@ -213,7 +213,8 @@ async def ids_in(db, label: str) -> dict[str, int]:
 
 
 async def folded(db, label: str) -> dict[str, tuple[Decimal, Decimal]]:
-    """The fold of every row in `label`: ticker -> (shares, cost basis to the cent)."""
+    """The fold of every row in `label`: ticker -> (shares, cost basis to the cent, half up as
+    Holdings rounds it)."""
     txns = list(
         (
             await db.execute(
@@ -229,7 +230,10 @@ async def folded(db, label: str) -> dict[str, tuple[Decimal, Decimal]]:
     )
     tickers = dict((await db.execute(select(Security.id, Security.ticker))).tuples().all())
     return {
-        tickers[pos.security_id]: (pos.shares, pos.cost_basis.quantize(D("0.01")))
+        tickers[pos.security_id]: (
+            pos.shares,
+            pos.cost_basis.quantize(D("0.01"), rounding=ROUND_HALF_UP),
+        )
         for pos in fold_transactions(txns).values()
     }
 

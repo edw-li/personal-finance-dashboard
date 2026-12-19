@@ -27,7 +27,7 @@ import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import date, timedelta
-from decimal import ROUND_DOWN, ROUND_HALF_UP, Decimal
+from decimal import ROUND_DOWN, ROUND_HALF_DOWN, ROUND_HALF_UP, Decimal
 
 from app.services.connections.providers.base import Deposit, Holding
 
@@ -248,10 +248,12 @@ def _lapses(on: date | None, keep: bool, today: date) -> bool:
 def row_figures(shares: Decimal, cost: Decimal) -> tuple[Decimal, Decimal | None]:
     """The price and fees of a link's ledger row holding `shares` at a cost basis of `cost`
     (§4.6). The price is rounded DOWN to four places, so `shares × price` never passes `cost`,
-    and what is left is fees in cents (None when nothing is). The fold's `shares × price + fees`
-    is then `cost` to the cent, whatever `shares` is."""
+    and what is left is fees in cents (None when nothing is), never negative. The remainder is
+    rounded HALF DOWN: the fold's `shares × price + fees` is then within half a cent of `cost`,
+    and exactly half a cent only BELOW it, so to the cent half up (how Holdings and the link's
+    preview round a fold's cost basis) it is `cost`, whatever `shares` is."""
     price = (cost / shares).quantize(PER_SHARE, rounding=ROUND_DOWN) + ZERO
-    fees = _cents(cost - shares * price)
+    fees = (cost - shares * price).quantize(CENT, rounding=ROUND_HALF_DOWN) + ZERO
     return price, (fees if fees != ZERO else None)
 
 
