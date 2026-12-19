@@ -738,6 +738,18 @@ def test_an_answer_with_no_holdings_or_no_balance_is_not_whole():
     assert is_whole([], None, D("0"))
 
 
+def test_a_symbol_too_long_to_remember_is_not_a_position():
+    # portfolio_link_positions.symbol holds 64 characters: one more could not be stored, and
+    # failing the whole link over it would stop every other holding with it.
+    long = "A" * 65
+    outcomes = work_out([held(long, cost="5.00"), held("ACMT", cost="5.00")], [], context())
+    assert [o.symbol for o in outcomes] == ["ACMT"]
+    widest = "A" * 64
+    (kept,) = work_out([plan_fund(widest)], [], context())
+    # Remembered, though no ticker: it waits for the reader to choose what it is shown as.
+    assert (kept.symbol, kept.needs_choice) == (widest, True)
+
+
 # --- the ledger row's figures (§4.6) -------------------------------------------------------------
 
 

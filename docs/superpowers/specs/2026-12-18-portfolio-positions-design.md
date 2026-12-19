@@ -113,7 +113,7 @@ used. Foreign keys among the connection-side tables are real.
 | `id` | serial PK | |
 | `link_id` | int, FK → `portfolio_links.id` ON DELETE CASCADE | |
 | `part` | varchar(8), not null | `all`, or `espp` / `rest` for the employer's stock in an awards link |
-| `symbol` | varchar(20), not null | the brokerage's symbol, upper-cased |
+| `symbol` | varchar(64), not null | the brokerage's symbol, upper-cased (a plan fund's code can be longer than a ticker; a symbol longer than this is not a position) |
 | `name` | varchar(120), null | |
 | `kind`, `exchange` | varchar(24) / varchar(16), null | as reported |
 | `shown_as` | varchar(20), null | ticker it is shown as; null = its own symbol |

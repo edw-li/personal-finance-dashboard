@@ -51,6 +51,11 @@ SHARES, COST = "shares", "cost"
 
 # A ticker a security can be created with (securities.ticker is varchar(20)).
 TICKER = re.compile(r"^[A-Z0-9][A-Z0-9.\-]{0,19}$")
+# What a link remembers a holding under (portfolio_link_positions.symbol is varchar(64), wider
+# than a ticker: a plan fund's code is no ticker and waits for a stand-in). A symbol longer than
+# that cannot be remembered, so it is not a position: failing the whole link over it would stop
+# every other holding with it.
+SYMBOL_LENGTH = 64
 # An answer is whole when what it lists adds up to the balance within this much (§5.7): the
 # total and the prices are refreshed at different moments, and differed by up to 5% when seen.
 WHOLE_FLOOR = Decimal("5")
@@ -547,6 +552,8 @@ def work_out(
         if holding.cash_equivalent:
             made.add((ALL, symbol))
             outcomes.append(_cash(holding, context, removed=(ALL, symbol) in by_key))
+            continue
+        if len(symbol) > SYMBOL_LENGTH:
             continue
         divided = context.awards and context.employer == symbol
         lot_units = sum((lot.units for lot in context.lots), ZERO) if divided else None

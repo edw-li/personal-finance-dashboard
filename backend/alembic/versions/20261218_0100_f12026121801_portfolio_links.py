@@ -73,7 +73,7 @@ def upgrade() -> None:
         sa.Column("id", sa.Integer(), nullable=False),
         sa.Column("link_id", sa.Integer(), nullable=False),
         sa.Column("part", sa.String(length=8), nullable=False),
-        sa.Column("symbol", sa.String(length=20), nullable=False),
+        sa.Column("symbol", sa.String(length=64), nullable=False),
         sa.Column("name", sa.String(length=120), nullable=True),
         sa.Column("kind", sa.String(length=24), nullable=True),
         sa.Column("exchange", sa.String(length=16), nullable=True),

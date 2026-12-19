@@ -103,7 +103,7 @@ class PortfolioLinkPosition(Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     link_id: Mapped[int] = mapped_column(ForeignKey("portfolio_links.id", ondelete="CASCADE"))
     part: Mapped[str] = mapped_column(String(8))  # one of POSITION_PARTS
-    symbol: Mapped[str] = mapped_column(String(20))  # the brokerage's symbol, upper-cased
+    symbol: Mapped[str] = mapped_column(String(64))  # the brokerage's symbol, upper-cased
     name: Mapped[str | None] = mapped_column(String(120))
     kind: Mapped[str | None] = mapped_column(String(24))  # as reported
     exchange: Mapped[str | None] = mapped_column(String(16))  # as reported
