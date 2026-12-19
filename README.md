@@ -364,7 +364,8 @@ run on a database at it: it would treat the links' rows as ledger rows it may ed
 stop the backend (`docker compose -f docker-compose.prod.yml stop backend`), step the revision back with
 the new image (`docker compose -f docker-compose.prod.yml run --rm --no-deps backend alembic downgrade
 f12026121705`, which first turns every row a link wrote into a typed row, so the holdings stay, then
-drops the index, the column and the three tables, and with them the links and what they remember), then
+drops the index, the column and the three tables, and with them the links, the figures set on
+Positions and the typed rows a link set aside to put back), then
 check out the previous commit and rebuild.
 
 ## Time model
