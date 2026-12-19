@@ -136,6 +136,9 @@ describe('the Positions table (spec §10.1)', () => {
     expect(line('p30').textContent).toContain('average paid, from your lots')
     expect(line('p14').textContent).toContain('left off the page')
     expect(line('p14').className).toContain('is-left-off')
+    // No ledger row, so no figures of its own: the line shows what it would hold.
+    expect(line('p14').textContent).toContain('$40.00')
+    expect(line('p14').textContent).toContain('$120.00')
     expect(line('p33').textContent).toContain('not listed by Example Brokerage since Dec 16, 2026')
     const own = line('p13')
     expect(own.textContent).toContain('priced from Example Brokerage until the price feed has it')

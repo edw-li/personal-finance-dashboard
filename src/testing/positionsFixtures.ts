@@ -79,16 +79,16 @@ export const OWN = linkedRow({
   last_change: null,
 })
 
-/** Left off the page. */
+/** Left off the page: it has no ledger row, so no figures of its own, only what it would hold. */
 export const LEFT_OFF = linkedRow({
   key: 'p14',
   position_id: 14,
   security_id: 1,
   ticker: 'ACME',
   name: 'Acme Corp',
-  shares: '3.000000',
-  avg_cost: '40.0000',
-  cost_basis: '120.00',
+  shares: null,
+  avg_cost: null,
+  cost_basis: null,
   left_off: true,
   follows: { shares: '3.000000', avg_cost: '40.0000', cost: '120.00' },
   last_change: null,

@@ -438,6 +438,12 @@ export default function PositionsPanel({
     const under = linked ? nameLines(row, group.link) : []
     const sharesUnder = linked ? sharesLines(row, group.link) : []
     const costUnder = linked && row.own_cost === null ? costSourceLine(row) : null
+    // A line left off the page has no ledger row, so the server sends no figures for it: it shows what
+    // it would hold, dimmed with the rest of the line, so the reader sees what putting it back brings.
+    const shown =
+      row.left_off && row.shares === null && row.follows !== null
+        ? { shares: row.follows.shares, avg_cost: row.follows.avg_cost, cost_basis: row.follows.cost }
+        : row
     return (
       <tr
         key={row.key}
@@ -453,18 +459,18 @@ export default function PositionsPanel({
           ))}
         </td>
         <td className="num">
-          {formatShares(row.shares)}
+          {formatShares(shown.shares)}
           {sharesUnder.map((text) => (
             <span key={text} className="position-sub">{text}</span>
           ))}
           {ownFigure(row, group, 'shares')}
         </td>
         <td className="num">
-          {formatCurrency(row.avg_cost)}
+          {formatCurrency(shown.avg_cost)}
           {costUnder !== null && <span className="position-sub">{costUnder}</span>}
           {ownFigure(row, group, 'cost')}
         </td>
-        <td className="num">{formatCurrency(row.cost_basis)}</td>
+        <td className="num">{formatCurrency(shown.cost_basis)}</td>
         <td>
           {row.last_change === null ? (
             '—'
