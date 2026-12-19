@@ -158,7 +158,7 @@ async def _befores(db) -> dict[int, list | None]:
     return {link.id: link.before for link in links.scalars()}
 
 
-async def test_a_link_forgets_the_rows_from_before_that_the_ledger_holds_again_as_typed_rows(db):
+async def test_a_link_forgets_the_rows_from_before_that_the_ledger_holds_again(db):
     sec = await _securities(db, "ACMT", "ACMX")
     # A ledger from before the link: the typed row it took over is back, with no row of its own.
     gone = await _link(db, "a", "Example Taxable", before=BEFORE)
@@ -168,43 +168,74 @@ async def test_a_link_forgets_the_rows_from_before_that_the_ledger_holds_again_a
         db, "b", "Example ESPP", rest_account="Example Awards", before=[_before("Example Awards")]
     )
     db.add(_row(sec["ACMT"], "Example Awards", "sync"))
+    # A row typed beside the link's own and taken over at a later review: a ledger from in
+    # between holds that same row again, and a review would take it over a second time.
+    beside = await _link(db, "c", "Example IRA", before=[_before("Example IRA")])
+    db.add_all(
+        [
+            _row(sec["ACMT"], "Example IRA", "import", shares="4"),
+            _row(sec["ACMT"], "Example IRA", "sync"),
+        ]
+    )
     # Nothing to forget.
-    empty = await _link(db, "c", "Example IRA")
+    empty = await _link(db, "d", "Example Plan")
     await db.commit()
 
-    assert await forget_rows_from_before(db) == 1
+    assert await forget_rows_from_before(db) == 2
     await db.commit()
     assert await _befores(db) == {
         gone.id: None,
         kept.id: [_before("Example Awards")],
+        beside.id: None,
         empty.id: None,
     }
     assert await forget_rows_from_before(db) == 0
 
 
-async def test_rows_from_before_that_the_ledger_does_not_hold_are_never_forgotten(db):
+async def test_a_ledger_from_before_the_link_forgets_a_row_it_holds_at_other_figures(db):
     sec = await _securities(db, "ACMT", "ACMX")
-    # Linked while the account listed nothing: the typed rows went as no longer held, and the
-    # link wrote no row. A ledger from after that holds neither; only the link still has them.
-    bare = await _link(db, "a", "Example Taxable", before=BEFORE)
-    # One holding the restored ledger holds again as a typed row, one the link still keeps a
-    # row of its own for, one in neither: only the first is forgotten.
-    label = "Example Plan"
-    wanted = [_before(label, "ACMT"), _before(label, "ACMX"), _before(label, "ACMQ")]
-    mixed = await _link(db, "b", label, before=wanted)
-    db.add_all([_row(sec["ACMT"], label, "import"), _row(sec["ACMX"], label, "sync")])
-    # A typed row kept beside the link's own row of the same holding is no row from before.
-    both = await _link(db, "c", "Example IRA", before=[_before("Example IRA")])
-    db.add_all([_row(sec["ACMT"], "Example IRA", "ui"), _row(sec["ACMT"], "Example IRA", "sync")])
+    # No row of the link's own in its accounts: the ledger is older than the link. The holding
+    # is back as it was typed then (1 share, edited to 4 before the link took it over), so a
+    # review takes that row over again; the holding it has no row for is only the link's.
+    label = "Example Taxable"
+    older = await _link(db, "a", label, before=[_before(label, "ACMT"), _before(label, "ACMX")])
+    db.add(_row(sec["ACMT"], label, "ui", shares="1"))
     await db.commit()
 
     assert await forget_rows_from_before(db) == 1
     await db.commit()
-    assert await _befores(db) == {
-        bare.id: BEFORE,
-        mixed.id: [_before(label, "ACMX"), _before(label, "ACMQ")],
-        both.id: [_before("Example IRA")],
-    }
+    assert await _befores(db) == {older.id: [_before(label, "ACMX")]}
+
+
+async def test_a_ledger_the_link_wrote_keeps_every_row_from_before_it_does_not_hold(db):
+    sec = await _securities(db, "ACMT", "ACMX")
+    # Linked while the account listed nothing: the typed rows went as no longer held, and the
+    # link wrote no row. A ledger from after that holds neither; only the link still has them.
+    bare = await _link(db, "a", "Example Taxable", before=BEFORE)
+    # A ledger the link wrote (its own row of ACMX is there). The reader has since typed
+    # ACMT again, 1 share where the row from before held 4: another row, so nothing else
+    # holds the 4, and nothing holds the ACMQ the link took over either.
+    label = "Example Plan"
+    wanted = [_before(label, "ACMT"), _before(label, "ACMX"), _before(label, "ACMQ")]
+    wrote = await _link(db, "b", label, before=wanted)
+    db.add_all([_row(sec["ACMT"], label, "ui", shares="1"), _row(sec["ACMX"], label, "sync")])
+    await db.commit()
+
+    assert await forget_rows_from_before(db) == 0
+    await db.commit()
+    assert await _befores(db) == {bare.id: BEFORE, wrote.id: wanted}
+
+
+async def test_one_typed_row_stands_for_one_row_from_before(db):
+    sec = await _securities(db, "ACMT")
+    label = "Example Taxable"
+    twice = await _link(db, "a", label, before=[_before(label), _before(label)])
+    db.add_all([_row(sec["ACMT"], label, "ui", shares="4"), _row(sec["ACMT"], label, "sync")])
+    await db.commit()
+
+    assert await forget_rows_from_before(db) == 1
+    await db.commit()
+    assert await _befores(db) == {twice.id: [_before(label)]}
 
 
 async def test_stand_in_pairs_name_the_stand_ins_security_and_portfolio_account(db):

@@ -14,11 +14,15 @@ dividend ingest and a restore each ask one question of the links here:
 - pause_links: every active link stops writing until its preview is confirmed again (after a
   restore, RESTORED says why).
 - forget_rows_from_before: after a restore, a link forgets the typed rows it took over that
-  the restored ledger holds again as typed rows.
+  the restored ledger holds again.
 
 Links name Portfolio accounts by label and securities by ticker (models/positions.py), so the
 names are resolved here, when used. Nothing here commits: every caller owns its transaction.
 """
+
+from collections import Counter
+from datetime import date
+from decimal import Decimal, InvalidOperation
 
 from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -105,17 +109,49 @@ async def release_orphans(db: AsyncSession) -> int:
     return result.rowcount
 
 
+def _figure(value) -> Decimal | str | None:
+    """A figure of a row from before (a string, as position_link._before_entry writes it) as
+    the number a ledger row holds; one that is no number is left as it is, and matches none."""
+    if value is None:
+        return None
+    try:
+        return Decimal(value)
+    except (InvalidOperation, TypeError, ValueError):
+        return str(value)
+
+
+def _same_row(
+    label: str,
+    ticker: str,
+    kind: str,
+    on: date | str | None,
+    shares,
+    price,
+    fees,
+    split_factor,
+) -> tuple:
+    """What makes two rows the same row: where it is and every figure of it. Not its notes or
+    its source, which say nothing of what it holds."""
+    day = on.isoformat() if isinstance(on, date) else on
+    return (label, ticker, kind, day, *(_figure(v) for v in (shares, price, fees, split_factor)))
+
+
 async def forget_rows_from_before(db: AsyncSession) -> int:
     """After a restore: each link forgets the rows from before (`portfolio_links.before`) that
-    the restored ledger holds again as typed rows. Decided holding by holding (a ticker in a
-    Portfolio account): one the ledger has a typed row for and no sync row is back as it was
-    typed, from before the link took it over. Kept, a re-review would add those rows to
-    `before` a second time and an unlink with restore would put them back twice.
+    the restored ledger holds again. Kept, a review would take the ledger's row over and add it
+    to `before` a second time, and an unlink with restore would put it back twice.
 
-    The rows of every other holding are kept, since nothing else has them: one the ledger has
-    a sync row for (the link's own, written after it took the typed rows over) and one it has
-    no row for at all (typed rows that went as no longer held). Answers how many links forgot
-    any."""
+    Decided row by row:
+
+    - a row the ledger holds again as a typed row, figure for figure, is forgotten: each typed
+      row stands for one row from before, so two alike need two;
+    - in a ledger older than the link (no `sync` row in the link's accounts), so is a row whose
+      holding (a ticker in a Portfolio account) the ledger has any typed row for: the holding
+      is back as it was typed then, whatever was edited between that ledger and the link;
+    - every other row is kept, since nothing else has it: a holding the ledger has no typed
+      row for, and in a ledger the link wrote, a holding typed again since at other figures.
+
+    Answers how many links forgot any."""
     links = [
         link
         for link in (
@@ -125,20 +161,48 @@ async def forget_rows_from_before(db: AsyncSession) -> int:
     ]
     if not links:
         return 0
-    held = (
+    rows = (
         await db.execute(
-            select(PortfolioAccount.label, Security.ticker, PositionTransaction.source == "sync")
+            select(
+                PositionTransaction.source,
+                PortfolioAccount.label,
+                Security.ticker,
+                PositionTransaction.type,
+                PositionTransaction.txn_date,
+                PositionTransaction.shares,
+                PositionTransaction.price,
+                PositionTransaction.fees,
+                PositionTransaction.split_factor,
+            )
             .select_from(PositionTransaction)
             .join(PortfolioAccount, PortfolioAccount.id == PositionTransaction.portfolio_account_id)
             .join(Security, Security.id == PositionTransaction.security_id)
-            .distinct()
         )
     ).all()
-    synced = {(label, ticker) for label, ticker, sync in held if sync}
-    again = {(label, ticker) for label, ticker, sync in held if not sync} - synced
+    written = {label for source, label, *_ in rows if source == "sync"}
+    typed: Counter[tuple] = Counter(
+        _same_row(*figures) for source, *figures in rows if source != "sync"
+    )
+    held = {(label, ticker) for source, label, ticker, *_ in rows if source != "sync"}
     forgot = 0
     for link in links:
-        kept = [entry for entry in link.before if (entry["account"], entry["ticker"]) not in again]
+        older = link.account not in written and link.rest_account not in written
+        kept = []
+        for entry in link.before:
+            row = _same_row(
+                entry.get("account"),
+                entry.get("ticker"),
+                entry.get("type"),
+                entry.get("txn_date"),
+                entry.get("shares"),
+                entry.get("price"),
+                entry.get("fees"),
+                entry.get("split_factor"),
+            )
+            if typed[row] > 0:
+                typed[row] -= 1
+            elif not (older and (entry.get("account"), entry.get("ticker")) in held):
+                kept.append(entry)
         if len(kept) != len(link.before):
             link.before = kept or None
             forgot += 1

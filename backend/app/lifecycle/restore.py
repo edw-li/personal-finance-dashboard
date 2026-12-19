@@ -577,8 +577,9 @@ async def apply_restore(
     # The portfolio links (2026-12-18 portfolio positions spec §6.6) name accounts by label and
     # outlive the truncate too, but the restored ledger is not what they last wrote: each one
     # waits for its preview to be confirmed again, and a sync row no link names becomes a typed
-    # row the reader can edit. A link whose accounts hold no sync row in the restored ledger is
-    # older than it: that ledger holds the typed rows it took over again, so it forgets its copy.
+    # row the reader can edit. A typed row a link took over that the restored ledger holds again
+    # is forgotten by the link, row by row (position_guards.forget_rows_from_before), so a
+    # review cannot take it over twice.
     await pause_links(db, RESTORED)
     await forget_rows_from_before(db)
     await release_orphans(db)
