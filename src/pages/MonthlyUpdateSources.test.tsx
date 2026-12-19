@@ -165,7 +165,12 @@ function deferred<T>() {
   return { promise, resolve, reject }
 }
 
-const box = (name: string) => screen.getByLabelText(name) as HTMLInputElement
+// These cases exercise grid entry, including its marks, shortcuts and focus restoration.
+const box = (name: string) => {
+  const editAll = screen.queryByText('Edit all')
+  if (editAll) fireEvent.click(editAll)
+  return screen.getByLabelText(name) as HTMLInputElement
+}
 // The focused box shows what was typed, the others their $-formatted echo: compare the figure.
 const amount = (name: string) => canonicalAmount(box(name).value)
 const card = () => box('Example Checking').closest('.card') as HTMLElement
@@ -183,9 +188,35 @@ function requests() {
   }
 }
 
+it('opens a connected balance in place, keeps an uncommitted edit local and applies it only on request', async () => {
+  renderPage()
+  const edit = await screen.findByRole('button', { name: 'Edit Example Checking for this month' })
+  expect(screen.queryByLabelText('Example Checking')).toBeNull()
+  const row = edit.closest('tr')!
+  fireEvent.click(edit)
+  const field = screen.getByRole('textbox', { name: 'Example Checking' })
+  expect(row.nextElementSibling?.contains(field)).toBe(true)
+  expect(document.activeElement).toBe(field)
+  fireEvent.change(field, { target: { value: '1420.27' } })
+  fireEvent.click(screen.getByRole('button', { name: 'Edit all' }))
+  expect(screen.getByRole('alert').textContent).toMatch(/Apply your edit/)
+  expect(sessionStorage.getItem(DRAFT)).toBeNull()
+  fireEvent.keyDown(field, { key: 'Escape' })
+  expect(document.activeElement).toBe(edit)
+  expect(edit.textContent).toContain('$1,234.56')
+  fireEvent.click(edit)
+  const reopened = screen.getByRole('textbox', { name: 'Example Checking' })
+  fireEvent.change(reopened, { target: { value: '=1200+54' } })
+  fireEvent.keyDown(reopened, { key: 'Enter' })
+  expect(edit.textContent).toContain('$1,254.00')
+  expect(edit.closest('tr')).toBe(row)
+  expect(JSON.parse(sessionStorage.getItem(DRAFT)!).balances[1]).toBe('1254.00')
+  expect(monthReviewApi.saveMonthReview).not.toHaveBeenCalled()
+})
+
 /** The balances card as it settles: no busy flag, every pending answer in. */
 async function settledCard(): Promise<string> {
-  await screen.findByLabelText('Example Checking')
+  await waitFor(() => box('Example Checking'))
   await waitFor(() => expect(card().getAttribute('aria-busy')).toBeNull())
   await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)) })
   return card().innerHTML
@@ -253,7 +284,7 @@ describe('a proposal that adds nothing (spec §12.4)', () => {
     expect(getMonthProposal).not.toHaveBeenCalled()
     accountsAnswer.resolve(accounts)
     // The boxes paint while the proposal is still on its way.
-    expect((await screen.findByLabelText('Example Checking'), amount('Example Checking'))).toBe('1000.00')
+    expect((await waitFor(() => box('Example Checking')), amount('Example Checking'))).toBe('1000.00')
     expect(getMonthProposal).toHaveBeenCalledTimes(1)
     expect(getMonthProposal).toHaveBeenCalledWith('2026-08-01')
   })
@@ -296,7 +327,7 @@ describe('the prefill (spec §12.1)', () => {
     const answer = deferred<MonthProposal>()
     vi.mocked(getMonthProposal).mockReturnValue(answer.promise)
     renderPage()
-    fireEvent.change(await screen.findByLabelText('Example Checking'), { target: { value: '999.00' } })
+    fireEvent.change(await waitFor(() => box('Example Checking')), { target: { value: '999.00' } })
     await act(async () => { answer.resolve(proposal()) })
     expect(amount('Example Checking')).toBe('999.00')
     expect(amount('Example Loan')).toBe('-4950.00')
@@ -307,7 +338,7 @@ describe('the prefill (spec §12.1)', () => {
   it('lets a restored draft win over the proposal', async () => {
     vi.mocked(getMonthProposal).mockRejectedValue(new ApiError('Not Found', 404))
     const page = renderPage()
-    fireEvent.change(await screen.findByLabelText('Example Savings'), { target: { value: '2500.00' } })
+    fireEvent.change(await waitFor(() => box('Example Savings')), { target: { value: '2500.00' } })
     page.unmount()
     vi.mocked(getMonthProposal).mockResolvedValue(proposal())
     renderPage()
@@ -339,7 +370,7 @@ describe('the prefill (spec §12.1)', () => {
   it('lands a discard made before the proposal arrived on the readings once they arrive', async () => {
     vi.mocked(getMonthProposal).mockRejectedValue(new ApiError('Not Found', 404))
     const page = renderPage()
-    fireEvent.change(await screen.findByLabelText('Example Savings'), { target: { value: '2500.00' } })
+    fireEvent.change(await waitFor(() => box('Example Savings')), { target: { value: '2500.00' } })
     page.unmount()
     const answer = deferred<MonthProposal>()
     vi.mocked(getMonthProposal).mockReturnValue(answer.promise)
@@ -356,8 +387,10 @@ describe('the prefill (spec §12.1)', () => {
     const answer = deferred<MonthProposal>()
     vi.mocked(getMonthProposal).mockReturnValue(answer.promise)
     renderPage()
-    const first = await screen.findByLabelText('Example Checking') as HTMLInputElement
+    const first = await waitFor(() => box('Example Checking')) as HTMLInputElement
     await waitFor(() => expect(document.activeElement).toBe(first))
+    // Interacting with the grid before readings arrive keeps this editor mounted.
+    fireEvent.pointerDown(first)
     await act(async () => { answer.resolve(proposal()) })
     expect(first.value).toBe('1234.56')
     // Selected whole: the first keystroke replaces the reading.
@@ -381,7 +414,7 @@ describe('the prefill (spec §12.1)', () => {
     const answer = deferred<MonthProposal>()
     vi.mocked(getMonthProposal).mockReturnValue(answer.promise)
     renderPage()
-    const first = await screen.findByLabelText('Example Checking') as HTMLInputElement
+    const first = await waitFor(() => box('Example Checking')) as HTMLInputElement
     await waitFor(() => expect(document.activeElement).toBe(first))
     fireEvent.change(first, { target: { value: '55' } })
     await act(async () => { answer.resolve(proposal()) })

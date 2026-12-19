@@ -353,6 +353,24 @@ describe('placing', () => {
   })
 })
 
+describe('undo a one-off correction', () => {
+  it.each([false, true])('restores the prior decision or automatic placement (previously decided %s)', async decided => {
+    const before = txn({ decided, placement: { target: 'category', category_id: 4, person_id: null, how: decided ? 'you' : 'list', rule_id: null } })
+    const after = txn({ id: before.id, decided: true, placement: { target: 'category', category_id: 5, person_id: null, how: 'you', rule_id: null } })
+    answer(page([before]), page([after]), page([before]))
+    placed.mockResolvedValueOnce({ transaction: after, also_placed: 0 }).mockResolvedValueOnce({ transaction: before, also_placed: 0 })
+    render(<Host />)
+    await screen.findByText('Example Market')
+    fireEvent.change(selectFor('Example Market'), { target: { value: 'category:5' } })
+    fireEvent.click(await screen.findByRole('button', { name: /Undo change to Example Market/ }))
+    await screen.findByText('Change undone.')
+    expect(placed).toHaveBeenCalledTimes(2)
+    expect(placed).toHaveBeenLastCalledWith(before.id, {
+      target: decided ? 'category' : null, category_id: decided ? 4 : null, person_id: null, remember: false,
+    })
+  })
+})
+
 describe('the rule offer', () => {
   async function placeAndSee(row: BankTransaction, value: string, answerTxn: BankTransaction) {
     answerAlways(page([row]))

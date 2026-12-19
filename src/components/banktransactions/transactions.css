@@ -121,30 +121,44 @@
   gap: 0.75rem;
   margin-top: 0.75rem;
 }
+.txn-guide { font-size: .8rem; margin: .45rem 0 .8rem; color: var(--ink-secondary); line-height: 1.5; }
+.txn-exclusion { display: block; white-space: normal; font-size: .76rem; }
+.txn-correction { display: inline-flex; align-items: center; gap: .65rem; padding-right: 1rem; color: var(--positive); font-size: .8rem; }
+.txn-correction .button { min-height: 1.8rem; font-size: .78rem; padding: .22rem .55rem; }
 
 .txn-more-count {
   font-size: 0.8rem;
   color: var(--muted);
 }
 
-/* A phone: the date folds into the quiet line, so the merchant, the select and the amount share the
-   width and nothing runs sideways at 390 px. */
+/* Keep the whole category visible on a phone, including an assignment to a person. */
 @media (max-width: 600px) {
-  .txn-table .txn-date {
-    display: none;
+  .txn-search { max-width: none; }
+  .txn-table .txn-row .txn-date { display: none; }
+  .txn-date-inline { display: inline; }
+  .txn-table, .txn-table tbody, .txn-table .txn-note-row { display: block; }
+  .txn-table thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .txn-table .txn-row {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto auto;
+    row-gap: .35rem;
+    padding: .7rem 0;
+    border-top: 1px solid var(--rule);
   }
-
-  .txn-date-inline {
-    display: inline;
+  .txn-table .txn-row td, .txn-table .txn-note-row td {
+    display: block;
+    min-width: 0;
+    width: auto;
+    padding: 0 .25rem;
+    border: none;
   }
-
-  .txn-where {
-    min-width: 7rem;
-  }
-
-  .txn-search {
-    max-width: none;
-  }
+  .txn-table .txn-row .txn-where { grid-row: 2; grid-column: 1 / -1; }
+  .txn-table .txn-where select { max-width: none; font-size: 1rem; text-align: left; }
+  .txn-table .txn-row .txn-amount { grid-column: 2; grid-row: 1; }
+  .txn-table .txn-row .row-actions { grid-column: 3; grid-row: 1; }
+  .txn-table .txn-row .txn-what { grid-row: 1; grid-column: 1; position: static; white-space: normal; }
+  .txn-table .txn-note-row { padding-bottom: .75rem; }
+  .txn-table .txn-offer { margin-top: .35rem; }
 }
 
 /* The Spending page's view: its eyebrow, then the month stepper at the head's far end. */

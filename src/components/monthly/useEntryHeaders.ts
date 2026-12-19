@@ -1,20 +1,18 @@
-import { useLayoutEffect, useRef } from 'react'
+import { useLayoutEffect, useRef, useState } from 'react'
 
 /** Keep dates and one current-section label visible below the page scope, and press the Jump to
  *  button of the person on screen (aria-current="location"). At the page's end that person is the
  *  last one: a short last section never scrolls up to the header. The label always names the first
  *  row on screen — the rows right under it. */
 export function useEntryHeaders(step: string, rows: unknown, owners: unknown) {
+  const [activeOwner, setActiveOwner] = useState<string>()
   const tableRef = useRef<HTMLTableElement>(null)
   const contextRef = useRef<HTMLSpanElement>(null)
   useLayoutEffect(() => {
     const table = tableRef.current
     if (table === null) return
     const entries = [...table.querySelectorAll<HTMLElement>('tr[data-entry-group]')]
-    // The Jump to bar's buttons (2026-12-08 input pages redesign spec §3.1): the person whose rows
-    // are on screen is pressed — aria-current="location", the form grammar's pressed look — by the
-    // same frame that writes the label. DOM only, like the label: nothing re-renders on scroll.
-    const jumps = [...table.querySelectorAll<HTMLElement>('button[data-entry-owner]')]
+    // Only crossing an owner boundary moves the shared segmented indicator.
     let frame = 0
     const updateContext = () => {
       const context = contextRef.current
@@ -34,12 +32,7 @@ export function useEntryHeaders(step: string, rows: unknown, owners: unknown) {
       const root = document.documentElement
       const atEnd = window.scrollY > 0 && window.scrollY + window.innerHeight >= root.scrollHeight - 1
       const pressed = atEnd ? entries.at(-1)?.closest('tbody')?.dataset.entryOwner : owner
-      for (const jump of jumps) {
-        if (pressed !== undefined && jump.dataset.entryOwner === pressed) jump.setAttribute('aria-current', 'location')
-        else jump.removeAttribute('aria-current')
-      }
-      // This label is a visual scroll aid; the original owner/group headings remain in the
-      // accessible table. Updating the span avoids re-rendering every amount input on scroll.
+      setActiveOwner(pressed)
       context.textContent = [owner, firstVisible?.dataset.entryGroup].filter(Boolean).join(' / ') || 'Account balances'
     }
     const measure = () => {
@@ -53,6 +46,7 @@ export function useEntryHeaders(step: string, rows: unknown, owners: unknown) {
     measure()
     const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(measure)
     if (table.tHead) observer?.observe(table.tHead)
+    observer?.observe(table)
     window.addEventListener('scroll', onScroll, { passive: true })
     window.addEventListener('resize', measure)
     return () => {
@@ -62,5 +56,5 @@ export function useEntryHeaders(step: string, rows: unknown, owners: unknown) {
       cancelAnimationFrame(frame)
     }
   }, [step, rows, owners])
-  return { tableRef, contextRef }
+  return { tableRef, contextRef, activeOwner }
 }

@@ -2,7 +2,7 @@ import { Fragment, useCallback, useEffect, useId, useLayoutEffect, useMemo, useR
 import { flushSync } from 'react-dom'
 import type { ClipboardEvent, Dispatch, SetStateAction } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
-import { CalendarPlus, Check, Ellipsis } from 'lucide-react'
+import { CalendarPlus, Check, Ellipsis, Landmark, ReceiptText, ListChecks, CircleCheck, Table2, Eye, History, Wallet } from 'lucide-react'
 import { ApiError, describeError } from '../api/client'
 import {
   deleteMonthBalances,
@@ -30,8 +30,12 @@ import StatTile from '../components/StatTile'
 import { usePopoverDismiss } from '../components/usePopoverDismiss'
 import { fetchMonthReview, saveMonthReview, REVIEW_LABELS } from '../api/monthReview'
 import type { MonthReview, ReviewedFeeds } from '../api/monthReview'
+import PendingChanges, { type PendingChangesProps } from '../components/monthly/PendingChanges'
+import ReviewFinish, { type Completion } from '../components/monthly/ReviewFinish'
 import ReviewChanges from '../components/monthly/ReviewChanges'
 import { useEntryHeaders } from '../components/monthly/useEntryHeaders'
+import { useEntryMode } from '../components/monthly/useEntryMode'
+import { AmountOverride, ReviewValue, PayOverride } from '../components/monthly/Overrides'
 import TakeHomeInputs from '../components/monthly/TakeHomeInputs'
 import { canonicalTakeHome, takeHomeStatus, type TakeHomeAmounts } from '../components/monthly/takeHome'
 import { SegmentedGroup } from '../components/shell/Segmented'
@@ -90,6 +94,7 @@ import {
   differsSentence,
   prefillFrom,
   readingsToUse,
+  sameCents,
   recordedSentence,
   sourceMark,
   summarySentence,
@@ -100,6 +105,7 @@ import {
   boxesMatch,
   categoriesDifferSentence,
   categoryMark,
+  depositSuggestion,
   feedSentence,
   landProposal,
   proposalBoxes,
@@ -145,6 +151,7 @@ import { typicalSpend } from '../utils/spending'
 import '../components/panels.css'
 import '../theme/refined.css'
 import './MonthlyUpdatePage.css'
+import './MonthlyReview.css'
 
 
 // Terse chip labels — each step's card heading carries the full title ("Oct 1 balances",
@@ -181,6 +188,8 @@ interface LoadedMonth {
 // The receipt printed after a save (spec §4 of 2026-09-04: "so a SKIP is as visible as a write"):
 // one line per part the save sent — and, for a Review save, the part it left alone as unchanged.
 interface LastSave {
+  completion: Completion | null
+  changes: PendingChangesProps | null
   month: string
   kind: SaveKind
   /** A balances save of early balances with nothing changed — the "Confirm {Oct 1} balances". */
@@ -566,6 +575,7 @@ function MonthlyUpdateWizard() {
   // where the user is — once per save: the receipt's later "Next due" update does not move it again.
   // Not from a cell: Ctrl+S and Ctrl/Cmd+Enter save without leaving it, the cells stay editable,
   // and the toast's polite live region already announces the result — the caret stays put.
+  const reviewPanel = useRef<HTMLElement>(null)
   const receiptHeading = useRef<HTMLHeadingElement>(null)
   const focusReceipt = useRef(false)
   const [review, setReview] = useState<MonthReview | null>(null)
@@ -698,6 +708,7 @@ function MonthlyUpdateWizard() {
   // Both keys are always written together, so the step never loses the month (and any
   // unrelated query param a deep link carried survives the copy).
   const setStep = (target: WizardStep) => {
+    if (target !== step && lastSave?.completion) setLastSave({ ...lastSave, completion: null })
     // The note narrates a fill on the step being LEFT, and the flash is a 700 ms beat on
     // cells that are about to unmount — neither may follow the user to the next step.
     setPasteNote(null)
@@ -1055,7 +1066,7 @@ function MonthlyUpdateWizard() {
     focusReceipt.current = false
     const active = document.activeElement
     if ((active instanceof HTMLInputElement || active instanceof HTMLTextAreaElement) && active.isConnected) return
-    receiptHeading.current?.focus()
+    receiptHeading.current?.focus({ preventScroll: lastSave.kind === 'review' })
   }, [lastSave])
 
   // The flash is a one-shot: the timer callback clears it, so the effect body itself never
@@ -1376,6 +1387,15 @@ function MonthlyUpdateWizard() {
     })
   }
 
+  const pending: PendingChangesProps | null = (reviewSend.balances || reviewSend.spending) && balancesBase?.month === month && flowsBase?.month === month
+      ? {
+          accounts, people, balanceRows: balanceSaveRows, categoryRows: sentCategories,
+          saved: { ...balancesBase.part, ...flowsBase.part },
+          current: { balances, amounts, notes, netPay, netPayByPerson, typedParents: sortedIds(typedParents), recordZero },
+          storedBalances: savedBalances, storedCategories, send: reviewSend,
+        }
+      : null
+
   const save = async (kind: SaveKind) => {
     const loaded = loadedMonth.current
     if (loading || saving || deleting || repairing || loaded === null || loaded.month !== month
@@ -1444,7 +1464,11 @@ function MonthlyUpdateWizard() {
       // The revision every later save of this month must quote (spec §M1: refreshed per save).
       setReview(result.review)
       saveRequest.current = null
+      const origin = kind === 'close' && result.review.state === 'closed'
+        ? reviewPanel.current?.querySelector('.button-primary')?.getBoundingClientRect() : null
       const receipt: LastSave = {
+        completion: origin ? { origin, batchId: result.batch_id, changed: sendBalances || sendSpending } : null,
+        changes: pending,
         month,
         kind,
         confirmedBalances,
@@ -1463,7 +1487,7 @@ function MonthlyUpdateWizard() {
         balancesRecorded: sendBalances || monthExisted,
         nextDue: null,
       }
-      focusReceipt.current = true
+      focusReceipt.current = !origin
       setLastSave(receipt)
       // Coverage moved: the scope row re-reads it, and so does the wizard — whose answer names the
       // part due next (spec §M2), which the toast and the receipt then point at. The toast keeps its
@@ -1478,7 +1502,8 @@ function MonthlyUpdateWizard() {
         if (nextDue !== null && loadedMonth.current === loaded) {
           setLastSave((current) => (current === receipt ? { ...receipt, nextDue } : current))
         }
-        if (batchId !== null) {
+        // The in-place close confirmation already has this batch's Undo.
+        if (batchId !== null && !receipt.completion) {
           toast.success(`${saveMessage(receipt, closed)}${nextDue === null ? '' : ` · Next due: ${nextDue.name}`}`, {
             action: {
               label: 'Undo',
@@ -1788,7 +1813,7 @@ function MonthlyUpdateWizard() {
     return sections.filter((section) => section.rows.length > 0)
   }, [accounts, people])
 
-  const { tableRef: balanceTableRef, contextRef: balanceContextRef } = useEntryHeaders(step, accounts, people)
+  const { tableRef: balanceTableRef, contextRef: balanceContextRef, activeOwner } = useEntryHeaders(step, accounts, people)
 
   // The balances rows in RENDERED order — the same walk the table below performs. Hoisted
   // because three things must agree on it: the autofocus target, the Enter/arrow protocol's
@@ -1963,6 +1988,24 @@ function MonthlyUpdateWizard() {
   const feedRetired = spendingFeed === null ? { count: 0, categoryIds: [] } : retiredLines(spendingFeed, categories.map((c) => c.id))
   // Where Review transactions opens over the boxes the proposal filled: what still needs a category,
   // else the pay deposits without a person, else the one retired category, else the whole month.
+  const deposits = depositSuggestion(spendingFeed, people.map(person => person.id))
+  const connected = step === 'balances' ? sources !== null : spendingFeed !== null
+  const entry = useEntryMode(`${month}-${seeded?.generation}-${step}`, connected)
+  const scanning = !entry.bulk
+  const payDrawer = entry.drawer('pay')
+  const noteDrawer = entry.drawer('notes')
+  const firstCarried = orderedBalanceRows.find(a => {
+    const row = sourceRows.get(a.id)
+    return !isReadOnlyRow(a) && row?.source === 'carried' && sameCents(balances[a.id] ?? '', row.value)
+  })
+  // Avoid opening a phone keyboard on the provisional grid while the bank reads arrive.
+  const focusFirstField = !window.matchMedia?.('(pointer: coarse), (max-width: 720px)').matches
+  const spendingSavable = (flowsDirty || (flowsPrefilled && !spendingExisted)) && !notBegun
+  const entryModeButton = (step === 'balances' ? accounts : categories).length > 0 && (
+    <button type="button" className="button mode-button" onClick={entry.toggle}>
+      {scanning ? <><Table2 size={15} /> Edit all</> : <><Eye size={15} /> Review amounts</>}
+    </button>
+  )
   const feedOpening: TransactionsDialogInitial = feedUnplaced > 0
     ? { state: 'unplaced' }
     : feedUnassigned > 0
@@ -1971,13 +2014,14 @@ function MonthlyUpdateWizard() {
   // Over the reader's own figures (review M10): the way into the list beside Use the transactions, and
   // what still needs a category, whether or not anything differs. A closed month offers neither.
   const feedTypedUnplaced = spendingFeed !== null && feedCase === 'typed' && !monthClosed ? feedUnplaced : 0
+  const showFeedInfo = feedDescribes && (feedLine !== null || feedUnplaced > 0 || feedUnassigned > 0 || feedRetired.count > 0)
   const feedWaiting = feedDescribes && spendingFeed !== null ? uniqueSentences(spendingFeed.waiting) : []
   // The caret goes back to the control pressed; should a re-read take it away, to the box it stood for.
   const openTransactions = (returnTo: HTMLElement, initial: TransactionsDialogInitial) => {
     transactionsReturn.current = returnTo
     transactionsFallback.current = initial.categoryId !== undefined
-      ? `#amt-${initial.categoryId}`
-      : '.entry-take-home-card input'
+      ? `#amt-${initial.categoryId}${scanning ? '-edit' : ''}`
+      : scanning ? '#pay-edit' : '.entry-take-home-card input'
     setTransactionsOpen(initial)
   }
 
@@ -2042,35 +2086,50 @@ function MonthlyUpdateWizard() {
     )
   }
 
+  const completion = lastSave?.month === month && monthClosed && !balancesDirty && !flowsDirty ? lastSave.completion : null
+  const saveIssue = <>
+    <FeedBanner error={error} />
+    {reviewConflict && <div className="draft-note" role="status">
+      <span>The saved inputs changed during this visit. Reload to compare your draft with the latest saved figures.</span>
+      <button className="button" onClick={reloadMonth}>Reload latest and compare draft</button>
+    </div>}
+  </>
+  const receiptView = lastSave !== null && lastSave.month === month && (
+    <div className="card save-receipt">
+      <h2 className="eyebrow" ref={receiptHeading} tabIndex={-1}>
+        {receiptTitle(lastSave, review?.state === 'closed')}
+      </h2>
+      {lastSave.balances !== null && <p>{balancesSentence(lastSave.balances)}</p>}
+      {(lastSave.kind === 'review' || lastSave.kind === 'close') && !lastSave.sentBalances && (
+        <p>{lastSave.balancesRecorded ? 'Balances: unchanged — not sent.' : 'Balances: not recorded — not sent.'}</p>
+      )}
+      {lastSave.spending !== null && <p>{spendingSentence(lastSave.spending)}</p>}
+      {(lastSave.kind === 'review' || lastSave.kind === 'close') && !lastSave.sentSpending && (
+        <p>Spending: unchanged — not sent.</p>
+      )}
+      {/* Whatever is still unsaved once the save has landed — the other part, or typing done
+          while it ran — named with the step that saves it (review M2). */}
+      {reviewSend.balances && <p role="status">{unsavedPartNote('balances', month)}</p>}
+      {reviewSend.spending && <p role="status">{unsavedPartNote('flows', month)}</p>}
+      {lastSave.nextDue !== null && (
+        // The toast's "Next due" as a working link (spec §M2): the toast's one action is Undo.
+        <p>
+          <DuePartLink part={lastSave.nextDue} onOpen={(part) => goTo(part.month, part.step)}>
+            Next due: {lastSave.nextDue.name} →
+          </DuePartLink>
+        </p>
+      )}
+      <p>
+        <Link to="/net-worth">See net worth</Link> · <Link to="/spending">See spending</Link>
+      </p>
+    </div>
+  )
+
   return (
-    <div className="page monthly-update-page refined-page">
+    <div className="page monthly-update-page refined-page" onClickCapture={entry.protectEdit}>
       <PageFrame
         title={<>Monthly update<span className="visually-hidden"> — {formatMonth(month)}</span></>}
         actions={<time className="update-month" dateTime={month.slice(0, 7)} aria-hidden="true">{monthNameOf(month)} {month.slice(0, 4)}</time>}
-        subheader={
-          <SegmentedGroup variant="steps" animateIndicator={false} className="wizard-steps" role="group" aria-label="Monthly update steps">
-            {WIZARD_STEPS.map((s, i) => {
-              const ready = !loading && !staleSeed && i < WIZARD_STEPS.indexOf(step) && stepReady[s]
-              return (
-                <Fragment key={s}>
-                  {i > 0 && <span className="step-connector" aria-hidden="true" />}
-                  <button
-                    type="button"
-                    className={`wizard-step${s === step ? ' active' : ''}`}
-                    aria-current={s === step ? 'step' : undefined}
-                    onClick={() => setStep(s)}
-                  >
-                    <span className="step-index" data-ready={ready || undefined}>
-                      <span className={ready ? 'visually-hidden' : undefined}>{i + 1}</span>
-                      {ready && <Check size={15} aria-hidden="true" />}
-                    </span>
-                    {STEP_LABELS[s]}
-                  </button>
-                </Fragment>
-              )
-            })}
-          </SegmentedGroup>
-        }
         scopeRow={
           <>
             {/* Edit mode: the wizard owns the click, because only it knows about the draft
@@ -2113,11 +2172,38 @@ function MonthlyUpdateWizard() {
               : [{ span: 12, height: 640 }],
         }}
       >
+        <SegmentedGroup variant="steps" animateIndicator={false} className="wizard-steps monthly-steps" role="group" aria-label="Monthly update steps">
+          {WIZARD_STEPS.map((s, i) => {
+            const ready = !loading && !staleSeed && i < WIZARD_STEPS.indexOf(step) && stepReady[s]
+            const Icon = s === 'balances' ? Landmark : s === 'spending' ? ReceiptText : monthClosed ? CircleCheck : ListChecks
+            const detail = loading || staleSeed ? 'Loading…' : s === 'balances'
+              ? balancesDirty ? 'Draft changes' : sources?.recorded_automatically && monthExisted && !monthClosed
+                ? `Recorded automatically · ${dayOf(balancesMeta.recorded_on ?? month)}` : monthExisted ? 'Saved' : sources ? 'Suggested' : 'Not recorded'
+              : s === 'spending' ? notBegun ? 'Not started' : flowsDirty ? 'Draft changes' : feedRecorded
+                ? spendingFeed?.recorded_on ? `Recorded automatically · ${dayOf(spendingFeed.recorded_on)}` : 'Recorded automatically'
+                : spendingExisted ? 'Saved' : flowsPrefilled ? 'Suggested' : 'Not recorded'
+              : monthClosed && !balancesDirty && !flowsDirty ? 'Closed' : `${checkedCount} of ${checks.length} confirmed`
+            const attention = s === 'balances' && firstCarried ? 'Carried' : s === 'spending' && (feedUnplaced || feedUnassigned) ? 'Needs review' : null
+            return <button key={s} type="button" className={`wizard-step${s === step ? ' active' : ''}`}
+              aria-label={`${i + 1} ${STEP_LABELS[s]}`} aria-describedby={`step-${s}-status`}
+              aria-current={s === step ? 'step' : undefined} onClick={() => setStep(s)}>
+              <span className="step-index" data-ready={(ready && !attention) || undefined}>
+                {ready && !attention ? <Check size={17} /> : <Icon size={19} />}
+              </span>
+              <span className="month-step-text">
+                <span className="month-step-name"><span className="step-short">{STEP_LABELS[s]}</span>
+                  <span className="step-long">{s === 'balances' ? balancesPartName(month) : s === 'spending' ? 'Spending & take-home' : 'Review & close'}</span>
+                  {attention && !loading && !monthClosed && <small>{attention}</small>}
+                </span>
+                <span id={`step-${s}-status`} className="month-step-detail">{detail}</span>
+              </span>
+            </button>
+          })}
+        </SegmentedGroup>
         {/* What's due, first (2026-09-23 spec §M2): each due part a chip that opens it through the
             wizard's own month switch, amber once overdue; with nothing due, when the next part is. */}
         <WhatsDue time={coverage?.time} onOpen={(part) => goTo(part.month, part.step)} current={{ month, step }} />
-        <FeedBanner error={error} />
-        {reviewConflict && <div className="draft-note"><span>The saved inputs changed during this visit. Reload to compare your draft with the latest saved figures.</span><button className="button" onClick={reloadMonth}>Reload latest and compare draft</button></div>}
+        {step !== 'review' && saveIssue}
         {emptyMonth && (
           // Spec §4: the repair prompt for a month that was saved with no spending — the
           // wizard is where the fix lives, so the banner carries both routes out of it.
@@ -2149,50 +2235,22 @@ function MonthlyUpdateWizard() {
             </button>
           </div>
         )}
-        {lastSave !== null && lastSave.month === month && (
-          // The receipt (2026-09-04 spec §4): one line per part the save sent — and on a Review
-          // save, the part it left alone — so a skip is as visible as a write. It renders above
-          // the step body, on whichever step the save was made.
-          <div className="card" style={{ marginBottom: '1rem' }}>
-            <h2 className="eyebrow" ref={receiptHeading} tabIndex={-1}>
-              {receiptTitle(lastSave, review?.state === 'closed')}
-            </h2>
-            {lastSave.balances !== null && <p>{balancesSentence(lastSave.balances)}</p>}
-            {(lastSave.kind === 'review' || lastSave.kind === 'close') && !lastSave.sentBalances && (
-              <p>{lastSave.balancesRecorded ? 'Balances: unchanged — not sent.' : 'Balances: not recorded — not sent.'}</p>
-            )}
-            {lastSave.spending !== null && <p>{spendingSentence(lastSave.spending)}</p>}
-            {(lastSave.kind === 'review' || lastSave.kind === 'close') && !lastSave.sentSpending && (
-              <p>Spending: unchanged — not sent.</p>
-            )}
-            {/* Whatever is still unsaved once the save has landed — the other part, or typing done
-                while it ran — named with the step that saves it (review M2). */}
-            {reviewSend.balances && <p role="status">{unsavedPartNote('balances', month)}</p>}
-            {reviewSend.spending && <p role="status">{unsavedPartNote('flows', month)}</p>}
-            {lastSave.nextDue !== null && (
-              // The toast's "Next due" as a working link (spec §M2): the toast's one action is Undo.
-              <p>
-                <DuePartLink part={lastSave.nextDue} onOpen={(part) => goTo(part.month, part.step)}>
-                  Next due: {lastSave.nextDue.name} →
-                </DuePartLink>
-              </p>
-            )}
-            <p>
-              <Link to="/net-worth">See net worth</Link> · <Link to="/spending">See spending</Link>
-            </p>
-          </div>
-        )}
+        {step !== 'review' && receiptView}
 
         {seeded !== null && step === 'balances' && (
           <div
             key={seeded.generation}
             aria-busy={loading || undefined}
             inert={loading || undefined}
-            className="card"
+            className={`card month-entries${scanning ? ' is-reviewing' : ''}`}
             data-entry-scope=""
+            onPointerDownCapture={entry.keepGrid}
+            onKeyDownCapture={entry.keepGrid}
+            onChangeCapture={entry.keepGrid}
+            onPasteCapture={entry.keepGrid}
             // A month beyond next month takes no balances yet (spec §M3) — nor a paste of them.
             onPaste={
-              phase === 'beyond'
+              scanning || phase === 'beyond'
                 ? undefined
                 : (e) =>
                     handlePaste(
@@ -2209,17 +2267,17 @@ function MonthlyUpdateWizard() {
             <div className="step-head">
               <h2 className="eyebrow">
                 {balancesPartName(month)}
-                <InfoHint text="Every account&apos;s balance on this 1st, pre-filled from the 1st before; components are tracked inside their parent. Saving them never touches the month&apos;s spending or take-home." />
+                <InfoHint text="Check each account as of the first of the month. A carried balance uses last month’s amount. Enter liabilities as negative numbers. Balances save separately from spending and take-home." />
               </h2>
               {/* Offered only on balances that were saved (a delete of nothing would 404) — and on
                   EVERY such month, a month beyond next month included: its saves stay shut (§M3), but
                   a snapshot mistyped that far ahead must stay deletable, which is where Settings'
                   Data health check sends the user (lane T). */}
-              {monthExisted && partActions('balances')}
+              <div className="month-step-actions">{entryModeButton}{monthExisted && partActions('balances')}</div>
             </div>
             {/* The Recorded-on box's successor (2026-09-23 spec §M4): which day the balances
                 describe and when they were recorded — the server stamps it, never the wizard. */}
-            <p className="balances-asof">
+            <p className="balances-asof" hidden={scanning && !!sources?.recorded_automatically && monthExisted && !monthClosed}>
               {balancesLine(month, balancesMeta)}
               {!monthExisted && prevNetWorth !== null && ` — pre-filled from ${dayOf(addMonths(month, -1))}`}
             </p>
@@ -2245,7 +2303,20 @@ function MonthlyUpdateWizard() {
                 or below moves for them. */}
             {summaryLine !== null && <p className="entry-sources">{summaryLine}</p>}
             {sources !== null && sources.recorded_automatically && monthExisted && !monthClosed && (
-              <p className="part-note">{recordedSentence(balancesMeta.recorded_on ?? month, month)}</p>
+              <p className={scanning ? 'visually-hidden' : 'part-note'}>{recordedSentence(balancesMeta.recorded_on ?? month, month)}</p>
+            )}
+            {scanning && firstCarried && !monthClosed && phase !== 'beyond' && (
+              <div className="review-attention">
+                <History size={19} />
+                <span><strong>Check {firstCarried.name}</strong>
+                  <small>This balance was carried from {dayOf(addMonths(month, -1))}. Check the amount for {dayOf(month)}.</small>
+                </span>
+                <button className="button" onClick={() => {
+                  const key = `bal-${firstCarried.id}`
+                  document.getElementById(key + '-edit')?.scrollIntoView?.({ block: 'center' })
+                  entry.open(key)
+                }}>Check amount</button>
+              </div>
             )}
             {readingCount > 0 && (
               <div className="part-note entry-readings">
@@ -2276,7 +2347,7 @@ function MonthlyUpdateWizard() {
             )}
             {/* The sign rule, above the table it governs (2026-12-08 input pages redesign spec §3.1),
                 hidden with the table when the book has no accounts. */}
-            <p className="drill-hint form-rules" hidden={!loading && accounts.length === 0}>
+            <p className="drill-hint form-rules" hidden={scanning || (!loading && accounts.length === 0)}>
               Liabilities are stored signed — enter card balances as negative numbers.
             </p>
             <table
@@ -2288,26 +2359,25 @@ function MonthlyUpdateWizard() {
               <thead>
                 <tr>
                   <th>Account</th>
+                  {scanning && <th>Source</th>}
                   {/* Dated, not relative (spec §M4): the 1st before and this 1st. */}
                   <th className="num entry-ref">{dayOf(addMonths(month, -1))}</th>
                   <th className="num">{dayOf(month)}</th>
                   <th className="num entry-delta">Δ since {dayOf(addMonths(month, -1))}</th>
                 </tr>
-                <tr className="entry-context-row"><td colSpan={4}>
+                <tr className="entry-context-row"><td colSpan={scanning ? 5 : 4}>
                   <div className="entry-context-content">
                     <span ref={balanceContextRef} className="entry-context-label" aria-hidden="true" />
-                    {/* The form grammar's bar (spec §3.1): its label, then the people as its larger
-                        segmented control. useEntryHeaders presses the person on screen (aria-current,
-                        matched on data-entry-owner) from the frame that writes the context label. No
-                        sliding indicator: the scroll spy paints its current location directly. */}
                     {ownerSections.length > 1 && <nav className="entry-owner-jumps" aria-label="Jump to a person's balances">
                       <span className="form-bar-label">Jump to</span>
-                      <SegmentedGroup variant="toggle" className="form-tabs" animateIndicator={false}>
-                        {ownerSections.map(section => <button key={section.key} type="button" className="button"
+                      <SegmentedGroup variant="toggle" className="form-tabs">
+                        {ownerSections.map(section => <button key={section.key} type="button"
+                          className={activeOwner === section.label ? 'active' : undefined}
+                          aria-current={activeOwner === section.label ? 'location' : undefined}
                           data-entry-owner={section.label ?? undefined}
                           onClick={() => {
                             const heading = document.getElementById(`balance-owner-${section.key}`)
-                            heading?.closest('tr')?.scrollIntoView({ block: 'start' })
+                            heading?.closest('tr')?.scrollIntoView?.({ block: 'start', behavior: window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth' })
                             heading?.focus({ preventScroll: true })
                           }}>{section.label}</button>)}
                       </SegmentedGroup>
@@ -2323,7 +2393,7 @@ function MonthlyUpdateWizard() {
                     <tbody key={section.key} data-entry-owner={section.label ?? undefined}>
                       {section.label !== null && (
                         <tr className="entry-owner-row">
-                          <th colSpan={4} id={`balance-owner-${section.key}`} tabIndex={-1}>
+                          <th colSpan={scanning ? 5 : 4} id={`balance-owner-${section.key}`} tabIndex={-1}>
                             <span className="entry-owner-heading">{section.label}</span>
                           </th>
                         </tr>
@@ -2341,7 +2411,7 @@ function MonthlyUpdateWizard() {
                         return (
                           <Fragment key={group}>
                             <tr className="entry-group-row">
-                              <th colSpan={4}>{GROUP_LABELS[group]}</th>
+                              <th colSpan={scanning ? 5 : 4}>{GROUP_LABELS[group]}</th>
                             </tr>
                             {groupAccounts.map((account) => {
                               const value = balances[account.id] ?? ''
@@ -2357,12 +2427,17 @@ function MonthlyUpdateWizard() {
                               // Spec §12.2: the quiet source mark, while the box holds the proposal's
                               // value — else the row's note. The box's description, never its name.
                               const mark = readOnly ? null : sourceMark(sourceRows.get(account.id), value)
+                              const key = `bal-${account.id}`
+                              const drawer = entry.drawer(key)
+                              const source = sourceRows.get(account.id)
+                              const matches = source && sameCents(value, source.value)
+                              const original = balancesBase?.part.balances[account.id]
                               const markId = `bal-${account.id}-source`
                               return (
                                 <Fragment key={account.id}>
                                   <tr
                                     data-entry-group={GROUP_LABELS[group]}
-                                    className={derived ? 'entry-derived' : undefined}
+                                    className={derived ? 'entry-derived' : undefined} data-review-row={scanning || undefined}
                                   >
                                     <td
                                       className={`entry-account-name${account.is_component ? ' entry-component' : ''}`}
@@ -2380,7 +2455,7 @@ function MonthlyUpdateWizard() {
                                             {derived ? ' derived' : 'inactive'}
                                           </span>
                                         </span>
-                                      ) : (
+                                      ) : scanning ? <span>{account.name}</span> : (
                                         <label htmlFor={`bal-${account.id}`}>
                                           {account.name}
                                           {/* Out of sight (spec §3.1: the guide rule down the indent
@@ -2395,7 +2470,7 @@ function MonthlyUpdateWizard() {
                                           account's. A mark reads short on screen and whole to a
                                           screen reader; a note reads the same to both, alone or
                                           after the mark of a read figure it is about. */}
-                                      {mark !== null && (
+                                      {!scanning && mark !== null && (
                                         <span
                                           id={markId}
                                           className={`entry-source${mark.kind === 'note' ? ' entry-source-note' : ''}`}
@@ -2419,6 +2494,17 @@ function MonthlyUpdateWizard() {
                                         </span>
                                       )}
                                     </td>
+                                    {scanning && <td className="source-cell">
+                                      {derived ? 'Sum of components' : readOnly ? 'Inactive' :
+                                        mark?.kind === 'mark' ? <span title={mark.description}>
+                                          {mark.text}{source?.label ? ` · ${source.label}` : ''}
+                                        </span> : matches && source.source === 'carried'
+                                          ? <span className="carried-value">Carried from {dayOf(addMonths(month, -1))}</span>
+                                          : !matches && source?.value != null && isAmount(source.value)
+                                            ? <span>{formatCurrency(source.value)} at source</span>
+                                            : monthExisted ? 'Saved amount' : 'Manual entry'}
+                                      {source?.note && <small className="carried-value">{source.note}</small>}
+                                    </td>}
                                     <td className="num entry-ref">
                                       {prior === undefined ? '—' : formatCurrency(prior)}
                                     </td>
@@ -2431,6 +2517,9 @@ function MonthlyUpdateWizard() {
                                         <span className="entry-derived-value">
                                           {formatCurrency(committed(value))}
                                         </span>
+                                      ) : scanning ? (
+                                        <ReviewValue value={value} original={original} name={account.name}
+                                          trigger={entry.trigger(key)} disabled={phase === 'beyond' || saving} />
                                       ) : (
                                         <AmountInput
                                           id={`bal-${account.id}`}
@@ -2441,7 +2530,7 @@ function MonthlyUpdateWizard() {
                                                 : ''
                                             }`.trim() || undefined
                                           }
-                                          autoFocus={account.id === firstBalanceId}
+                                          autoFocus={focusFirstField && account.id === firstBalanceId}
                                           // A month beyond next month takes no balances yet
                                           // (2026-09-23 spec §M3) — its banner says when.
                                           disabled={phase === 'beyond'}
@@ -2469,13 +2558,19 @@ function MonthlyUpdateWizard() {
                                       {delta === null ? '—' : formatCurrency(delta)}
                                     </td>
                                   </tr>
+                                  {drawer && !readOnly && <tr className="override-row"><td colSpan={5}>
+                                    <AmountOverride drawer={drawer} title={`Override ${account.name} for ${monthNameOf(month)}`}
+                                      name={account.name} value={value} original={original}
+                                      source={source?.value} sourceName={source?.label ?? (source?.source === 'carried' ? dayOf(addMonths(month, -1)) : 'the source')}
+                                      onApply={v => fillBalances({ [account.id]: v })} />
+                                  </td></tr>}
                                   {cue && (
                                     // The cue's own row (spec §3.1), under its account: one cell across
                                     // the name, reference and amount columns, so its words and Flip
                                     // sign end under the amount box at every width; the Δ cell stays
                                     // empty. No data-entry-group, so the sticky context label skips it.
                                     <tr className="entry-cue-row">
-                                      <td colSpan={3}>
+                                      <td colSpan={scanning ? 4 : 3}>
                                         <span className="entry-liability-cue" role="status">
                                           liabilities are entered negative
                                           <button
@@ -2496,7 +2591,7 @@ function MonthlyUpdateWizard() {
                               )
                             })}
                             <tr className="entry-subtotal-row">
-                              <td>Subtotal</td>
+                              <td colSpan={scanning ? 2 : 1}>Subtotal</td>
                               {/* No prior month at all (the first-ever entry) means there is
                                   no prior subtotal — '—', never a fabricated $0.00 that would
                                   read as "you had nothing" and make every Δ look like pure
@@ -2520,7 +2615,7 @@ function MonthlyUpdateWizard() {
                           this table follows the rows it sums. */}
                       {section.label !== null && (
                         <tr className="entry-owner-subtotal-row">
-                          <td>{section.label} total</td>
+                          <td colSpan={scanning ? 2 : 1}>{section.label} total</td>
                           <td className="num entry-ref">
                             {prevNetWorth === null ? '—' : formatCurrency(ownerTotals.prior)}
                           </td>
@@ -2538,7 +2633,13 @@ function MonthlyUpdateWizard() {
             </table>
             {/* Notes, under the table (spec §3.1): it is not an entry cell — not in the walk, not a
                 paste target — so moving it moves nothing else. */}
-            <div className="meta-row entry-notes">
+            {scanning ? <>
+              <div className="review-notes"><span>{notes || 'Balance notes'}</span>
+                <button className="text-button" disabled={phase === 'beyond' || saving} {...entry.trigger('notes')}>{notes ? 'Edit note' : 'Add a note'}</button>
+              </div>
+              {noteDrawer && <AmountOverride drawer={noteDrawer} notes title={`Notes for ${dayOf(month)}`} name="Notes"
+                value={notes} original={balancesBase?.part.notes} onApply={setNotes} />}
+            </> : <div className="meta-row entry-notes">
               <label>
                 Notes
                 <input
@@ -2550,7 +2651,7 @@ function MonthlyUpdateWizard() {
                   disabled={phase === 'beyond'}
                 />
               </label>
-            </div>
+            </div>}
             {pasteNote && (
               <p className="drill-hint" role="status" aria-live="polite">
                 {pasteNote}
@@ -2559,47 +2660,50 @@ function MonthlyUpdateWizard() {
             {/* Named, not just role="status": the draft banner (and Phase 2's paste note)
                 are status nodes too, so screen readers — and every selector — need this one
                 to say WHAT it is announcing. */}
-            <div className="entry-footer" role="status" aria-label="Live totals">
-              <span>
-                Net worth (live): <strong>{formatCurrency(preview.netWorth)}</strong>
-              </span>
-              {preview.delta !== null && (
-                <span className={preview.delta >= 0 ? 'delta-positive' : 'delta-negative'}>
-                  {/* Glyph + color, never color alone (Global visual rule; StatTile's pattern). */}
-                  <span aria-hidden="true">{preview.delta >= 0 ? '▲ ' : '▼ '}</span>
-                  {/* Named by the day it compares with, like the Δ column (spec §M4). */}
-                  {formatCurrency(preview.delta)} since {dayOf(addMonths(month, -1))}
+            <div className="monthly-actions">
+              <div className="entry-footer" role="status" aria-label="Live totals">
+                <span>
+                  Net worth (live): <strong>{formatCurrency(preview.netWorth)}</strong>
                 </span>
-              )}
-            </div>
-            <div className="wizard-footer">
-              <span />
-              <div className="wizard-footer-actions">
-                {/* Moving on saves nothing — the typed balances stay as a draft — so it is never
-                    gated on them (plan decision 6). */}
-                <button
-                  className="button"
-                  disabled={loading}
-                  onClick={() => {
-                    // Moving on saves nothing, so edited balances are said to wait (review M7).
-                    if (balancesDirty) toast.info(`${balancesPartName(month)} not saved — kept as a draft.`)
-                    nextFromBalances.go()
-                  }}
-                >
-                  {nextFromBalances.label}
-                </button>
-                {/* The step's primary IS its part's save (spec §M1), so Enter-Enter from the last
-                    cell, Ctrl/Cmd+Enter and Ctrl+S all save the balances — and only them. */}
-                <BusyButton
-                  busy={savingAction === 'balances'}
-                  className="button button-primary"
-                  data-entry-primary=""
-                  // Quiet, too, while a new month's first proposal is on its way (review finding 6).
-                  inert={saving || loading || review === null || accounts.length === 0 || !balancesValid || !balancesSavable || proposalPending}
-                  onClick={() => void save('balances')}
-                >
-                  {balancesAction}
-                </BusyButton>
+                {preview.delta !== null && (
+                  <span className={preview.delta >= 0 ? 'delta-positive' : 'delta-negative'}>
+                    {/* Glyph + color, never color alone (Global visual rule; StatTile's pattern). */}
+                    <span aria-hidden="true">{preview.delta >= 0 ? '▲ ' : '▼ '}</span>
+                    {/* Named by the day it compares with, like the Δ column (spec §M4). */}
+                    {formatCurrency(preview.delta)} since {dayOf(addMonths(month, -1))}
+                  </span>
+                )}
+              </div>
+              <div className="wizard-footer">
+                <span />
+                <div className="wizard-footer-actions">
+                  {/* Moving on saves nothing — the typed balances stay as a draft — so it is never
+                      gated on them (plan decision 6). */}
+                  <button
+                    className={scanning && !balancesSavable ? 'button button-primary' : 'button'}
+                    disabled={loading}
+                    onClick={() => {
+                      // Moving on saves nothing, so edited balances are said to wait (review M7).
+                      if (balancesDirty) toast.info(`${balancesPartName(month)} not saved — kept as a draft.`)
+                      nextFromBalances.go()
+                    }}
+                  >
+                    {nextFromBalances.label}
+                  </button>
+                  {/* The step's primary IS its part's save (spec §M1), so Enter-Enter from the last
+                      cell, Ctrl/Cmd+Enter and Ctrl+S all save the balances — and only them. */}
+                  <BusyButton
+                    busy={savingAction === 'balances'}
+                    hidden={scanning && !balancesSavable}
+                    className="button button-primary"
+                    data-entry-primary=""
+                    // Quiet, too, while a new month's first proposal is on its way (review finding 6).
+                    inert={saving || loading || review === null || accounts.length === 0 || !balancesValid || !balancesSavable || proposalPending}
+                    onClick={() => void save('balances')}
+                  >
+                    {balancesAction}
+                  </BusyButton>
+                </div>
               </div>
             </div>
           </div>
@@ -2610,11 +2714,15 @@ function MonthlyUpdateWizard() {
             key={seeded.generation}
             aria-busy={loading || undefined}
             inert={loading || undefined}
-            className="card"
+            className={`card month-entries${scanning ? ' is-reviewing' : ''}`}
             data-entry-scope=""
+            onPointerDownCapture={entry.keepGrid}
+            onKeyDownCapture={entry.keepGrid}
+            onChangeCapture={entry.keepGrid}
+            onPasteCapture={entry.keepGrid}
             // Spending of a month that has not begun takes no paste either (spec review G1).
             onPaste={
-              notBegun
+              scanning || notBegun
                 ? undefined
                 : (e) =>
                     handlePaste(e, categories, (id) => `amt-${id}`, (fills) =>
@@ -2627,7 +2735,11 @@ function MonthlyUpdateWizard() {
                 {flowsPartName(month)}
                 <InfoHint text="The month&apos;s spend per category plus the household&apos;s take-home pay — a blank take-home skips the cashflow row. Saving them never creates or changes the month&apos;s balances." />
               </h2>
-              {spendingExisted && partActions('flows')}
+              <div className="month-step-actions">
+                {scanning && spendingFeed && !showFeedInfo && !transactionFillCount && !feedTypedUnplaced &&
+                  <button type="button" className="button" onClick={e => openTransactions(e.currentTarget, feedOpening)}>Review transactions</button>}
+                {entryModeButton}{spendingExisted && partActions('flows')}
+              </div>
             </div>
             {/* When this month's spending can be entered (2026-09-23 spec §M3): once it has begun,
                 and while it runs what is saved is kept as a partial month. */}
@@ -2652,17 +2764,16 @@ function MonthlyUpdateWizard() {
                 month: the job's own note stands in the banner's place, with the same two ways out
                 (2026-12-17 spending from transactions spec §11.3). */}
             {feedRecorded && spendingFeed !== null && (
-              <p className="part-note part-note-warn" role="status">
+              <p className={scanning ? 'visually-hidden' : 'part-note part-note-warn'} role="status">
                 {recordedSpendingSentence(spendingFeed.recorded_on ?? null)}
               </p>
             )}
             {/* Where the figures came from and what still needs the reader (§11.3) — over the take-home
                 card as well as the table, since they describe both. Additions only: nothing else moves. */}
-            {feedDescribes && spendingFeed !== null
-              && (feedLine !== null || feedUnplaced > 0 || feedUnassigned > 0 || feedRetired.count > 0) && (
+            {showFeedInfo && (
               <div className="entry-feed">
                 <div className="entry-feed-lines">
-                  {feedLine !== null && <p>{feedLine}</p>}
+                  {feedLine !== null && <p>{feedLine}{scanning && feedRecorded && ' Check for missing transactions before confirming.'}</p>}
                   {feedRetired.count > 0 && <p>{retiredSentence(feedRetired.count)}</p>}
                   {feedUnplaced > 0 && <p className="entry-feed-attention">{unplacedSentence(feedUnplaced)}</p>}
                   {feedUnassigned > 0 && <p className="entry-feed-attention">{unassignedSentence(feedUnassigned)}</p>}
@@ -2702,14 +2813,41 @@ function MonthlyUpdateWizard() {
             )}
             {/* Take-home is the step's sub-card (2026-12-08 input pages redesign spec §3.2): the form
                 grammar's accent-tinted card, titled, the month in its pill. Its insides are unchanged. */}
-            <div className="form-subcard entry-take-home-card">
+            {scanning ? <div className="review-pay">
+              <div className="pay-line">
+                <Wallet size={20} aria-hidden="true" />
+                <div>
+                  <h3>Take-home pay</h3>
+                  {spendingFeed && <button type="button" className="entry-source"
+                    aria-label={payMark?.label ?? 'Review take-home deposits'}
+                    onClick={event => openTransactions(event.currentTarget, { takeHome: true })}>
+                    {payMark?.text ?? (spendingFeed.take_home.count ? `View deposits · ${formatCurrency(spendingFeed.take_home.value)}` : 'Review deposits')}
+                  </button>}
+                  {!feedDescribes && feedUnassigned > 0 && <small className="entry-feed-attention">{unassignedSentence(feedUnassigned)}</small>}
+                  {!netPay && !netPayByPerson && <small>No take-home entered</small>}
+                </div>
+                <div className="pay-breakdown">
+                  {netPayByPerson && people.map(p => <span key={p.id}>{p.name} <b>
+                    {isAmount(netPayByPerson[p.id] ?? '') ? formatCurrency(netPayByPerson[p.id]) : 'Check amount'}
+                  </b></span>)}
+                </div>
+                <ReviewValue name="take-home pay" value={netPay} original={flowsBase?.part.netPay}
+                  allowBlank trigger={entry.trigger('pay')} disabled={notBegun || saving} />
+              </div>
+              {payDrawer && <PayOverride drawer={payDrawer} monthName={monthNameOf(month)}
+                people={people} pay={{ netPay, netPayByPerson }} original={flowsBase?.part}
+                fromDeposits={deposits} onApply={next => {
+                  setNetPay(next.netPay)
+                  setNetPayByPerson(next.netPayByPerson)
+                }} />}
+            </div> : <div className="form-subcard entry-take-home-card">
               <div className="form-subcard-head">
                 <h3 className="form-subcard-title">Take-home pay</h3>
                 <span className="form-pill">{monthNameOf(month)}</span>
               </div>
               {people.length > 1 || (people.length > 0 && netPayByPerson !== undefined) ? (
                 <TakeHomeInputs
-                  people={people} amounts={netPayByPerson} total={netPay} disabled={notBegun}
+                  people={people} amounts={netPayByPerson} total={netPay} disabled={notBegun} autoFocus={focusFirstField}
                   onChange={next => {
                     setNetPayByPerson(next)
                     setNetPay(takeHomeStatus(next, people.map(person => person.id)).total)
@@ -2721,7 +2859,7 @@ function MonthlyUpdateWizard() {
                   Household take-home
                   <AmountInput
                     className={netPay.trim() === '' || isAmount(netPay) ? undefined : 'invalid'}
-                    autoFocus
+                    autoFocus={focusFirstField}
                     disabled={notBegun}
                     value={netPay}
                     onValueChange={next => { setNetPay(next); setNetPayByPerson(undefined) }}
@@ -2743,11 +2881,11 @@ function MonthlyUpdateWizard() {
                   </button>
                 </p>
               )}
-            </div>
+            </div>}
             {/* The entry rules, above the table they govern (spec §3.2) — hidden once a finished load
                 leaves no category to type, the same test the Balances rules line hides on when the
                 book has no accounts. */}
-            <p className="drill-hint form-rules" hidden={!loading && categories.length === 0}>
+            <p className="drill-hint form-rules" hidden={scanning || (!loading && categories.length === 0)}>
               Type each category’s spend for {monthNameOf(month)}. A column pasted from a spreadsheet
               fills down from the box it lands in, in this order. A budget is a guide, never a limit.
             </p>
@@ -2757,6 +2895,7 @@ function MonthlyUpdateWizard() {
               <thead>
                 <tr>
                   <th>Category</th>
+                  {scanning && <th>Source</th>}
                   <th className="num entry-ref">Typical (3-mo median)</th>
                   <th className="num entry-budget-col">Budget</th>
                   <th className="num">{monthNameOf(month)}</th>
@@ -2782,12 +2921,17 @@ function MonthlyUpdateWizard() {
                   // §11.2: the quiet count beside the name while the box holds the line's value — a
                   // button that opens the list on this category, outside the label so the box's name
                   // stays the category's.
-                  const mark = spendingFeed === null ? null : categoryMark(feedLines.get(category.id), value, month, category.name)
+                  const line = feedLines.get(category.id)
+                  const mark = spendingFeed === null ? null : categoryMark(line, value, month, category.name)
+                  const key = `amt-${category.id}`
+                  const drawer = entry.drawer(key)
+                  const original = flowsBase?.part.amounts[category.id]
                   return (
-                    <tr key={category.id}>
+                    <Fragment key={category.id}>
+                    <tr data-review-row={scanning || undefined}>
                       <td>
-                        <label htmlFor={`amt-${category.id}`}>{category.name}</label>
-                        {mark !== null && (
+                        {scanning ? category.name : <label htmlFor={key}>{category.name}</label>}
+                        {!scanning && mark !== null && (
                           <button
                             type="button"
                             className="entry-source"
@@ -2798,6 +2942,13 @@ function MonthlyUpdateWizard() {
                           </button>
                         )}
                       </td>
+                      {scanning && <td className="source-cell">
+                        {spendingFeed && line?.count ? <button type="button" className="entry-source"
+                          aria-label={mark?.label ?? `Review transactions for ${category.name}`}
+                          onClick={event => openTransactions(event.currentTarget, { categoryId: category.id })}>
+                          {mark?.text ?? `${line.count} transaction${line.count === 1 ? '' : 's'} · ${formatCurrency(line.value)}`}
+                        </button> : spendingFeed ? 'No transactions' : 'Manual entry'}
+                      </td>}
                       <td className="num entry-ref">
                         {typical === null ? '—' : formatCurrency(typical)}
                       </td>
@@ -2820,8 +2971,9 @@ function MonthlyUpdateWizard() {
                         )}
                       </td>
                       <td className="num entry-cell-col">
-                        <AmountInput
-                          id={`amt-${category.id}`}
+                        {scanning ? <ReviewValue value={value} original={original} name={category.name}
+                          trigger={entry.trigger(key)} disabled={notBegun || saving} /> : <AmountInput
+                          id={key}
                           className={
                             `${isAmount(value) ? '' : 'invalid'}${
                               flashIds.has(`amt-${category.id}`) ? ' pasted-flash' : ''
@@ -2832,7 +2984,7 @@ function MonthlyUpdateWizard() {
                           onValueChange={(typed) =>
                             setAmounts((cur) => ({ ...cur, [category.id]: typed }))
                           }
-                        />
+                        />}
                       </td>
                       {/* TONE INVERSION vs the balances Δ, deliberately: a POSITIVE delta
                           here is overspending against the typical month — the BAD direction
@@ -2851,6 +3003,12 @@ function MonthlyUpdateWizard() {
                           : formatCurrency(deltaCents === 0 ? 0 : deltaCents / 100)}
                       </td>
                     </tr>
+                    {drawer && <tr className="override-row"><td colSpan={6}>
+                      <AmountOverride drawer={drawer} name={category.name} title={`Override ${category.name} for ${monthNameOf(month)}`}
+                        original={original} value={value} source={line?.value} sourceName="transactions"
+                        onApply={next => setAmounts(cur => ({ ...cur, [category.id]: next }))} />
+                    </td></tr>}
+                    </Fragment>
                   )
                 })}
               </tbody>
@@ -2875,60 +3033,63 @@ function MonthlyUpdateWizard() {
                 {pasteNote}
               </p>
             )}
-            <div className="entry-footer" role="status" aria-label="Live totals">
-              <span>
-                Living spending (live): <strong>{formatCurrency(preview.livingSpend)}</strong>
-              </span>
-              <span>
-                {/* Named for what it IS: the footer's other figure is the ALL-kind total, so
-                    an unqualified "Savings rate" beside it reads as one minus the other. */}
-                Savings rate — cash:{' '}
-                {preview.savings === null ? '—' : formatPct(preview.savings, { signed: false })}
-              </span>
-            </div>
-            <div className="wizard-footer">
-              <button className="button" onClick={() => setStep('balances')}>
-                Back
-              </button>
-              <div className="wizard-footer-actions">
-                {partial && !flowsDirty && (
-                  // "Confirm {September} spending is complete" (spec §M1): a month-review PUT with
-                  // NO part that ticks spending — the one save K3 counts as confirmed complete.
-                  // Offered while the part is clean; with edits on screen, saving them after the
-                  // month has ended completes it instead.
-                  <BusyButton
-                  busy={savingAction === 'confirm-spending'}
-                    className="button"
-                    inert={saving || loading || review === null || refreshing}
-                    onClick={() => void save('confirm-spending')}
-                  >
-                    Confirm {monthNameOf(month)} spending is complete
-                  </BusyButton>
-                )}
-                <button className="button" onClick={() => setStep('review')}>
-                  Next: review
+            <div className="monthly-actions">
+              <div className="entry-footer" role="status" aria-label="Live totals">
+                <span>
+                  Living spending (live): <strong>{formatCurrency(preview.livingSpend)}</strong>
+                </span>
+                <span>
+                  {/* Named for what it IS: the footer's other figure is the ALL-kind total, so
+                      an unqualified "Savings rate" beside it reads as one minus the other. */}
+                  Savings rate — cash:{' '}
+                  {preview.savings === null ? '—' : formatPct(preview.savings, { signed: false })}
+                </span>
+              </div>
+              <div className="wizard-footer">
+                <button className="button" onClick={() => setStep('balances')}>
+                  Back
                 </button>
-                {/* The part's save is the primary (spec §M1): Enter-Enter, Ctrl/Cmd+Enter and
-                    Ctrl+S save the month's spending & take-home — never its balances. */}
-                <BusyButton
-                  busy={savingAction === 'spending'}
-                  className="button button-primary"
-                  data-entry-primary=""
-                  // On while the part differs from what is stored, and — for a month with nothing stored —
-                  // while the transactions' seed fills a box, so one press records it (2026-12-17 spending
-                  // from transactions spec §11.1). It never waits for the proposal (review I4).
-                  inert={
-                    saving || loading || review === null || !amountsValid
-                    || !(flowsDirty || (flowsPrefilled && !spendingExisted)) || notBegun
-                  }
-                  onClick={() => void save('spending')}
-                >
-                  Save {monthNameOf(month)} spending
-                </BusyButton>
+                <div className="wizard-footer-actions">
+                  {partial && !flowsDirty && (
+                    // "Confirm {September} spending is complete" (spec §M1): a month-review PUT with
+                    // NO part that ticks spending — the one save K3 counts as confirmed complete.
+                    // Offered while the part is clean; with edits on screen, saving them after the
+                    // month has ended completes it instead.
+                    <BusyButton
+                      busy={savingAction === 'confirm-spending'}
+                      className="button"
+                      inert={saving || loading || review === null || refreshing}
+                      onClick={() => void save('confirm-spending')}
+                    >
+                      Confirm {monthNameOf(month)} spending is complete
+                    </BusyButton>
+                  )}
+                  <button className={scanning && !spendingSavable ? 'button button-primary' : 'button'} onClick={() => setStep('review')}>
+                    Next: review
+                  </button>
+                  {/* The part's save is the primary (spec §M1): Enter-Enter, Ctrl/Cmd+Enter and
+                      Ctrl+S save the month's spending & take-home — never its balances. */}
+                  <BusyButton
+                    busy={savingAction === 'spending'}
+                    hidden={scanning && !spendingSavable}
+                    className="button button-primary"
+                    data-entry-primary=""
+                    // On while the part differs from what is stored, and — for a month with nothing stored —
+                    // while the transactions' seed fills a box, so one press records it (2026-12-17 spending
+                    // from transactions spec §11.1). It never waits for the proposal (review I4).
+                    inert={
+                      saving || loading || review === null || !amountsValid
+                      || !spendingSavable
+                    }
+                    onClick={() => void save('spending')}
+                  >
+                    Save {monthNameOf(month)} spending
+                  </BusyButton>
+                </div>
               </div>
             </div>
             {/* The month's transactions (§11.4): opened by a mark or Review transactions, on what was
-                pressed, and back to it on close. Every change in it saves as it is made; one that wrote
+                  pressed, and back to it on close. Every change in it saves as it is made; one that wrote
                 something has the step read the proposal again. */}
             {(spendingFeed !== null || transactionsOpen !== null) && (
               <TransactionsDialog
@@ -2987,17 +3148,116 @@ function MonthlyUpdateWizard() {
                 hint="(take-home − living − tax) ÷ take-home — the cash rate the Spending page reports for the month."
               />
             </div>
+            <div className="review-columns">
+              <div className="review-overview">
+                <section className="card review-sources">
+                  <h3 className="eyebrow">{monthNameOf(month)} sources</h3>
+                  <div><Landmark size={17} /><div>
+                    <strong>{balancesPartName(month)}</strong>
+                    <p>{summaryLine ?? (monthExisted ? 'Saved balances' : 'No saved balances')}</p>
+                  </div><button className="text-button" onClick={() => setStep('balances')}>See balances</button></div>
+                  <div><ReceiptText size={17} /><div>
+                    <strong>Spending</strong>
+                    <p>{feedLine ?? (spendingExisted ? 'Saved spending' : 'No saved spending')}</p>
+                    {!!feedUnplaced && <p className="carried-value">{unplacedSentence(feedUnplaced)}</p>}
+                  </div><button className="text-button" onClick={() => setStep('spending')}>See spending</button></div>
+                  <div><Wallet size={17} /><div>
+                    <strong>Take-home pay</strong>
+                    <p>{payMark ? payMark.text + ' · ' : ''}{preview.netPay === null ? 'No complete take-home' : formatCurrency(preview.netPay)}</p>
+                    {!!feedUnassigned && <p className="carried-value">{unassignedSentence(feedUnassigned)}</p>}
+                  </div><button className="text-button" onClick={() => setStep('spending')}>See pay</button></div>
+                </section>
+                {pending ? <PendingChanges {...pending} /> : completion && lastSave?.changes && <PendingChanges {...lastSave.changes} completed />}
+              </div>
+              <section ref={reviewPanel} className="card review-final" data-complete={completion ? true : undefined}>
+                <div className="review-form" inert={!!completion} aria-hidden={completion ? true : undefined}>
+                  <div className="review-head">
+                    <h3 className="eyebrow" id="review-confirm-title">
+                      Confirm {monthNameOf(month)} is complete
+                      <InfoHint text="Review the entered figures, then save progress or close a completed month. Your entries stay in this browser until saved." />
+                    </h3>
+                    {review && <p data-status={review.state === 'closed' ? 'reviewed' : 'pending'} className={`month-review-status month-review-status-${review.state}`}>{REVIEW_LABELS[review.state]}{review.closed_at ? ` · Last closed ${formatInstantDate(review.closed_at)}` : ''}</p>}
+                  </div>
+                  <fieldset className="review-confirmations" aria-labelledby="review-confirm-title" disabled={saving}>
+                    <div className="review-check-progress">
+                      <progress value={checkedCount} max={checks.length} aria-label="Review confirmations" />
+                      <span>{checkedCount} of {checks.length} checked</span>
+                    </div>
+                    {(['balances', 'spending', 'take_home'] as const).map(feed => <label key={feed}>
+                      <input type="checkbox" checked={reviewed[feed]} disabled={seedOnly && feed !== 'balances'} onChange={e => setReviewConfirmations(current => ({ ...current, [feed]: e.target.checked ? confirmationInputs[feed] : undefined }))} />
+                      {/* The three confirmations name what they certify (2026-09-23 spec §M5): this 1st's balances, the month's flows. */}
+                      {feed === 'balances' ? `I checked every ${dayOf(month)} account balance.` : feed === 'spending' ? `I checked ${monthNameOf(month)} spending, tax and transfers.` : `I checked ${monthNameOf(month)} household take-home.`}
+                    </label>)}
+                    {needsFinalCheck && <label><input type="checkbox" checked={finalCurrentMonth} onChange={e => setFinalCurrentMonth(e.target.checked)} />These figures are final even though this month is still in progress.</label>}
+                  </fieldset>
+                  {/* A month that has not begun (spec §M3): next month's balances may be recorded early,
+                      nothing further ahead saves at all, and neither can close before its month. */}
+                  {phase === 'next' && (
+                    <p className="drill-hint">
+                      {`${monthNameOf(month)} has not begun — its balances can be recorded early. Close it once the month has arrived and the figures are final.`}
+                    </p>
+                  )}
+                  {phase === 'beyond' && <p className="drill-hint">{beyondBanner(month)}</p>}
+                  {/* Said BEFORE the click, not only in the receipt after it: a Review save sends only
+                      the parts that changed (spec §M1), and a user who expected the other part to be
+                      written deserves to learn otherwise while they can still act on it. */}
+                  <p className="drill-hint" role="status">
+                    {reviewSaveNote(month, { ...reviewSend, balancesExist: monthExisted })}
+                  </p>
+                  {saveIssue}
+                  <div className="wizard-footer">
+                    {/* T4: the only explanation of a disabled primary sits right by it, not 90px above —
+                        on a line of its own over the buttons, and first, so it is read before them
+                        (batch 2 final verification D6: beside them it wrapped against "Save progress"). */}
+                    {closeBlocker !== null ? (
+                      <p id={closeReasonId} className="drill-hint wizard-footer-note" role="status">{closeBlocker}</p>
+                    ) : !canRequestClose ? (
+                      <p id={closeReasonId} className="drill-hint wizard-footer-note">Save progress at any time. To close, complete all confirmations and enter spending and household take-home, including explicit zeros where appropriate.</p>
+                    ) : null}
+                    <button className="button" onClick={() => setStep('spending')}>
+                      Back
+                    </button>
+                    <div className="wizard-footer-actions">
+                      {/* accounts.length === 0 doubles as the "load succeeded" sentinel: after a
+                          failed load both validity flags are vacuously true, and a meta-only PUT
+                          to an existing month would clear its saved note. */}
+                      <BusyButton
+                        busy={savingAction === 'review'}
+                        aria-label="Save progress"
+                        className="button"
+                        inert={
+                          saving || loading || review === null || accounts.length === 0 || !balancesValid || !amountsValid
+                          || phase === 'beyond'
+                        }
+                        onClick={() => void save('review')}
+                      >
+                        Save progress
+                      </BusyButton>
+                      <BusyButton
+                        busy={savingAction === 'close'}
+                        busyLabel={`Closing ${monthNameOf(month)}…`}
+                        aria-label={`Save and close ${monthNameOf(month)}`}
+                        className="button button-primary"
+                        inert={
+                          saving || loading || review === null || accounts.length === 0 || !balancesValid || !amountsValid
+                          || !canRequestClose || closeBlocker !== null
+                        }
+                        aria-describedby={closeBlocker !== null || !canRequestClose ? closeReasonId : undefined}
+                        onClick={() => void save('close')}
+                      >
+                        Save and close {monthNameOf(month)}
+                      </BusyButton>
+                    </div>
+                  </div>
+                </div>
+                {completion && <ReviewFinish completion={completion} monthName={monthNameOf(month)}
+                  undo={id => undoChange(id, `Undone — ${formatMonth(month)} is back to how it was.`, reloadMonth)}
+                  dismiss={() => setLastSave(null)} />}
+              </section>
+            </div>
+            {receiptView}
             <ReviewChanges accounts={accounts} categories={categories} amounts={amounts}
-              pending={
-                (reviewSend.balances || reviewSend.spending) && balancesBase?.month === month && flowsBase?.month === month
-                  ? {
-                      accounts, people, balanceRows: balanceSaveRows, categoryRows: sentCategories,
-                      saved: { ...balancesBase.part, ...flowsBase.part },
-                      current: { balances, amounts, notes, netPay, netPayByPerson, typedParents: sortedIds(typedParents), recordZero },
-                      storedBalances: savedBalances, storedCategories, send: reviewSend,
-                    }
-                  : null
-              }
+              pending={null}
               balanceStory={{
                 title: story.title,
                 columns: [dayOf(month), dayOf(addMonths(month, 1))],
@@ -3010,82 +3270,6 @@ function MonthlyUpdateWizard() {
                     : `No balance changed from ${dayOf(month)} to ${dayOf(addMonths(month, 1))}.`),
               }}
               month={month} matrix={matrix} recordedCategories={recordedCategoryIds} />
-            <section className="card review-final">
-              <div className="review-head">
-                <h3 className="eyebrow" id="review-confirm-title">
-                  Confirm {monthNameOf(month)} is complete
-                  <InfoHint text="Review the entered figures, then save progress or close a completed month. Your entries stay in this browser until saved." />
-                </h3>
-                {review && <p data-status={review.state === 'closed' ? 'reviewed' : 'pending'} className={`month-review-status month-review-status-${review.state}`}>{REVIEW_LABELS[review.state]}{review.closed_at ? ` · Last closed ${formatInstantDate(review.closed_at)}` : ''}</p>}
-              </div>
-              <fieldset className="review-confirmations" aria-labelledby="review-confirm-title" disabled={saving}>
-                <div className="review-check-progress">
-                  <progress value={checkedCount} max={checks.length} aria-label="Review confirmations" />
-                  <span>{checkedCount} of {checks.length} checked</span>
-                </div>
-                {(['balances', 'spending', 'take_home'] as const).map(feed => <label key={feed}>
-                  <input type="checkbox" checked={reviewed[feed]} disabled={seedOnly && feed !== 'balances'} onChange={e => setReviewConfirmations(current => ({ ...current, [feed]: e.target.checked ? confirmationInputs[feed] : undefined }))} />
-                  {/* The three confirmations name what they certify (2026-09-23 spec §M5): this 1st's balances, the month's flows. */}
-                  {feed === 'balances' ? `I checked every ${dayOf(month)} account balance.` : feed === 'spending' ? `I checked ${monthNameOf(month)} spending, tax and transfers.` : `I checked ${monthNameOf(month)} household take-home.`}
-                </label>)}
-                {needsFinalCheck && <label><input type="checkbox" checked={finalCurrentMonth} onChange={e => setFinalCurrentMonth(e.target.checked)} />These figures are final even though this month is still in progress.</label>}
-              </fieldset>
-              {/* A month that has not begun (spec §M3): next month's balances may be recorded early,
-                  nothing further ahead saves at all, and neither can close before its month. */}
-              {phase === 'next' && (
-                <p className="drill-hint">
-                  {`${monthNameOf(month)} has not begun — its balances can be recorded early. Close it once the month has arrived and the figures are final.`}
-                </p>
-              )}
-              {phase === 'beyond' && <p className="drill-hint">{beyondBanner(month)}</p>}
-              {/* Said BEFORE the click, not only in the receipt after it: a Review save sends only
-                  the parts that changed (spec §M1), and a user who expected the other part to be
-                  written deserves to learn otherwise while they can still act on it. */}
-              <p className="drill-hint" role="status">
-                {reviewSaveNote(month, { ...reviewSend, balancesExist: monthExisted })}
-              </p>
-              <div className="wizard-footer">
-                {/* T4: the only explanation of a disabled primary sits right by it, not 90px above —
-                    on a line of its own over the buttons, and first, so it is read before them
-                    (batch 2 final verification D6: beside them it wrapped against "Save progress"). */}
-                {closeBlocker !== null ? (
-                  <p id={closeReasonId} className="drill-hint wizard-footer-note" role="status">{closeBlocker}</p>
-                ) : !canRequestClose ? (
-                  <p id={closeReasonId} className="drill-hint wizard-footer-note">Save progress at any time. To close, complete all confirmations and enter spending and household take-home, including explicit zeros where appropriate.</p>
-                ) : null}
-                <button className="button" onClick={() => setStep('spending')}>
-                  Back
-                </button>
-                <div className="wizard-footer-actions">
-                  {/* accounts.length === 0 doubles as the "load succeeded" sentinel: after a
-                      failed load both validity flags are vacuously true, and a meta-only PUT
-                      to an existing month would clear its saved note. */}
-                  <BusyButton
-                    busy={savingAction === 'review'}
-                    className="button"
-                    inert={
-                      saving || loading || review === null || accounts.length === 0 || !balancesValid || !amountsValid
-                      || phase === 'beyond'
-                    }
-                    onClick={() => void save('review')}
-                  >
-                    Save progress
-                  </BusyButton>
-                  <BusyButton
-                    busy={savingAction === 'close'}
-                    className="button button-primary"
-                    inert={
-                      saving || loading || review === null || accounts.length === 0 || !balancesValid || !amountsValid
-                      || !canRequestClose || closeBlocker !== null
-                    }
-                    aria-describedby={closeBlocker !== null || !canRequestClose ? closeReasonId : undefined}
-                    onClick={() => void save('close')}
-                  >
-                    Save and close {monthNameOf(month)}
-                  </BusyButton>
-                </div>
-              </div>
-            </section>
           </div>
         )}
         {seeded !== null && step === 'review' && <HistoricalReview coverage={coverage} onChanged={() => { setCoverageNonce(n => n + 1) }} />}

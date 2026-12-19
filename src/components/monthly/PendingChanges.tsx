@@ -42,7 +42,7 @@ function amountRow(key: string, label: string, context: string, before: string |
 }
 
 /** The changes this save will write, kept separate from the month's financial movements. */
-export default function PendingChanges({ accounts, people, balanceRows, categoryRows, saved, current, storedBalances, storedCategories, send }: PendingChangesProps) {
+export default function PendingChanges({ accounts, people, balanceRows, categoryRows, saved, current, storedBalances, storedCategories, send, completed }: PendingChangesProps & { completed?: boolean }) {
   const rows: PendingRow[] = []
   const ownerName = (account: AccountOut) => account.person_id === null ? 'Joint'
     : people.find(person => person.id === account.person_id)?.name ?? 'Account balance'
@@ -90,17 +90,18 @@ export default function PendingChanges({ accounts, people, balanceRows, category
       context: 'Confirmation', before: 'Not confirmed', after: 'Confirmed for this month' })
   }
 
-  return <section className="card review-pending" aria-label="Changes since last save">
+  const heading = completed ? 'Saved changes' : 'Changes since last save'
+  return <section className="card review-pending" aria-label={heading}>
     <div className="review-changes-head">
-      <h3 className="eyebrow">Changes since last save</h3>
-      <span className="review-changes-count" role="status">{rows.length === 0 ? 'No entry changes to save' : `${rows.length} ${rows.length === 1 ? 'change' : 'changes'} to save`}</span>
+      <h3 className="eyebrow">{heading}</h3>
+      <span className="review-changes-count" role="status">{completed ? 'Saved' : rows.length === 0 ? 'No entry changes to save' : `${rows.length} ${rows.length === 1 ? 'change' : 'changes'} to save`}</span>
     </div>
     {rows.length > 0 ? <details className="review-pending-details" open>
-      <summary>Will be saved <span className="muted">· {rows.length} {rows.length === 1 ? 'change' : 'changes'}</span></summary>
+      <summary>{completed ? 'Saved' : 'Will be saved'} <span className="muted">· {rows.length} {rows.length === 1 ? 'change' : 'changes'}</span></summary>
       <div className="table-scroll">
-        <table className="data-table" aria-label="Entries that will be saved">
-          <thead><tr><th>Entry</th><th>Last saved</th><th>Will save</th><th>Change</th></tr></thead>
-          <tbody>{rows.map(row => <tr key={row.key}>
+        <table className="data-table" aria-label={completed ? 'Saved entries' : 'Entries that will be saved'}>
+          <thead><tr><th>Entry</th><th>{completed ? 'Previous' : 'Last saved'}</th><th>{completed ? 'Saved' : 'Will save'}</th><th>Change</th></tr></thead>
+          <tbody>{rows.map(row => <tr key={row.key} data-entry-kind={row.key === 'notes' ? 'notes' : undefined}>
             <th scope="row">{row.label}<small>{row.context}</small></th>
             <td>{row.before}</td><td>{row.after}</td>
             <td className="numeric">{row.delta === undefined ? '—' : `${row.delta < 0 ? '−' : '+'}${formatCurrency(Math.abs(row.delta))}`}</td>

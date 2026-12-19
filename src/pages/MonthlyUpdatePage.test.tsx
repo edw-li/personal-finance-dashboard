@@ -2655,8 +2655,9 @@ describe('MonthlyUpdatePage — shell frame (2026-09-03 spec §5–§7)', () => 
     expect(date?.textContent).toBe('September 2026')
     expect(date?.getAttribute('datetime')).toBe('2026-09')
     const steps = screen.getByRole('group', { name: 'Monthly update steps' })
-    expect(steps.closest('.page-frame-subheader')).toBeTruthy()
-    expect(steps.querySelectorAll('.step-connector')).toHaveLength(2)
+    expect(steps.classList.contains('monthly-steps')).toBe(true)
+    expect(steps.querySelectorAll('button')).toHaveLength(3)
+    expect(steps.querySelector('[aria-current="step"]')?.getAttribute('aria-label')).toBe('1 Balances')
     expect(document.querySelector('.page-frame-scope .ribbon')).toBeTruthy()
     expect(document.querySelector('.page-header')).toBeNull()
   })
@@ -3030,7 +3031,7 @@ it('lays the Review step out as four tiles with the cash split and the close gat
   fireEvent.change(screen.getByLabelText('Household take-home'), { target: { value: '1000.00' } })
   fireEvent.click(screen.getByRole('button', { name: /next: review/i }))
   await screen.findByRole('heading', { name: /^Review & save/ })
-  const tile = (label: string) => screen.getByText(label).closest('.stat-tile') as HTMLElement
+  const tile = (label: string) => screen.getByText(label, { selector: '.stat-tile *' }).closest('.stat-tile') as HTMLElement
   // The first tile tells the month's story (2026-09-23 spec §M5): its 1st's balances, and the
   // change to the next 1st — which needs Sep 1 balances this fixture does not have.
   expect(tile('Aug 1 balances').querySelector('.stat-value')?.textContent).toBe('$1,500.00')
@@ -3933,7 +3934,7 @@ describe("the month's story (2026-09-23 spec §M5)", () => {
     septemberStory('provisional')
     renderPage('/update?month=2026-09-01&step=review')
     expect(await screen.findByText("September's change: ▲ $126,583 (Sep 1 → Sep 22 · provisional)")).toBeTruthy()
-    const tile = screen.getByText('Sep 1 balances').closest('.stat-tile') as HTMLElement
+    const tile = screen.getByText('Sep 1 balances', { selector: '.stat-tile *' }).closest('.stat-tile') as HTMLElement
     expect(tile.querySelector('.stat-value')?.textContent).toBe('$1,500.00')
     expect(screen.getByRole('heading', { name: 'Largest balance changes · Sep 1 → Oct 1' })).toBeTruthy()
     // The saved Sep 1 → Oct 1 move, not the typed figures.
@@ -4104,7 +4105,9 @@ describe('close gates (2026-09-23 spec §M1, §M5)', () => {
     expect(document.activeElement).toBe(close)
     fireEvent.click(progress)
     expect(monthReviewApi.saveMonthReview).toHaveBeenCalledTimes(1)
+    expect(screen.queryByRole('heading', { name: 'August closed' })).toBeNull()
     await act(async () => { pending.resolve(savedMonthResult('2026-08-01')) })
+    expect(screen.queryByRole('heading', { name: 'August closed' })).toBeNull()
     expect(close.getAttribute('aria-busy')).not.toBe('true')
     expect(document.activeElement).not.toBe(document.body)
   })
@@ -4128,5 +4131,10 @@ describe('close gates (2026-09-23 spec §M1, §M5)', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Save and close August' }))
     await waitFor(() => expect(monthReviewApi.saveMonthReview).toHaveBeenCalledTimes(1))
     expect(sentBody()).toMatchObject({ close: true, balances: { balances: [{ account_id: 1, balance: '1600.00' }] } })
+    const receipt = await screen.findByRole('heading', { name: 'August closed' })
+    expect(document.activeElement).toBe(receipt)
+    expect(screen.getByRole('table', { name: 'Saved entries' }).textContent).toContain('$1,600.00')
+    fireEvent.click(screen.getByRole('button', { name: 'Back to review' }))
+    expect(screen.queryByRole('heading', { name: 'August closed' })).toBeNull()
   })
 })

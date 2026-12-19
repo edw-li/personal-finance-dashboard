@@ -139,7 +139,12 @@ function renderPage() {
   )
 }
 
-const box = (name: string) => screen.getByLabelText(name) as HTMLInputElement
+// These cases exercise grid entry, including its marks, shortcuts and focus restoration.
+const box = (name: string) => {
+  const editAll = screen.queryByText('Edit all')
+  if (editAll) fireEvent.click(editAll)
+  return screen.getByLabelText(name) as HTMLInputElement
+}
 const amount = (name: string) => canonicalAmount(box(name).value)
 const GROCERIES_MARK = 'September Groceries: 31 transactions, show them'
 

@@ -1,0 +1,64 @@
+.stat-header .stat-badge:has(.pay-toggle) { background: none; padding: 0; max-width: none; }
+.stat-header .stat-badge .pay-toggle { white-space: nowrap; }
+.pay-toggle, .pay-details .text-button {
+  background: none;
+  border: 0;
+  padding: 0;
+  font: 550 .8rem var(--font-ui);
+  color: var(--link-ink);
+  cursor: pointer;
+  text-align: start;
+}
+.pay-toggle:hover, .pay-details .text-button { text-decoration: underline; text-underline-offset: .23em; }
+.pay-toggle::after { display: inline-block; content: ''; width: .38rem; height: .38rem; margin: 0 .16rem .2rem .55rem; border: solid currentColor; border-width: 0 1.5px 1.5px 0; transform: rotate(45deg); transition: transform var(--t-glide); }
+.pay-toggle[aria-expanded=true]::after { transform: translateY(.15rem) rotate(225deg); }
+.pay-details { margin-bottom: var(--section-gap); font-size: .87rem; line-height: 1.45; }
+.pay-details-head, .pay-list-heading, .pay-detail-links, .pay-draft {
+  display: flex;
+  gap: .75rem;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.pay-details-head .eyebrow { margin: 0; }
+.pay-details-head .button { margin-left: auto; }
+.pay-details .drill-hint { margin: .35rem 0 .8rem; }
+.pay-details .carried-value { color: var(--warn); }
+.pay-totals {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(12rem, 100%), 1fr));
+  gap: .85rem;
+  padding: 1rem;
+  background: var(--surface-2);
+  border-radius: .55rem;
+  border: 1px solid var(--border);
+  color: var(--ink-secondary);
+}
+.pay-totals strong { display: block; font: 600 1.1rem var(--font-amount); margin-top: .3rem; color: var(--text); }
+.pay-totals > :last-child strong { color: var(--link-ink); }
+.pay-details .text-button { padding: .3rem 0; text-decoration-style: dotted; }
+.pay-list-heading, .pay-detail-links { margin-top: 1rem; justify-content: space-between; }
+.pay-draft { background: var(--accent-wash); border-radius: .5rem; padding: .85rem; margin-top: .9rem; }
+.pay-draft > span { flex: 1 1 15rem; }
+.pay-list { list-style: none; padding: 0; margin: .4rem 0; }
+.pay-list li {
+  display: grid;
+  align-items: center;
+  grid-template-columns: minmax(4.25rem, .75fr) minmax(0, 3fr) minmax(0, 1.5fr) minmax(0, 1.3fr);
+  gap: .5rem;
+  padding: .6rem;
+  border-bottom: 1px solid var(--rule);
+  overflow-wrap: anywhere;
+}
+.pay-list small { display: block; font-size: .8rem; color: var(--muted); }
+.pay-list b { font: 600 .9rem var(--font-amount); text-align: right; }
+@container page (max-width: 600px) {
+  .pay-toggle { font-size: .75rem; }
+  .pay-toggle::after { display: none; }
+  .pay-details-head .button { margin-left: 0; }
+  .pay-totals { padding: .75rem; }
+  .pay-totals > div { display: flex; align-items: baseline; justify-content: space-between; gap: .3rem; flex-wrap: wrap; }
+  .pay-list li { grid-template-columns: minmax(0, 1fr) auto; font-size: .82rem; padding: .7rem 0; }
+  .pay-list li > div { grid-column: 1; grid-row: 1; }
+  .pay-list li b { grid-column: 2; grid-row: 1; }
+  .pay-list li > span { text-align: right; }
+}

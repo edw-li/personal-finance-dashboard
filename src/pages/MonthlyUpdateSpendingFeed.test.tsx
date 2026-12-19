@@ -187,7 +187,12 @@ function deferred<T>() {
   return { promise, resolve, reject }
 }
 
-const box = (name: string) => screen.getByLabelText(name) as HTMLInputElement
+// These cases exercise grid entry, including its marks, shortcuts and focus restoration.
+const box = (name: string) => {
+  const editAll = screen.queryByText('Edit all')
+  if (editAll) fireEvent.click(editAll)
+  return screen.getByLabelText(name) as HTMLInputElement
+}
 // The focused box shows what was typed, the others their $-formatted echo: compare the figure.
 const amount = (name: string) => canonicalAmount(box(name).value)
 const card = () => box('Groceries').closest('.card') as HTMLElement
@@ -203,9 +208,30 @@ const returnOf = (props: TransactionsDialogProps) => {
 }
 const settle = () => act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)) })
 
+it('shows a pay breakdown and keeps a manual category linked to its transactions', async () => {
+  vi.mocked(householdApi.fetchHousehold).mockResolvedValue({ people: [ALEX, SAM], marriage_date: null })
+  renderPage()
+  const groceriesEdit = await screen.findByRole('button', { name: 'Edit Groceries for this month' })
+  fireEvent.click(groceriesEdit)
+  fireEvent.change(screen.getByRole('textbox', { name: 'Groceries' }), { target: { value: '900.00' } })
+  fireEvent.click(screen.getByRole('button', { name: 'Apply to draft' }))
+  expect(screen.getByRole('button', { name: 'Review transactions for Groceries' })).toBeTruthy()
+  fireEvent.click(screen.getByRole('button', { name: 'Edit take-home pay for this month' }))
+  const alex = screen.getByLabelText('Alex take-home')
+  fireEvent.change(alex, { target: { value: '' } })
+  const apply = () => screen.getByRole('button', { name: 'Apply to draft' }) as HTMLButtonElement
+  expect(apply().disabled).toBe(true)
+  fireEvent.change(alex, { target: { value: '5400.00' } })
+  fireEvent.click(apply())
+  expect(JSON.parse(sessionStorage.getItem(DRAFT)!)).toMatchObject({
+    netPayByPerson: { 1: '5400.00', 2: '3200.00' }, netPay: '8600.00', amounts: { 4: '900.00' },
+  })
+  expect(monthReviewApi.saveMonthReview).not.toHaveBeenCalled()
+})
+
 /** The spending card as it settles: no busy flag, every pending answer in. */
 async function settledCard(): Promise<string> {
-  await screen.findByLabelText('Groceries')
+  await waitFor(() => box('Groceries'))
   await waitFor(() => expect(card().getAttribute('aria-busy')).toBeNull())
   await settle()
   return card().innerHTML
@@ -280,7 +306,7 @@ describe('a proposal that adds nothing (spec §3.12, §11.5)', () => {
     await settle()
     expect(getSpendingProposal).not.toHaveBeenCalled()
     categories.resolve([groceries, dining, rent])
-    expect((await screen.findByLabelText('Groceries'), amount('Groceries'))).toBe('0.00')
+    expect((await waitFor(() => box('Groceries')), amount('Groceries'))).toBe('0.00')
     await settle()
     expect(getSpendingProposal).toHaveBeenCalledTimes(1)
     expect(getSpendingProposal).toHaveBeenCalledWith(MONTH)
@@ -659,6 +685,7 @@ describe('a month the job recorded (spec §11.1, second case; §11.3)', () => {
     renderPage()
     expect(await screen.findByText(RECORDED)).toBeTruthy()
     expect(screen.queryByText(PARTIAL)).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Edit all' }))
     expect(screen.getByText(RECORDED).className).toBe('part-note part-note-warn')
     expect(screen.getByText('From 143 transactions on 6 accounts.')).toBeTruthy()
     expect(screen.getByRole('button', { name: 'Confirm September spending is complete' })).toBeTruthy()
@@ -1026,13 +1053,13 @@ describe('doors to the list on a month with the reader’s own figures (M10)', (
     expect(dialog.props.at(-1)!.initial).toEqual({ state: 'unplaced' })
   })
 
-  it('shows nothing when nothing differs and nothing needs a category, as today', async () => {
+  it('keeps transactions reachable without a warning when the figures match', async () => {
     vi.mocked(getSpendingProposal).mockResolvedValue(proposal({
       lines: [line(4, '612.40', 31, '612.40'), line(5, '88.10', 3, '88.10')],
     }))
     renderPage()
     await screen.findByRole('button', { name: 'September Groceries: 31 transactions, show them' })
-    expect(screen.queryByRole('button', { name: 'Review transactions' })).toBeNull()
+    expect(screen.getByRole('button', { name: 'Review transactions' })).toBeTruthy()
     expect(card().querySelector('.entry-readings, .entry-feed')).toBeNull()
   })
 

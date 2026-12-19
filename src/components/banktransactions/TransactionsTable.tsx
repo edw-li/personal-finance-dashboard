@@ -21,6 +21,7 @@ import Segmented from '../shell/Segmented'
 import TableScroll from '../TableScroll'
 import HandTransactionDialog from './HandTransactionDialog'
 import {
+  AUTOMATIC,
   accountWords,
   amountWords,
   decodeWhere,
@@ -69,6 +70,7 @@ export interface TransactionsTableProps {
 
 /** What shows under a row: the rule offer after a placement, or the row's last message. */
 interface RowNote {
+  undo?: { before: string; after: string; decided: boolean }
   offer?: { where: Where; offer: RuleOffer }
   message?: { text: string; tone: 'error' | 'info' }
 }
@@ -296,7 +298,7 @@ export default function TransactionsTable({
     return here
   }
 
-  const send = (row: BankTransaction, value: string) => {
+  const send = (row: BankTransaction, value: string, undoing = false) => {
     inFlight.current.add(row.id)
     const where = decodeWhere(value)
     const sentUnder = live.current.query
@@ -314,7 +316,16 @@ export default function TransactionsTable({
         settle(row.id)
         // The offer stands for a placement the reader made, never for a choice cleared, and only in the
         // list it was made in.
-        note(row.id, here && transaction.rule_offer !== null && where.target !== null ? { offer: { where, offer: transaction.rule_offer } } : null)
+        // Removing our decision re-applies the current rules. Repeating the old category
+        // for an automatic row would accidentally pin that decision to the transaction.
+        const before = row.decided || row.source === 'hand' ? encodeWhere(row.placement, true) : AUTOMATIC
+        const after = encodeWhere(transaction.placement, true)
+        const undo = before && !undoing && (row.decided !== transaction.decided || before !== after)
+          ? { before, after, decided: transaction.decided } : undefined
+        note(row.id, !here ? null : undoing ? { message: { text: 'Change undone.', tone: 'info' } } : {
+          undo,
+          offer: transaction.rule_offer !== null && where.target !== null ? { where, offer: transaction.rule_offer } : undefined,
+        })
         refresh()
       })
       .catch((err: unknown) => {
@@ -399,6 +410,7 @@ export default function TransactionsTable({
   }
 
   const onSaved = (saved: BankTransaction) => {
+    note(saved.id, null)
     // Kept in view only in its own month: one that lands after the list moved to another is not carried over.
     if (saved.spent_on.slice(0, 7) === (live.current.query.month ?? '').slice(0, 7)) kept.current.set(saved.id, saved)
     changed()
@@ -470,6 +482,7 @@ export default function TransactionsTable({
             <p className="txn-empty">{emptyWords(month, filtered)}</p>
           ) : (
             <>
+              <p className="txn-guide">Choose where a transaction goes to save a one-time correction. Choose “Always” to create a rule when offered.</p>
               <TableScroll label="Transactions" className="txn-scroll">
                 <table className="data-table txn-table">
                   <thead>
@@ -494,6 +507,8 @@ export default function TransactionsTable({
                       const rowName = `${name}, ${day}`
                       const placeable = row.placement.how !== 'account' && row.placement.how !== 'currency'
                       const rowNote = notes[row.id]
+                      const undo = rowNote?.undo
+                      const previous = undo && undo.after === encodeWhere(row.placement, true) && undo.decided === row.decided ? undo : null
                       const needs = row.placement.target === null && shown[row.id] === undefined
                       return (
                         <Fragment key={row.id}>
@@ -522,6 +537,8 @@ export default function TransactionsTable({
                                 </select>
                               )}
                               <span className={how.attention ? 'txn-how txn-how-attention' : 'txn-how'}>{how.text}</span>
+                              {row.placement.how === 'account' && <a className="txn-exclusion" href="/connections#spending">Review account in Connections</a>}
+                              {row.placement.how === 'currency' && <span className="txn-exclusion">Only USD purchases can be categorized.</span>}
                             </td>
                             <td className="num txn-amount">
                               {amount.sign}
@@ -560,9 +577,19 @@ export default function TransactionsTable({
                               </td>
                             )}
                           </tr>
-                          {rowNote !== undefined && (
+                          {rowNote !== undefined && (rowNote.message || rowNote.offer || previous) && (
                             <tr className="txn-note-row">
                               <td colSpan={columns}>
+                                {previous && placeable && <span className="txn-correction" role="status">
+                                  {row.decided ? 'Saved for this transaction.' : 'Automatic placement restored.'}
+                                  <button type="button" className="button" aria-label={`Undo change to ${rowName}`}
+                                    disabled={alwaysBusy === row.id} onClick={e => {
+                                      if (inFlight.current.has(row.id)) return
+                                      e.currentTarget.closest('tr')?.previousElementSibling?.querySelector('select')?.focus({ preventScroll: true })
+                                      note(row.id, null)
+                                      send(row, previous.before, true)
+                                    }}>Undo</button>
+                                </span>}
                                 {rowNote.offer !== undefined && (
                                   <span className="txn-offer" role="status">
                                     <span id={`${offerId}-offer-${row.id}`}>

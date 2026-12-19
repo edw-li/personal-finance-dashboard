@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
+import PayDetails from '../components/spending/PayDetails'
 import CategoryHistory from '../components/spending/CategoryHistory'
 import { isPartialMonth } from '../charts/partial'
 import { PencilLine } from 'lucide-react'
@@ -432,6 +433,7 @@ export default function SpendingPage() {
   const restingIndex = matrix ? (matrix.default_month !== undefined ? matrix.months.indexOf(matrix.default_month ?? '') : matrix.months.length - 1) : -1
   const focusIndex = matrix ? (activeDetail ? detailIndex : restingIndex) : -1
   const focusMonth = matrix?.months[focusIndex]
+  const [payOpen, setPayOpen] = useState(false)
   const evidence = useSpendingEvidence(focusMonth, matrix)
   const movers = useMemo(
     () => (matrix ? monthMovers(matrix, focusIndex, MOVERS_TOP) : []),
@@ -757,11 +759,16 @@ export default function SpendingPage() {
               delta={netPayLine?.text}
               tone={netPayLine?.tone}
               trend={matrix ? flowTrend(matrix.months, matrix.net_pay, focusIndex) : undefined}
-              hint="Take-home pay entered for the viewed month."
+              hint="Net pay recorded for this month. Check connected deposits or correct this month’s pay in Pay details."
+              badge={<button type="button" className="pay-toggle" aria-expanded={payOpen}
+                onClick={() => setPayOpen(open => !open)}>{payOpen ? 'Hide details' : 'Pay details'}</button>}
               evidence={evidence.metric('net_pay')}
             />
           </div>
         )}
+
+        {payOpen && kpis && views.section === 'overview' && <PayDetails key={kpis.month} month={kpis.month}
+          categories={matrix?.categories ?? []} onSaved={load} />}
 
         <div className="card-grid">
           <ChartCard

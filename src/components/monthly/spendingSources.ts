@@ -79,6 +79,17 @@ export function takeHomeSeed(
   }
 }
 
+export function depositSuggestion(proposal: SpendingProposal | null, personIds: readonly number[]) {
+  if (proposal === null || (proposal.take_home.unassigned_count && personIds.length > 1)) return null
+  const seed = takeHomeSeed(proposal, personIds)
+  if (seed === null || !isAmount(seed.netPay)) return null
+  if (seed.netPayByPerson) {
+    const status = takeHomeStatus(seed.netPayByPerson, personIds)
+    if (!status.valid || status.missing.length || !sameCents(status.total, seed.netPay)) return null
+  }
+  return seed
+}
+
 /** What the boxes show in the first two cases of §11.1: each line's value, 0.00 for every other
  *  category on screen (a category the job wrote that has no line any more included), and the
  *  take-home by the rule above — else the take-home `stored` holds. */
