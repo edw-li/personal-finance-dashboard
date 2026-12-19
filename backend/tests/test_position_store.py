@@ -651,6 +651,37 @@ async def test_a_holding_no_longer_listed_goes_only_on_a_later_whole_answer(db):
     )
 
 
+async def test_the_same_reading_applied_again_on_a_later_day_does_not_remove_a_holding(db):
+    # A setting changed (or a link saved) the day after the reading that first missed a holding,
+    # before that day's read: the same reading applied again is still one reading (§5.7).
+    link, row = await linked(
+        db, [held("ACMT", "12", "25.00", "20"), held("ACMX", "2", "50.00", "40")]
+    )
+    await apply(db, link)
+    only = [held("ACMT", "12", "25.00", "20")]
+    day2 = TODAY + timedelta(days=1)
+    await read(db, row, only, day=day2)
+    await apply(db, link, today=day2)
+    assert (await positions_of(db, link))[("all", "ACMX")].missing_since == day2
+
+    day3 = TODAY + timedelta(days=2)
+    assert await apply(db, link, today=day3) == 0
+    assert set(await rows_in(db, TAXABLE)) == {"ACMT", "ACMX"}
+    assert (await positions_of(db, link))[("all", "ACMX")].missing_since == day2
+
+    # The reading of a later day that still misses it removes it.
+    await read(db, row, only, day=day3)
+    assert await apply(db, link, today=day3) == 1
+    assert set(await rows_in(db, TAXABLE)) == {"ACMT"}
+    assert (await lines_of(db, link))[-1] == (
+        "removed",
+        TAXABLE,
+        "ACMX",
+        "No longer held",
+        "Example Brokerage no longer lists it",
+    )
+
+
 async def test_a_holding_listed_with_no_units_goes_at_once(db):
     link, row = await linked(
         db, [held("ACMT", "12", "25.00", "20"), held("ACMX", "2", "50.00", "40")]

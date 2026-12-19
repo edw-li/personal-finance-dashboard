@@ -661,6 +661,29 @@ def test_a_holding_missing_twice_on_the_same_day_is_kept():
     assert (result.remove, result.missing_since) == (False, TODAY)
 
 
+def test_a_holding_missing_is_marked_on_the_readings_day_not_the_day_it_is_applied():
+    (result,) = work_out([], [remembered()], context(whole=True, read_on=date(2026, 12, 16)))
+    assert (result.remove, result.missing_since) == (False, date(2026, 12, 16))
+
+
+def test_the_same_reading_applied_again_on_a_later_day_does_not_remove_a_missing_holding():
+    # Marked missing by the reading of Dec 17; that same reading applied again on Dec 18 (a
+    # setting changed before the day's read) is still one reading, not two.
+    before = remembered(missing_since=date(2026, 12, 17))
+    (result,) = work_out([], [before], context(whole=True, read_on=date(2026, 12, 17)))
+    assert (result.remove, result.missing_since, result.held_over) == (
+        False,
+        date(2026, 12, 17),
+        MISSING,
+    )
+
+
+def test_a_reading_of_a_later_day_that_still_misses_a_holding_removes_it():
+    before = remembered(missing_since=date(2026, 12, 17))
+    (result,) = work_out([], [before], context(whole=True, read_on=TODAY))
+    assert (result.remove, result.present) == (True, False)
+
+
 @pytest.mark.parametrize("since", [None, date(2026, 12, 1)])
 def test_a_holding_missing_from_an_answer_that_is_not_whole_is_never_removed(since):
     (result,) = work_out([], [remembered(missing_since=since)], context(whole=False))

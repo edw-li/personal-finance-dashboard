@@ -136,7 +136,7 @@ used. Foreign keys among the connection-side tables are real.
 | `quote` | numeric(14,4), null | the stand-in price used, when shown as another ticker |
 | `cost_source` | varchar(12), not null | `reported`, `lots`, `carried` or `none` |
 | `needs_choice` | bool, not null, default false | no usable ticker (§5.2) |
-| `missing_since` | date, null | first product day the brokerage no longer listed it |
+| `missing_since` | date, null | the day of the first whole reading that no longer listed it |
 | `updated_at` | timestamptz, not null | |
 
 Unique `(link_id, part, symbol)` (`uq_portfolio_link_positions_link_id`).
@@ -197,7 +197,9 @@ answers what each Portfolio row should hold. Everything else (§6–§8) calls i
   `rest_account`), `employer` (the ESPP ticker or None), `award_cost`; `lots` (unsold ESPP lots as of
   `today`: units and purchase price each); `deposits` (§4.4, or None when not read); `quotes` (latest price
   by ticker); `closes` (the employer's daily closes by date); `known` (for each ticker that has a security:
-  whether it is manual-priced); `whole` (§5.7).
+  whether it is manual-priced); `whole` (§5.7); `read_on`, the day of the reading being worked out (§5.7;
+  `today` when not given). `today` is the day the rules run: what lots are held and when a figure of the
+  reader's lapses (§5.6) go by it; whether a holding no longer listed goes by `read_on`.
 
 ### 5.2 Which holdings become positions, and under which ticker
 
@@ -291,8 +293,10 @@ when both hold:
 
 - the answer is **whole**: every listed holding has a count and a price, and
   `|Σ units × price + cash − balance| ≤ max($5, 10% of |balance|)` (cash taken as zero when it was not read);
-- it was already missing on an **earlier product day** (`missing_since < today`). The first whole read that
-  misses it only sets `missing_since`.
+- it was already missing from a **reading of an earlier day** (`missing_since < read_on`). The first whole
+  reading that misses it only sets `missing_since` to that reading's day. Two separate readings of two days
+  are needed: the same reading applied again on a later day (a setting changed, a link saved or re-reviewed
+  before that day's read) is still one reading and removes nothing.
 
 Until then the row stays as it was and the page says since when it is missing; the reader can remove it at
 once (§8.3). A holding that is listed again clears `missing_since`.

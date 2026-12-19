@@ -277,6 +277,7 @@ async def read_context(
         closes=closes,
         manual={ticker: sec.is_manual_priced for ticker, sec in securities.items()},
         whole=is_whole(holdings, reading.cash, reading.balance),
+        read_on=reading.reading_date,
     )
 
 

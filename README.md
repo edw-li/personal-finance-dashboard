@@ -334,8 +334,8 @@ tax what-if read it like any other row, and the Transactions tab does not list i
 
 A fund with no public quote (a plan fund) is shown as a public ticker it tracks, a stand-in, with as many
 shares as keep the brokerage's value; the account's cash position is left off. A holding the brokerage
-stops listing is removed only once a whole read on a later day still leaves it out (the reader can remove
-it at once).
+stops listing is removed only once a whole reading of a later day still leaves it out (the same reading
+applied again, after a setting changes, does not count twice; the reader can remove it at once).
 
 **What it never touches.** A read changes only the rows its link owns, in the accounts it keeps. Typed
 rows are changed once, when the preview is confirmed: the typed rows of the tickers the link will write,

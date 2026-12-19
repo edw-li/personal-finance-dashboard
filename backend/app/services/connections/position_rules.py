@@ -20,7 +20,7 @@ The rules, in short:
 - A figure of the reader's stands until the first read on or after the 1st of the next month,
   unless kept.
 - A holding is never removed on a doubtful answer: one the brokerage stops listing goes only when
-  a whole answer misses it on two product days.
+  whole answers of two different days' readings miss it.
 """
 
 import re
@@ -130,6 +130,14 @@ class Context:
     # it has no security.
     manual: Mapping[str, bool] = field(default_factory=dict)
     whole: bool = False  # the answer adds up (is_whole)
+    # The day of the reading being worked out; `today` when not given. A holding no longer
+    # listed is removed only by a reading of a later day than the one that first missed it
+    # (§5.7): the same reading applied again on a later day is still one reading.
+    read_on: date | None = None
+
+    @property
+    def reading_day(self) -> date:
+        return self.read_on if self.read_on is not None else self.today
 
 
 @dataclass(frozen=True)
@@ -160,7 +168,7 @@ class Outcome:
     What happens to it:
       present — the reading lists its symbol (with any count, zero included).
       remove — its row and its remembered state go now (zero units, a part the link no longer
-        divides by, a holding now the cash position, or missing on a second product day).
+        divides by, a holding now the cash position, or missing from a reading of a later day).
       cash — the account's cash position: never a row, listed as left out.
       held_over — UNREAD, UNVALUED or MISSING when the row and state stay exactly as they were;
         the figures below are then the remembered ones.
@@ -540,8 +548,8 @@ def work_out(
     when remembered, and says nothing when not. A remembered part the reading lists the symbol
     of but no longer makes (the link stopped or started dividing it, or it became the cash
     position) is removed at once. A remembered position whose symbol is not listed at all goes
-    only by §5.7: marked missing at the first whole answer that misses it, removed at a whole
-    answer on a later product day."""
+    only by §5.7: marked missing (on the reading's day) at the first whole answer that misses
+    it, removed at a whole answer of a reading of a later day."""
     by_key = {(mem.part, mem.symbol): mem for mem in remembered}
     listed = {held.symbol for held in holdings}
     made: set[tuple[str, str]] = set()
@@ -602,10 +610,10 @@ def work_out(
         base = _base(mem.part, mem.symbol, account, mem, context, present=False)
         if not context.whole:
             outcomes.append(replace(base, held_over=MISSING))
-        elif mem.missing_since is not None and mem.missing_since < context.today:
+        elif mem.missing_since is not None and mem.missing_since < context.reading_day:
             outcomes.append(replace(base, remove=True))
         else:
-            since = mem.missing_since or context.today
+            since = mem.missing_since or context.reading_day
             outcomes.append(replace(base, held_over=MISSING, missing_since=since))
     return outcomes
 
