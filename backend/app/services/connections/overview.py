@@ -16,12 +16,15 @@ proposal's own test (store.py): not removed, and for Plaid only this server's en
 since a sandbox login's figures never reach real books (§3.7).
 
 Each brokerage account also carries `shares`: what a split by ESPP shares makes of it as it
-was last read (share_counts.py), for the dialog that sets one up.
+was last read (share_counts.py), for the dialog that sets one up; and what the Portfolio column
+needs (2026-12-18 portfolio positions spec §7.5): whether it can keep Portfolio accounts up to
+date, how many holdings its newest reading lists, and its link.
 
 prune_dangling runs first and is committed, so no reference to a deleted account is shown.
 """
 
 from collections import defaultdict
+from dataclasses import dataclass
 from datetime import UTC, datetime
 
 from pydantic import ValidationError
@@ -30,11 +33,15 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import settings
 from app.models import (
+    INVERTED_KINDS,
     Account,
     AccountRule,
+    BalanceReading,
     Connection,
     ConnectionAccount,
     ConnectionSplitMember,
+    PortfolioLink,
+    PortfolioLinkPosition,
 )
 from app.schemas.connections import (
     AccountMappingOut,
@@ -44,6 +51,7 @@ from app.schemas.connections import (
     CoverageCountsOut,
     CoverageRowOut,
     PlaidProviderOut,
+    PortfolioLinkOut,
     ProvidersOut,
     RuleOut,
     SharesPreviewOut,
@@ -53,7 +61,12 @@ from app.schemas.connections import (
 )
 from app.services.connections.attention import attention_sentences
 from app.services.connections.books import prune_dangling
-from app.services.connections.holding import BY_CONTRIBUTION, BY_HOLDING, split_type
+from app.services.connections.holding import (
+    BY_CONTRIBUTION,
+    BY_HOLDING,
+    holdings_from_json,
+    split_type,
+)
 from app.services.connections.holding_preview import plain, price_text
 from app.services.connections.keys import PLAID_ITEM_LIMIT
 from app.services.connections.mapping import COUNTS_SHARES
@@ -109,9 +122,92 @@ def _shares_out(row: ConnectionAccount, count: ShareCount | None) -> SharesPrevi
     )
 
 
+@dataclass(frozen=True)
+class PortfolioFacts:
+    """What the Portfolio column says of one external account (positions spec §7.5)."""
+
+    eligible: bool = False
+    holdings: int | None = None
+    link: PortfolioLinkOut | None = None
+
+
+async def portfolio_facts(
+    db: AsyncSession, rows: list[tuple[ConnectionAccount, str]]
+) -> dict[int, PortfolioFacts]:
+    """For each (external account, its login's provider): a SnapTrade account that is not a
+    card or loan kind can keep Portfolio accounts up to date; its newest reading's holdings
+    are counted with cash positions left out (None when that reading has none); its link is
+    summed up from what it remembers of each holding."""
+    eligible = [
+        row.id
+        for row, provider in rows
+        if provider == COUNTS_SHARES and row.kind not in INVERTED_KINDS
+    ]
+    if not eligible:
+        return {}
+    held: dict[int, int | None] = {}
+    newest = await db.execute(
+        select(BalanceReading.connection_account_id, BalanceReading.holdings)
+        .where(BalanceReading.connection_account_id.in_(eligible))
+        .distinct(BalanceReading.connection_account_id)
+        .order_by(BalanceReading.connection_account_id, BalanceReading.reading_date.desc())
+    )
+    for row_id, stored in newest:
+        holdings = holdings_from_json(stored)
+        held[row_id] = (
+            None if holdings is None else sum(1 for item in holdings if not item.cash_equivalent)
+        )
+    links = {
+        link.connection_account_id: link
+        for link in (
+            await db.execute(
+                select(PortfolioLink)
+                .where(PortfolioLink.connection_account_id.in_(eligible))
+                .execution_options(populate_existing=True)
+            )
+        ).scalars()
+    }
+    positions: dict[int, list[PortfolioLinkPosition]] = defaultdict(list)
+    if links:
+        for position in (
+            await db.execute(
+                select(PortfolioLinkPosition).where(
+                    PortfolioLinkPosition.link_id.in_([link.id for link in links.values()])
+                )
+            )
+        ).scalars():
+            positions[position.link_id].append(position)
+    facts: dict[int, PortfolioFacts] = {}
+    for row_id in eligible:
+        link = links.get(row_id)
+        out = None
+        if link is not None:
+            shown = [p for p in positions[link.id] if not p.left_off]
+            out = PortfolioLinkOut(
+                account=link.account,
+                rest_account=link.rest_account,
+                award_cost=link.award_cost,
+                status=link.status,
+                paused_reason=link.paused_reason,
+                problem=link.problem,
+                positions=len(shown),
+                stand_ins=sorted(
+                    {p.shown_as for p in shown if p.shown_as is not None and p.shown_as != p.symbol}
+                ),
+                needs_choice=sum(1 for p in shown if p.needs_choice),
+                applied_at=link.applied_at,
+            )
+        facts[row_id] = PortfolioFacts(eligible=True, holdings=held.get(row_id), link=out)
+    return facts
+
+
 def _account_out(
-    row: ConnectionAccount, members: list[SplitMemberOut], count: ShareCount | None = None
+    row: ConnectionAccount,
+    members: list[SplitMemberOut],
+    count: ShareCount | None = None,
+    facts: PortfolioFacts | None = None,
 ) -> ConnectionAccountOut:
+    facts = facts or PortfolioFacts()
     return ConnectionAccountOut(
         id=row.id,
         name=row.name,
@@ -132,6 +228,9 @@ def _account_out(
             holding_less_loan=row.mapping_mode == "split" and row.holding_less_loan,
         ),
         shares=_shares_out(row, count),
+        portfolio_eligible=facts.eligible,
+        portfolio_holdings=facts.holdings,
+        portfolio=facts.link,
     )
 
 
@@ -172,6 +271,10 @@ async def _connections_out(db: AsyncSession, connections: list[Connection]) -> l
         for row in rows[connection.id]
     ]
     counts = await newest_share_counts(db, counting, await read_employer_ticker(db))
+    facts = await portfolio_facts(
+        db,
+        [(row, connection.provider) for connection in connections for row in rows[connection.id]],
+    )
     return [
         ConnectionOut(
             id=connection.id,
@@ -185,7 +288,7 @@ async def _connections_out(db: AsyncSession, connections: list[Connection]) -> l
             last_synced_at=connection.last_synced_at,
             created_at=connection.created_at,
             accounts=[
-                _account_out(row, members.get(row.id, []), counts.get(row.id))
+                _account_out(row, members.get(row.id, []), counts.get(row.id), facts.get(row.id))
                 for row in rows[connection.id]
             ],
         )
@@ -207,9 +310,16 @@ async def account_out(db: AsyncSession, row_id: int) -> ConnectionAccountOut:
     assert row is not None
     connection = await db.get(Connection, row.connection_id)
     counts = {}
+    facts: dict[int, PortfolioFacts] = {}
     if connection is not None and connection.provider == COUNTS_SHARES:
         counts = await newest_share_counts(db, [row.id], await read_employer_ticker(db))
-    return _account_out(row, (await _members(db, [row.id])).get(row.id, []), counts.get(row.id))
+        facts = await portfolio_facts(db, [(row, connection.provider)])
+    return _account_out(
+        row,
+        (await _members(db, [row.id])).get(row.id, []),
+        counts.get(row.id),
+        facts.get(row.id),
+    )
 
 
 async def listed_connections(

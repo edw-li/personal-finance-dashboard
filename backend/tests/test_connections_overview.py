@@ -154,8 +154,12 @@ async def test_the_logins_leave_out_removed_ones_and_carry_their_accounts(db):
         "last_balance_at",
         "mapping",
         "shares",
+        "portfolio_eligible",
+        "portfolio_holdings",
+        "portfolio",
     }
     assert first["shares"] is None and second["shares"] is None  # a bank login counts none
+    assert (first["portfolio_eligible"], first["portfolio"]) == (False, None)
     assert (first["id"], first["mask"], first["last_balance"]) == (mapped.id, "1234", "1500.25")
     assert first["mapping"] == {
         "mode": "direct",
@@ -926,3 +930,81 @@ async def test_a_link_of_a_removed_login_says_nothing(db):
     assert (await load_overview(db, now=now)).attention == [
         "Example IRA is no longer kept up to date"
     ]
+
+
+async def test_each_account_says_whether_it_can_keep_portfolio_accounts_up_to_date(db):
+    """Positions spec §7.5: a SnapTrade account that is not a card or loan kind is eligible;
+    its newest reading's holdings are counted, cash left out; its link is summed up."""
+    bank = await login(db, "item-1")
+    await external(db, bank, "a-1", kind="investment")
+    brokerage = await login(db, "auth-1", provider="snaptrade", institution="Example Brokerage")
+    linked = await external(db, brokerage, "st-1", kind="investment", name="Individual")
+    unread = await external(db, brokerage, "st-2", kind="investment", name="Roth")
+    await external(db, brokerage, "st-3", kind="credit", name="Card")
+    old = await reading(db, linked, date(2027, 1, 13), "10.00", holdings=[("ACMT", "1", "10")])
+    old.holdings = None  # an older reading's list is not the one counted
+    db.add(
+        BalanceReading(
+            connection_account_id=linked.id,
+            reading_date=date(2027, 1, 14),
+            balance=Decimal("370.00"),
+            holdings=[
+                {"symbol": "ACMT", "units": "2", "price": "10", "cost": "9"},
+                {"symbol": "PLN1", "units": "10", "price": "25", "cost": None},
+                {"symbol": "PLN2", "units": "10", "price": "10", "cost": None},
+                {"symbol": "CASHX", "units": "50", "price": "1", "cash_equivalent": True},
+            ],
+        )
+    )
+    link = PortfolioLink(
+        connection_account_id=linked.id,
+        account="Example Plan",
+        status="paused",
+        paused_reason="Paused for a test.",
+    )
+    db.add(link)
+    await db.flush()
+    for symbol, shown_as, left_off, needs_choice in (
+        ("ACMT", None, False, False),
+        ("PLN1", "ACMX", False, False),
+        ("PLN2", None, False, True),
+        ("PLN3", "ACMV", True, False),  # left off: not on the page, not counted
+    ):
+        db.add(
+            PortfolioLinkPosition(
+                link_id=link.id,
+                part="all",
+                symbol=symbol,
+                shown_as=shown_as,
+                left_off=left_off,
+                needs_choice=needs_choice,
+                cost_source="carried",
+            )
+        )
+    await db.commit()
+
+    overview = await load_overview(db)
+    plaid_row = overview.connections[0].accounts[0]
+    assert (plaid_row.portfolio_eligible, plaid_row.portfolio_holdings, plaid_row.portfolio) == (
+        False,
+        None,
+        None,
+    )
+    by_name = {row.name: row for row in overview.connections[1].accounts}
+    assert (by_name["Card"].portfolio_eligible, by_name["Card"].portfolio) == (False, None)
+    assert (by_name["Roth"].portfolio_eligible, by_name["Roth"].portfolio_holdings) == (True, None)
+    assert unread.id == by_name["Roth"].id
+    individual = by_name["Individual"]
+    assert (individual.portfolio_eligible, individual.portfolio_holdings) == (True, 3)
+    assert individual.portfolio.model_dump() == {
+        "account": "Example Plan",
+        "rest_account": None,
+        "award_cost": "close",
+        "status": "paused",
+        "paused_reason": "Paused for a test.",
+        "problem": None,
+        "positions": 3,
+        "stand_ins": ["ACMX"],
+        "needs_choice": 1,
+        "applied_at": None,
+    }

@@ -27,6 +27,8 @@ from app.models import (
     ConnectionAccount,
     ConnectionSplitMember,
     Person,
+    PortfolioLink,
+    PositionTransaction,
     SyncMonth,
 )
 from app.services import clock
@@ -47,6 +49,7 @@ from tests.connections_factories import (
     snaptrade_account,
     snaptrade_login,
 )
+from tests.test_position_store import held, read, security
 
 BASE = "/api/v1/connections"
 TODAY = date(2027, 1, 14)  # past the 10th: a read here never records a month
@@ -97,6 +100,62 @@ ACCOUNT_KEYS = {
     "last_balance_at",
     "mapping",
     "shares",
+    "portfolio_eligible",
+    "portfolio_holdings",
+    "portfolio",
+}
+PORTFOLIO_LINK_KEYS = {
+    "account",
+    "rest_account",
+    "award_cost",
+    "status",
+    "paused_reason",
+    "problem",
+    "positions",
+    "stand_ins",
+    "needs_choice",
+    "applied_at",
+}
+PREVIEW_KEYS = {
+    "ready",
+    "reason",
+    "read_on",
+    "read_at",
+    "institution",
+    "account_name",
+    "account",
+    "rest_account",
+    "award_cost",
+    "linked",
+    "new_accounts",
+    "awards",
+    "tiles",
+    "cost_before",
+    "cost_after",
+    "value_before",
+    "value_after",
+    "rows",
+    "left_out",
+    "dividends_removed",
+}
+PREVIEW_ROW_KEYS = {
+    "key",
+    "part",
+    "account",
+    "symbol",
+    "name",
+    "ticker",
+    "security_id",
+    "new_security",
+    "public",
+    "status",
+    "before",
+    "after",
+    "cost_source",
+    "stand_in",
+    "carried",
+    "kept",
+    "realized",
 }
 RUN_KEYS = {"at", "trigger", "ok", "duration_ms", "connections", "month", "spending", "error"}
 RUN_LOGIN_KEYS = {
@@ -232,6 +291,9 @@ ROUTES = [
     ("GET", "/accounts/1/holdings", None),
     ("PUT", "/rules/1", {"kind": "carry_forward"}),
     ("DELETE", "/rules/1", None),
+    ("POST", "/accounts/1/portfolio/preview", {"account": "Example Taxable"}),
+    ("PUT", "/accounts/1/portfolio", {"account": "Example Taxable"}),
+    ("DELETE", "/accounts/1/portfolio?rows=keep", None),
 ]
 
 
@@ -1747,3 +1809,159 @@ async def test_nothing_secret_leaves_in_any_answer_or_log_line(
             assert LINK_TOKEN not in resp.text, f"{name} answered the link token"
     for text in [*forbidden, LINK_TOKEN]:
         assert text not in caplog.text, f"the log carries {text!r}"
+
+
+# --- the Portfolio link (2026-12-18 portfolio positions spec §7) ------------------------------
+
+
+async def linkable(db, entries=None) -> int:
+    """A SnapTrade account read today with costs: one fund and the cash position."""
+    brokerage = await login(db, "auth-1", provider="snaptrade", institution="Example Brokerage")
+    row = await external(db, brokerage, "st-1", kind="investment", name="Individual")
+    await db.commit()
+    await security(db, "ACMT", price="25.00")
+    await read(
+        db,
+        row,
+        entries
+        or [
+            held("ACMT", "12", "25.00", "20.5", name="Acme Total Market"),
+            held("CASHX", "100", "1.00", "1", cash_equivalent=True, name="Core Money Market"),
+        ],
+        day=TODAY,
+    )
+    return row.id
+
+
+LINK_BODY = {
+    "account": "Example Taxable",
+    "rest_account": None,
+    "award_cost": "close",
+    "positions": [],
+    "keep": None,
+}
+
+
+async def test_the_link_preview_answers_the_contract_keys(auth_client, db, providers):
+    row_id = await linkable(db)
+    resp = await auth_client.post(f"{BASE}/accounts/{row_id}/portfolio/preview", json=LINK_BODY)
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert set(body) == PREVIEW_KEYS
+    assert (body["ready"], body["read_on"], body["new_accounts"]) == (
+        True,
+        "2027-01-14",
+        ["Example Taxable"],
+    )
+    assert set(body["tiles"]) == {"same", "shares", "cost", "removed", "added"}
+    assert body["left_out"] == [{"symbol": "CASHX", "name": "Core Money Market", "value": "100.00"}]
+    (row,) = body["rows"]
+    assert set(row) == PREVIEW_ROW_KEYS
+    assert row["after"] == {"shares": "12", "avg_cost": "20.5000", "cost": "246.00"}
+    assert (row["key"], row["status"], row["stand_in"], row["carried"]) == (
+        "all:ACMT",
+        "added",
+        None,
+        None,
+    )
+    assert (body["cost_after"], body["value_after"]) == ("246.00", "300.00")
+
+
+async def test_the_link_preview_of_an_account_not_ready_says_why(auth_client, db, providers):
+    brokerage = await login(db, "auth-1", provider="snaptrade")
+    row = await external(db, brokerage, "st-1", kind="investment")
+    await db.commit()
+    resp = await auth_client.post(f"{BASE}/accounts/{row.id}/portfolio/preview", json=LINK_BODY)
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert set(body) == PREVIEW_KEYS
+    assert body["ready"] is False and body["reason"].startswith("Read balances now first")
+    assert (body["rows"], body["tiles"], body["account"]) == ([], None, None)
+    coded(
+        await auth_client.put(f"{BASE}/accounts/{row.id}/portfolio", json=LINK_BODY),
+        409,
+        "not_ready",
+    )
+
+
+async def test_linking_answers_the_account_and_the_overview_lists_the_link(
+    auth_client, db, providers
+):
+    row_id = await linkable(db)
+    resp = await auth_client.put(f"{BASE}/accounts/{row_id}/portfolio", json=LINK_BODY)
+    assert resp.status_code == 200, resp.text
+    account_body = resp.json()
+    assert set(account_body) == ACCOUNT_KEYS
+    assert (account_body["portfolio_eligible"], account_body["portfolio_holdings"]) == (True, 1)
+    assert set(account_body["portfolio"]) == PORTFOLIO_LINK_KEYS
+    assert account_body["portfolio"] | {"applied_at": None} == {
+        "account": "Example Taxable",
+        "rest_account": None,
+        "award_cost": "close",
+        "status": "active",
+        "paused_reason": None,
+        "problem": None,
+        "positions": 1,
+        "stand_ins": [],
+        "needs_choice": 0,
+        "applied_at": None,
+    }
+    assert account_body["portfolio"]["applied_at"] is not None
+    overview = (await auth_client.get(BASE)).json()
+    assert overview["connections"][0]["accounts"][0]["portfolio"] == account_body["portfolio"]
+    rows = (await db.execute(select(PositionTransaction.source))).scalars().all()
+    assert rows == ["sync"]
+
+
+async def test_unlinking_answers_the_account_with_no_link(auth_client, db, providers):
+    row_id = await linkable(db)
+    await auth_client.put(f"{BASE}/accounts/{row_id}/portfolio", json=LINK_BODY)
+    resp = await auth_client.delete(f"{BASE}/accounts/{row_id}/portfolio?rows=keep")
+    assert resp.status_code == 200, resp.text
+    assert set(resp.json()) == ACCOUNT_KEYS and resp.json()["portfolio"] is None
+    assert (await db.execute(select(PositionTransaction.source))).scalars().all() == ["ui"]
+    await auth_client.put(f"{BASE}/accounts/{row_id}/portfolio", json=LINK_BODY)
+    resp = await auth_client.delete(f"{BASE}/accounts/{row_id}/portfolio?rows=restore")
+    assert resp.status_code == 200, resp.text
+    # The row kept as typed was what the second link took over; restore puts it back.
+    assert (await db.execute(select(PositionTransaction.source))).scalars().all() == ["ui"]
+    assert (
+        await auth_client.delete(f"{BASE}/accounts/{row_id}/portfolio?rows=other")
+    ).status_code == 422
+
+
+async def test_a_refused_link_is_a_sentence_and_an_unknown_account_404(auth_client, db, providers):
+    row_id = await linkable(db)
+    too_long = {**LINK_BODY, "account": "x" * 81}
+    for method, path in (("POST", "/portfolio/preview"), ("PUT", "/portfolio")):
+        assert "1 to 80" in sentence(
+            await auth_client.request(method, f"{BASE}/accounts/{row_id}{path}", json=too_long)
+        )
+        unknown = await auth_client.request(method, f"{BASE}/accounts/999{path}", json=LINK_BODY)
+        assert unknown.status_code == 404
+    assert (await auth_client.delete(f"{BASE}/accounts/999/portfolio")).status_code == 404
+    assert (await db.execute(select(func.count()).select_from(PortfolioLink))).scalar_one() == 0
+
+
+async def test_a_link_waits_for_no_read(auth_client, db, providers):
+    row_id = await linkable(db)
+    async with sync._LOCK:
+        coded(
+            await auth_client.put(f"{BASE}/accounts/{row_id}/portfolio", json=LINK_BODY),
+            409,
+            "sync_busy",
+        )
+        coded(await auth_client.delete(f"{BASE}/accounts/{row_id}/portfolio"), 409, "sync_busy")
+        # The preview writes nothing, so it does not wait for the lock.
+        resp = await auth_client.post(f"{BASE}/accounts/{row_id}/portfolio/preview", json=LINK_BODY)
+        assert resp.status_code == 200
+    assert (await db.execute(select(func.count()).select_from(PortfolioLink))).scalar_one() == 0
+
+
+async def test_removing_a_login_removes_its_links_and_keeps_their_rows(auth_client, db, snaptrade):
+    row_id = await linkable(db)
+    await auth_client.put(f"{BASE}/accounts/{row_id}/portfolio", json=LINK_BODY)
+    row = await fresh(db, ConnectionAccount, row_id)
+    assert (await auth_client.delete(f"{BASE}/{row.connection_id}")).status_code == 204
+    assert (await db.execute(select(func.count()).select_from(PortfolioLink))).scalar_one() == 0
+    assert (await db.execute(select(PositionTransaction.source))).scalars().all() == ["ui"]

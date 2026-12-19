@@ -12,7 +12,9 @@ token or a request (§5.3).
 Not change-logged (tests/test_changelog_pin.py lists the money-bearing routers): logins,
 mappings and rules are this server's settings, kept in tables the export leaves out, not book
 data an Undo would restore. The only book writes they lead to, the automatic month record,
-go through the recorder's own ChangeBatch.
+go through the recorder's own ChangeBatch. A Portfolio link's save writes ledger rows too
+(2026-12-18 portfolio positions spec §7.2); its way back is the link's own removal with its
+rows restored (§7.4), not the Activity card.
 """
 
 import asyncio
@@ -22,10 +24,10 @@ from collections import OrderedDict
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from datetime import UTC, date, datetime
-from typing import Annotated
+from typing import Annotated, Literal
 from urllib.parse import urlsplit
 
-from fastapi import APIRouter, Depends, HTTPException, Path, Request, Response
+from fastapi import APIRouter, Depends, HTTPException, Path, Query, Request, Response
 from sqlalchemy import delete, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -50,6 +52,8 @@ from app.schemas.connections import (
     LinkTokenOut,
     MonthProposalOut,
     PlaidExchangeIn,
+    PortfolioLinkIn,
+    PortfolioLinkPreviewOut,
     ProposalRowOut,
     ProposalSummaryOut,
     ReconcileOut,
@@ -58,7 +62,7 @@ from app.schemas.connections import (
     SyncRunOut,
 )
 from app.services import clock
-from app.services.connections import factory, mapping, sync, transactions
+from app.services.connections import factory, mapping, position_link, sync, transactions
 from app.services.connections.attention import attention_sentences
 from app.services.connections.crypto import SecretUnreadable, decrypt, encrypt
 from app.services.connections.holding_preview import holdings_preview
@@ -607,6 +611,9 @@ async def delete_connection(connection_id: RowId, db: AsyncSession = Depends(get
     try:
         async with sync.exclusive():
             await _drop_at_provider(connection)
+            # Its Portfolio links go first, their rows kept as typed rows (positions spec
+            # §6.6); committed with the removal.
+            await position_link.remove_login_links(db, connection.id)
             await _mark_removed(db, connection)
     except sync.SyncBusy:
         raise _coded(409, "sync_busy", BUSY) from None
@@ -685,6 +692,74 @@ async def get_holdings(
         raise HTTPException(status_code=404, detail=UNKNOWN_ACCOUNT)
     connection = await db.get(Connection, row.connection_id)
     return await holdings_preview(db, row, connection)
+
+
+# ── Portfolio links (2026-12-18 portfolio positions spec §7) ──────────────────────────────
+
+
+@router.post(
+    "/accounts/{connection_account_id}/portfolio/preview", response_model=PortfolioLinkPreviewOut
+)
+async def preview_portfolio_link(
+    connection_account_id: RowId, body: PortfolioLinkIn, db: AsyncSession = Depends(get_db)
+) -> PortfolioLinkPreviewOut:
+    """What linking the account with these choices would change today (§7.1). Writes nothing,
+    so it does not wait for a read: it works from the newest stored reading."""
+    try:
+        return await position_link.preview(
+            db, connection_account_id, body, today=clock.product_today()
+        )
+    except mapping.NotFound:
+        raise HTTPException(status_code=404, detail=UNKNOWN_ACCOUNT) from None
+    except mapping.Refused as exc:
+        raise HTTPException(status_code=422, detail=exc.message) from None
+
+
+@router.put("/accounts/{connection_account_id}/portfolio", response_model=ConnectionAccountOut)
+async def put_portfolio_link(
+    connection_account_id: RowId, body: PortfolioLinkIn, db: AsyncSession = Depends(get_db)
+) -> ConnectionAccountOut:
+    """Link the account, or apply a re-review, as the same body previewed (§7.2, §7.3), in one
+    transaction. Under the read lock: a read applying the link meanwhile would write its rows
+    twice over."""
+    try:
+        async with sync.exclusive():
+            await position_link.save_link(
+                db,
+                connection_account_id,
+                body,
+                today=clock.product_today(),
+                now=datetime.now(UTC),
+            )
+            await db.commit()
+    except sync.SyncBusy:
+        raise _coded(409, "sync_busy", BUSY) from None
+    except mapping.NotFound:
+        raise HTTPException(status_code=404, detail=UNKNOWN_ACCOUNT) from None
+    except mapping.Refused as exc:
+        raise HTTPException(status_code=422, detail=exc.message) from None
+    except position_link.NotReady as exc:
+        raise _coded(409, "not_ready", exc.message) from None
+    return await account_out(db, connection_account_id)
+
+
+@router.delete("/accounts/{connection_account_id}/portfolio", response_model=ConnectionAccountOut)
+async def delete_portfolio_link(
+    connection_account_id: RowId,
+    rows: Annotated[Literal["keep", "restore"], Query()] = "keep",
+    db: AsyncSession = Depends(get_db),
+) -> ConnectionAccountOut:
+    """Stop keeping the account's Portfolio accounts up to date (§7.4): its rows kept as typed
+    rows, or the rows from before the link put back."""
+    try:
+        async with sync.exclusive():
+            await position_link.remove_link(db, connection_account_id, rows=rows)
+            await db.commit()
+    except sync.SyncBusy:
+        raise _coded(409, "sync_busy", BUSY) from None
+    except mapping.NotFound:
+        raise HTTPException(status_code=404, detail=UNKNOWN_ACCOUNT) from None
+    return await account_out(db, connection_account_id)
 
 
 @router.put("/rules/{account_id}", response_model=AccountRuleOut)

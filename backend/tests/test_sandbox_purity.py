@@ -5,6 +5,7 @@ the day it is mounted. Each route is called with a valid body under `forbid_writ
 flush carrying new/dirty/deleted objects fails the test) and every table's row count must
 be unchanged afterwards."""
 
+from datetime import UTC, datetime
 from decimal import Decimal
 
 import pytest
@@ -13,7 +14,19 @@ from sqlalchemy import func, select
 
 from app.database import Base
 from app.main import app
-from app.models import Account, AccountBalance, NetWorthSnapshot, Person
+from app.models import (
+    Account,
+    AccountBalance,
+    BalanceReading,
+    Connection,
+    ConnectionAccount,
+    LatestPrice,
+    NetWorthSnapshot,
+    Person,
+    PortfolioAccount,
+    PositionTransaction,
+    Security,
+)
 from app.seed import seed_tax_definitions
 from app.services import clock
 from app.tax_keys import STATUS_FIGURE_KEYS, is_derived_key
@@ -53,6 +66,14 @@ SANDBOX_BODIES: dict[tuple[str, str], dict | None] = {
         "grants": [{"label": "FY31 Focal Grant", "shares": 300, "grant_value": "30000"}],
     },
     ("GET", "/api/v1/projection"): None,
+    # A brokerage account's Portfolio link (2026-12-18 portfolio positions spec §7.1): what the
+    # link would change today, worked out from the stored reading, nothing written until Save.
+    # A typed position it would take over, one it would add, one shown as another ticker.
+    ("POST", "/api/v1/connections/accounts/{connection_account_id}/portfolio/preview"): {
+        "account": "Example Taxable",
+        "positions": [{"part": "all", "symbol": "PLN1", "shown_as": "ACMT"}],
+        "keep": None,
+    },
 }
 
 # The concrete URL to call for a route whose path carries a parameter. Discovery works on
@@ -60,6 +81,10 @@ SANDBOX_BODIES: dict[tuple[str, str], dict | None] = {
 SANDBOX_URLS: dict[tuple[str, str], str] = {
     ("POST", "/api/v1/taxes/years/{year}/inputs/preview"): (
         "/api/v1/taxes/years/2024/inputs/preview"
+    ),
+    # The SnapTrade account seed_everything links up (the first external account).
+    ("POST", "/api/v1/connections/accounts/{connection_account_id}/portfolio/preview"): (
+        "/api/v1/connections/accounts/1/portfolio/preview"
     ),
 }
 
@@ -155,6 +180,60 @@ async def seed_everything(auth_client, db) -> None:
     db.add_all([taxable, snap])
     await db.flush()
     db.add(AccountBalance(snapshot_id=snap.id, account_id=taxable.id, balance=Decimal("100000.00")))
+    await db.commit()
+    await seed_brokerage(db)
+
+
+async def seed_brokerage(db) -> None:
+    """A SnapTrade account read today with costs, and a typed position it would take over."""
+    login = Connection(
+        provider="snaptrade",
+        environment="production",
+        external_id="auth-1",
+        institution_name="Example Brokerage",
+        status="active",
+    )
+    db.add(login)
+    await db.flush()
+    row = ConnectionAccount(
+        connection_id=login.id, external_id="st-1", name="Individual", kind="investment"
+    )
+    db.add(row)
+    acmt = Security(ticker="ACMT", name="Acme Total Market", holding_type="etf")
+    db.add(acmt)
+    await db.flush()
+    db.add(
+        LatestPrice(
+            security_id=acmt.id, price=Decimal("25"), quoted_at=datetime.now(UTC), source="yfinance"
+        )
+    )
+    db.add(
+        PositionTransaction(
+            security_id=acmt.id,
+            portfolio_account=PortfolioAccount(label="Example Taxable"),
+            type="buy",
+            shares=Decimal("10"),
+            price=Decimal("20"),
+            sort_index=10,
+        )
+    )
+    db.add(
+        BalanceReading(
+            connection_account_id=row.id,
+            reading_date=clock.product_today(),
+            balance=Decimal("1300.00"),
+            holdings=[
+                {
+                    "symbol": "ACMX",
+                    "units": "12",
+                    "price": "25",
+                    "cost": "20.5",
+                    "exchange": "XNAS",
+                },
+                {"symbol": "PLN1", "units": "40", "price": "25", "cost": None, "exchange": None},
+            ],
+        )
+    )
     await db.commit()
 
 
