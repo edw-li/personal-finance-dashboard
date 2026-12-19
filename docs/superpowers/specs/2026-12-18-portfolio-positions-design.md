@@ -405,7 +405,7 @@ Writes nothing. Body `PortfolioLinkIn`:
   "keep": [ { "account": "Example Taxable", "security_id": 12 } ] }
 ```
 
-- `account` (required) and `rest_account`: Portfolio account labels, existing or new (trimmed, 1–120
+- `account` (required) and `rest_account`: Portfolio account labels, existing or new (trimmed, 1–80
   characters). `rest_account` makes it an awards link; it is refused unless the ESPP ticker is set and the
   account's newest reading holds that ticker.
 - `positions`: only the holdings the reader chose something for; each field is optional. `shown_as: ""`
