@@ -349,8 +349,11 @@ how a carried cost grew (for the change line), `present`, and whether the row is
 6. Change lines (§4.3) are written for: a row added or removed; a brokerage count that changed (for a
    stand-in, only when the plan's units changed — the daily re-derivation of stand-in shares is not news); a
    reported cost per share that moved by a cent or more; a carried cost that grew or shrank, with how; a
-   figure that lapsed.
-7. Prices (§6.4). `applied_at`, `applied_reading` set, `problem` cleared.
+   figure that lapsed. A row that comes back because the reader put the position back on the page, or
+   chose its ticker, is theirs: it is recorded where they made the change (§8.2), not as `added`.
+7. Prices (§6.4). `applied_at` is set to when the reading was fetched (not to when this ran, so a link
+   saved or a setting changed days after a read does not make that read look current), `applied_reading`
+   set, `problem` cleared.
 
 `apply_read(db, connection_id, *, today, now)` applies every active link of that login's accounts that got
 a reading today, with `lapse=True`, committing per link.
@@ -477,7 +480,9 @@ In one transaction:
 3. The link is stored (`status = 'active'`, no reason), the chosen settings and carried costs stored on its
    positions, and `apply_link(lapse=False)` writes the rows.
 4. The automatic dividend rows of the stand-in positions are deleted.
-5. One `linked` change line with the tile counts.
+5. One `linked` change line with the tile counts that are not zero, each in its own words and singular
+   for one ("Linked: 36 stay as they are, 1 share count changes, 2 added"); the application of step 3
+   records no line of its own. A re-review that changes nothing records nothing.
 
 Answers the account as `ConnectionAccountOut` (§7.5). Not change-logged: the way back is §7.4.
 
