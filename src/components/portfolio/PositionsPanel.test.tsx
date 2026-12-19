@@ -349,6 +349,17 @@ describe('Edit position (spec §10.2)', () => {
     expect(patchPosition).not.toHaveBeenCalled()
   })
 
+  it('refuses a share count too small to keep: it would be stored as none', () => {
+    // A count is kept to six places, so less than one millionth of a share is no shares at all.
+    renderPanel()
+    open('Edit ACMT in Example Taxable')
+    fireEvent.click(screen.getAllByRole('radio', { name: 'Use my own figure' })[0])
+    fireEvent.change(screen.getByRole('textbox', { name: 'My share count' }), { target: { value: '0.0000001' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }))
+    expect(screen.getByText('Enter a share count above zero.').getAttribute('role')).toBe('alert')
+    expect(patchPosition).not.toHaveBeenCalled()
+  })
+
   it('sets a carried cost as of today, and shows a plan fund as another ticker', async () => {
     renderPanel()
     open('Edit ACMX in Example Plan')

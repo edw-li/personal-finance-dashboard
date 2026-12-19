@@ -56,7 +56,8 @@ function patchFor(row: PositionRowOut, opened: Choices, choices: Choices): { bod
     if (choices.shares === 'follow') body.shares = { mode: 'follow' }
     else {
       const value = number(choices.sharesValue)
-      if (!(Number(value) > 0)) return { refusal: 'Enter a share count above zero.' }
+      // Kept to six places: less than one millionth of a share would be stored as none.
+      if (!(Number(value) >= 0.000001)) return { refusal: 'Enter a share count above zero.' }
       body.shares = { mode: 'own', value, keep: choices.sharesKeep }
     }
   }
