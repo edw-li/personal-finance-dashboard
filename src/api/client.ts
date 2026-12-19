@@ -121,7 +121,9 @@ function joinNouns(nouns: string[]): string {
 // page keeps ONE snapshot that embeds the spending categories, the spending matrix and
 // /net-worth/accounts; and both the ESPP lots and the comp vesting schedule are valued at the
 // portfolio's latest quote, so a price refresh moves them.
-const MUTATION_FAMILIES: [prefix: string, families: string[]][] = [
+//
+// A prefix may also be a pattern, for a route whose distinguishing part follows an id.
+const MUTATION_FAMILIES: [prefix: string | RegExp, families: string[]][] = [
   ['/month-review', ['net-worth', 'spending', 'overview', 'projection', 'shell', 'credit-cards']],
   ['/spending', ['spending', 'overview', 'projection', 'shell', 'credit-cards']],
   ['/net-worth', ['net-worth', 'overview', 'projection', 'shell', 'spending', 'credit-cards']],
@@ -149,6 +151,11 @@ const MUTATION_FAMILIES: [prefix: string, families: string[]][] = [
   // write still wipes.
   ['/connections/transactions', ['spending', 'connections']],
   ['/connections/spending', ['spending', 'connections']],
+  // Linking a brokerage account to Portfolio, or unlinking it (portfolio positions spec §7.2–§7.4),
+  // rewrites that account's Portfolio rows as a /portfolio write does, and the overview names the
+  // link. The preview writes nothing and goes through apiReadOnly. A mapping save on the same
+  // account (…/mapping) still wipes everything.
+  [/^\/connections\/accounts\/\d+\/portfolio(?:[/?]|$)/, ['portfolio', 'overview', 'calendar', 'espp', 'comp', 'connections']],
 ]
 
 /** Targeted invalidation for a mutation's path. A path NOT in the map above — /household,
@@ -157,7 +164,9 @@ const MUTATION_FAMILIES: [prefix: string, families: string[]][] = [
  *  silently wrong, and gets listed here only once someone reasons about its blast radius. */
 export function invalidateForMutation(path: string): void {
   readGeneration += 1
-  const hit = MUTATION_FAMILIES.find(([prefix]) => path.startsWith(prefix))
+  const hit = MUTATION_FAMILIES.find(([prefix]) =>
+    typeof prefix === 'string' ? path.startsWith(prefix) : prefix.test(path),
+  )
   if (hit === undefined) {
     clearSnapshots() // unknown path: correct beats clever
     return

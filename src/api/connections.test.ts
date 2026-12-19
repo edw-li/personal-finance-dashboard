@@ -1,8 +1,13 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { ApiError } from './client'
+import { getSnapshot, setSnapshot } from './snapshotCache'
 import {
   createPlaidLinkToken,
   deleteAccountRule,
+  deletePortfolioLink,
+  previewPortfolioLink,
+  putPortfolioLink,
+  type PortfolioLinkIn,
   exchangePlaidToken,
   fetchAccountHoldings,
   fetchConnections,
@@ -238,6 +243,42 @@ describe('the account connections client', () => {
       vi.unstubAllGlobals()
     }
     timeout.mockRestore()
+  })
+
+  // Portfolio positions spec §7.1–§7.4: the link's preview, save and removal, key for key.
+  it('previews a link without dropping a cached page, and saves and removes it', async () => {
+    const body: PortfolioLinkIn = {
+      account: 'Example Taxable',
+      rest_account: null,
+      award_cost: 'close',
+      positions: [{ part: 'all', symbol: 'PLN1', shown_as: 'ACMX', left_off: false, cost: '1500.00' }],
+      keep: [{ account: 'Example Taxable', security_id: 12 }],
+    }
+    setSnapshot('portfolio:all', 1)
+    let spy = stubFetch(200, { ready: true })
+    await previewPortfolioLink(9, body)
+    expect(call(spy)).toEqual({ url: '/api/v1/connections/accounts/9/portfolio/preview', method: 'POST', body })
+    // The preview writes nothing: every page keeps its instant paint.
+    expect(getSnapshot('portfolio:all')).toBe(1)
+
+    spy = stubFetch(200, { id: 9 })
+    await putPortfolioLink(9, body)
+    expect(call(spy)).toEqual({ url: '/api/v1/connections/accounts/9/portfolio', method: 'PUT', body })
+
+    spy = stubFetch(200, { id: 9 })
+    await deletePortfolioLink(9, 'restore')
+    expect(call(spy)).toEqual({ url: '/api/v1/connections/accounts/9/portfolio?rows=restore', method: 'DELETE', body: undefined })
+    spy = stubFetch(200, { id: 9 })
+    await deletePortfolioLink(9, 'keep')
+    expect(call(spy).url).toBe('/api/v1/connections/accounts/9/portfolio?rows=keep')
+  })
+
+  it('hands a refused preview back as the server’s sentence', async () => {
+    stubFetch(422, { detail: 'Example Taxable is kept by another brokerage account.' })
+    const error = (await previewPortfolioLink(9, { account: 'Example Taxable' }).catch((e: unknown) => e)) as ApiError
+    expect(error).toBeInstanceOf(ApiError)
+    expect(error.status).toBe(422)
+    expect(error.message).toBe('Example Taxable is kept by another brokerage account.')
   })
 
   it('puts and deletes a rule', async () => {

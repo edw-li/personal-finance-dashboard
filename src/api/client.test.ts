@@ -274,6 +274,34 @@ describe('api — snapshot invalidation', () => {
     },
   )
 
+  // Portfolio positions spec §7.2–§7.4: linking or unlinking a brokerage account rewrites that
+  // account's Portfolio rows, so it drops what a /portfolio write drops, and the connections family
+  // with it (the overview names the link). Everything else keeps its instant paint.
+  it.each(['/connections/accounts/9/portfolio', '/connections/accounts/9/portfolio?rows=restore'])(
+    'a write to %s drops the portfolio and connections families, not everything',
+    async (path) => {
+      setSnapshot('portfolio:all', 1)
+      setSnapshot('overview:flow:auto', 1)
+      setSnapshot('connections:attention', { count: 1 })
+      setSnapshot('spending:overview', 1)
+      setSnapshot('net-worth:monthly:all', 1)
+      mockFetchOk()
+      await api(path, { method: 'PUT', body: '{}' })
+      expect(getSnapshot('portfolio:all')).toBeUndefined()
+      expect(getSnapshot('overview:flow:auto')).toBeUndefined()
+      expect(getSnapshot('connections:attention')).toBeUndefined()
+      expect(getSnapshot('spending:overview')).toBe(1)
+      expect(getSnapshot('net-worth:monthly:all')).toBe(1)
+    },
+  )
+
+  it('a mapping save under /connections/accounts still wipes everything', async () => {
+    setSnapshot('net-worth:monthly:all', 1)
+    mockFetchOk()
+    await api('/connections/accounts/9/mapping', { method: 'PUT', body: '{}' })
+    expect(getSnapshot('net-worth:monthly:all')).toBeUndefined()
+  })
+
   it('a write to another /connections path still wipes everything', async () => {
     setSnapshot('spending:overview', 1)
     setSnapshot('overview', 1)

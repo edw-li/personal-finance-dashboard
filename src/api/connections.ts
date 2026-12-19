@@ -1,4 +1,4 @@
-import { api } from './client'
+import { api, apiReadOnly } from './client'
 
 // Account connections (2026-12-17 spec §10): the types and one function per route, key for key with
 // the contract — the backend is written against the same sentences. Money is a decimal string, dates
@@ -123,6 +123,189 @@ export interface ConnectionAccountOut {
    *  of the employer's stock. Present whether or not the account is split yet, so the dialog can show
    *  the arithmetic before anything is saved. */
   shares: SharesPreviewOut | null
+  /** A SnapTrade account that is not a card or loan kind: it can keep Portfolio accounts up to date
+   *  (portfolio positions spec §7.5). */
+  portfolio_eligible: boolean
+  /** Holdings in its newest reading, cash positions left out; null when none was read. */
+  portfolio_holdings: number | null
+  /** The Portfolio link, or null when the account keeps none. */
+  portfolio: PortfolioLinkOut | null
+}
+
+export type PortfolioLinkStatus = 'active' | 'paused'
+export type AwardCost = 'close' | 'none'
+/** `all`, or the two parts the employer's stock in an awards account is divided into (spec §5.4). */
+export type PositionPart = 'all' | 'espp' | 'rest'
+export type CostSource = 'reported' | 'lots' | 'carried' | 'none'
+
+/** What the overview says about an account's Portfolio link (spec §7.5). */
+export interface PortfolioLinkOut {
+  /** The Portfolio account label it keeps. */
+  account: string
+  /** An awards link's second label, for the shares that are not ESPP; null otherwise. */
+  rest_account: string | null
+  award_cost: AwardCost
+  status: PortfolioLinkStatus
+  paused_reason: string | null
+  /** Set when the last read could not be applied. */
+  problem: string | null
+  positions: number
+  /** The tickers shown in place of a fund with no public quote. */
+  stand_ins: string[]
+  needs_choice: number
+  applied_at: string | null
+}
+
+/** One holding the reader chose something for; every field but the two keys is optional. */
+export interface PortfolioPositionIn {
+  part: PositionPart
+  symbol: string
+  /** '' means "itself". */
+  shown_as?: string
+  left_off?: boolean
+  /** A carried cost in dollars, a decimal string. */
+  cost?: string
+}
+
+/** A typed position no longer held that stays as a typed row. */
+export interface PortfolioKeepIn {
+  account: string
+  security_id: number
+}
+
+/** The body of the preview and of the save (spec §7.1): the same body saves what it previewed. */
+export interface PortfolioLinkIn {
+  account: string
+  rest_account?: string | null
+  award_cost?: AwardCost
+  positions?: PortfolioPositionIn[]
+  /** Null (or left out) is the default: none on a first link, all of them on a linked account. */
+  keep?: PortfolioKeepIn[] | null
+}
+
+export type PreviewRowStatus =
+  | 'same'
+  | 'shares'
+  | 'cost'
+  | 'added'
+  | 'removed'
+  | 'left_off'
+  | 'needs_choice'
+  | 'unvalued'
+
+/** A row's figures before or after: shares, average cost per share and the cost basis, decimals. */
+export interface PreviewFiguresOut {
+  shares: string
+  avg_cost: string | null
+  cost: string
+}
+
+/** A holding shown as another ticker: the plan's units and price, their value, and the stand-in's quote. */
+export interface PreviewStandInOut {
+  units: string
+  price: string | null
+  value: string | null
+  quote: string | null
+  /** Chosen by the preview, not by the reader (first link only). */
+  suggested: boolean
+}
+
+/** A deposit a carried cost used; `on` null for units no deposit explains. */
+export interface PreviewCarriedPartOut {
+  on: string | null
+  units: string
+  of: string | null
+  close: string | null
+  cost: string
+}
+
+export interface PreviewCarriedOut {
+  /** The typed cost it starts from, or null. */
+  before: string | null
+  added: string
+  estimate: boolean
+  parts: PreviewCarriedPartOut[]
+}
+
+export interface PreviewRowOut {
+  /** `{part}:{symbol}`. */
+  key: string
+  part: PositionPart
+  account: string
+  symbol: string
+  name: string | null
+  /** Null when the holding needs a choice. */
+  ticker: string | null
+  security_id: number | null
+  new_security: boolean
+  public: boolean
+  status: PreviewRowStatus
+  /** The fold of every row under that ticker in that account; null when none. */
+  before: PreviewFiguresOut | null
+  after: PreviewFiguresOut | null
+  cost_source: CostSource | null
+  stand_in: PreviewStandInOut | null
+  carried: PreviewCarriedOut | null
+  /** A removed row kept as a typed row. */
+  kept: boolean
+  /** The realized gain a removed row carries, when it is not zero. */
+  realized: string | null
+}
+
+export interface PreviewLotOut {
+  purchase_date: string
+  units: string
+  price: string
+  cost: string
+}
+
+export interface PreviewAwardsOut {
+  ticker: string
+  held: string
+  lot_units: string
+  lots: PreviewLotOut[]
+  /** Whether the vests were read from the brokerage's activity list. */
+  deposits_read: boolean
+}
+
+export interface PreviewTilesOut {
+  same: number
+  shares: number
+  cost: number
+  removed: number
+  added: number
+}
+
+export interface PreviewLeftOutOut {
+  symbol: string
+  name: string | null
+  value: string | null
+}
+
+/** What a link would change today (spec §7.1). With `ready` false, `reason` says why and every
+ *  other field is empty or null. */
+export interface PortfolioLinkPreviewOut {
+  ready: boolean
+  reason: string | null
+  read_on: string | null
+  read_at: string | null
+  institution: string | null
+  account_name: string | null
+  account: string | null
+  rest_account: string | null
+  award_cost: AwardCost | null
+  linked: boolean
+  /** Labels the save would create. */
+  new_accounts: string[]
+  awards: PreviewAwardsOut | null
+  tiles: PreviewTilesOut | null
+  cost_before: string | null
+  cost_after: string | null
+  value_before: string | null
+  value_after: string | null
+  rows: PreviewRowOut[]
+  left_out: PreviewLeftOutOut[]
+  dividends_removed: number
 }
 
 export interface ConnectionOut {
@@ -327,6 +510,30 @@ export function putAccountMapping(externalAccountId: number, body: AccountMappin
  *  unknown account. Read each time the dialog opens: nothing keeps it. */
 export function fetchAccountHoldings(externalAccountId: number): Promise<AccountHoldingsOut> {
   return api<AccountHoldingsOut>(`/connections/accounts/${externalAccountId}/holdings`)
+}
+
+/** What linking the account with these choices would change today (portfolio positions spec §7.1).
+ *  It writes nothing, so it goes through apiReadOnly: a preview runs on every choice in the dialog
+ *  and must not cost every page its instant paint. 422 with a sentence for a refused choice. */
+export function previewPortfolioLink(externalAccountId: number, body: PortfolioLinkIn): Promise<PortfolioLinkPreviewOut> {
+  return apiReadOnly<PortfolioLinkPreviewOut>(`/connections/accounts/${externalAccountId}/portfolio/preview`, body)
+}
+
+/** Links (or re-reviews) the account with the body last previewed; the account as the overview lists
+ *  it. 409 `sync_busy` while a read runs, 409 when not ready, 422 with a sentence. */
+export function putPortfolioLink(externalAccountId: number, body: PortfolioLinkIn): Promise<ConnectionAccountOut> {
+  return api<ConnectionAccountOut>(`/connections/accounts/${externalAccountId}/portfolio`, {
+    method: 'PUT',
+    body: JSON.stringify(body),
+  })
+}
+
+/** Stops keeping the account's Portfolio accounts up to date (spec §7.4): `keep` leaves the rows as
+ *  typed rows, `restore` puts back the rows from before the link. */
+export function deletePortfolioLink(externalAccountId: number, rows: 'keep' | 'restore'): Promise<ConnectionAccountOut> {
+  return api<ConnectionAccountOut>(`/connections/accounts/${externalAccountId}/portfolio?rows=${rows}`, {
+    method: 'DELETE',
+  })
 }
 
 export function putAccountRule(

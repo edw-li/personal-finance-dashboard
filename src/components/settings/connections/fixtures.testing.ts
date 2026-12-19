@@ -53,6 +53,9 @@ export function external(id: number, overrides: Partial<ConnectionAccountOut> = 
     last_balance_at: '2027-01-01T14:00:03+00:00',
     mapping: { mode: 'unmapped', account_id: null, invert_sign: false, holding_symbol: null, holding_less_loan: false, members: [] },
     shares: null,
+    portfolio_eligible: false,
+    portfolio_holdings: null,
+    portfolio: null,
     ...overrides,
   }
 }
