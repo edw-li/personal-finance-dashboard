@@ -82,6 +82,22 @@ class AccountMappingOut(BaseModel):
     holding_less_loan: bool = False
 
 
+class PortfolioLinkOut(BaseModel):
+    """What the overview says about an account's Portfolio link (2026-12-18 portfolio positions
+    spec §7.5)."""
+
+    account: str
+    rest_account: str | None  # an awards link's second label
+    award_cost: Literal["close", "none"]
+    status: Literal["active", "paused"]
+    paused_reason: str | None
+    problem: str | None  # set when the last read could not be applied
+    positions: int  # positions on the page: every one not left off
+    stand_ins: list[str]  # the tickers shown in place of another symbol, sorted
+    needs_choice: int  # positions not left off that wait for a ticker to be shown as
+    applied_at: datetime | None
+
+
 class ConnectionAccountOut(BaseModel):
     id: int
     name: str
@@ -98,6 +114,12 @@ class ConnectionAccountOut(BaseModel):
     # stock: present whether or not the account is split yet, so the dialog can show the
     # arithmetic before anything is saved.
     shares: SharesPreviewOut | None = None
+    # A SnapTrade account that is not a card or loan kind: it can keep Portfolio accounts up
+    # to date (positions spec §7.5).
+    portfolio_eligible: bool = False
+    # Holdings in its newest reading, cash positions left out; null when none was read.
+    portfolio_holdings: int | None = None
+    portfolio: PortfolioLinkOut | None = None
 
 
 class ConnectionOut(BaseModel):
@@ -361,3 +383,146 @@ class MonthProposalOut(BaseModel):
     window_end: date
     rows: list[ProposalRowOut]
     summary: ProposalSummaryOut
+
+
+# ── Linking a brokerage account to Portfolio (2026-12-18 portfolio positions spec §7) ─────────
+
+
+class PortfolioPositionIn(BaseModel):
+    """One holding the reader chose something for; every field but the two keys is optional.
+    `shown_as: ""` means "itself"; `cost` is a carried cost in dollars."""
+
+    part: Literal["all", "espp", "rest"]
+    symbol: str = Field(min_length=1, max_length=20)
+    shown_as: str | None = Field(default=None, max_length=20)
+    left_off: bool | None = None
+    cost: Decimal | None = Field(default=None, allow_inf_nan=False)
+
+
+class PortfolioKeepIn(BaseModel):
+    """A typed position no longer held that stays as a typed row."""
+
+    account: str = Field(max_length=120)
+    security_id: int
+
+
+class PortfolioLinkIn(BaseModel):
+    """The body of the preview and of the save: the same body saves what it previewed. The
+    labels are checked by the service, for its sentences. `award_cost` left out keeps the
+    stored one (`close` on a first link); `keep` null is the default (none on a first link,
+    all of them on a linked account)."""
+
+    account: str = Field(max_length=200)
+    rest_account: str | None = Field(default=None, max_length=200)
+    award_cost: Literal["close", "none"] | None = None
+    positions: list[PortfolioPositionIn] = Field(default_factory=list, max_length=500)
+    keep: list[PortfolioKeepIn] | None = Field(default=None, max_length=500)
+
+
+class PreviewFiguresOut(BaseModel):
+    """A row's figures: shares a plain decimal, the average cost per share to four places,
+    the cost basis in cents."""
+
+    shares: str
+    avg_cost: str | None
+    cost: Money
+
+
+class PreviewStandInOut(BaseModel):
+    units: str  # the plan's units
+    price: str | None  # the plan's price per unit
+    value: Money | None
+    quote: str | None  # the stand-in's latest price
+    suggested: bool  # chosen by the preview, not by the reader (first link only)
+
+
+class PreviewCarriedPartOut(BaseModel):
+    on: date | None  # the deposit's day; null for units no deposit explains
+    units: str
+    of: str | None  # the deposit's own units
+    close: str | None  # what one unit cost
+    cost: Money
+
+
+class PreviewCarriedOut(BaseModel):
+    before: Money | None  # the typed cost it starts from
+    added: Money
+    estimate: bool  # some units were costed at a price, with no deposit to explain them
+    parts: list[PreviewCarriedPartOut]
+
+
+class PreviewRowOut(BaseModel):
+    key: str
+    part: Literal["all", "espp", "rest"]
+    account: str
+    symbol: str
+    name: str | None
+    ticker: str | None
+    security_id: int | None
+    new_security: bool
+    public: bool
+    status: Literal[
+        "same", "shares", "cost", "added", "removed", "left_off", "needs_choice", "unvalued"
+    ]
+    before: PreviewFiguresOut | None
+    after: PreviewFiguresOut | None
+    cost_source: Literal["reported", "lots", "carried", "none"] | None
+    stand_in: PreviewStandInOut | None
+    carried: PreviewCarriedOut | None
+    kept: bool
+    realized: Money | None
+
+
+class PreviewLotOut(BaseModel):
+    purchase_date: date
+    units: str
+    price: str
+    cost: Money
+
+
+class PreviewAwardsOut(BaseModel):
+    ticker: str
+    held: str
+    lot_units: str
+    lots: list[PreviewLotOut]
+    deposits_read: bool  # the vests were read from the brokerage's activity list
+
+
+class PreviewTilesOut(BaseModel):
+    same: int
+    shares: int
+    cost: int
+    removed: int
+    added: int
+
+
+class PreviewLeftOutOut(BaseModel):
+    symbol: str
+    name: str | None
+    value: Money | None
+
+
+class PortfolioLinkPreviewOut(BaseModel):
+    """What a link would change today. With `ready` false, `reason` says why and every other
+    field is empty or null."""
+
+    ready: bool
+    reason: str | None = None
+    read_on: date | None = None
+    read_at: datetime | None = None
+    institution: str | None = None
+    account_name: str | None = None
+    account: str | None = None
+    rest_account: str | None = None
+    award_cost: Literal["close", "none"] | None = None
+    linked: bool = False
+    new_accounts: list[str] = []
+    awards: PreviewAwardsOut | None = None
+    tiles: PreviewTilesOut | None = None
+    cost_before: Money | None = None
+    cost_after: Money | None = None
+    value_before: Money | None = None
+    value_after: Money | None = None
+    rows: list[PreviewRowOut] = []
+    left_out: list[PreviewLeftOutOut] = []
+    dividends_removed: int = 0

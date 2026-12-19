@@ -1,0 +1,778 @@
+"""Linking a brokerage account to Portfolio accounts (2026-12-18 portfolio positions spec §7):
+the one plan behind the preview and the save, the save itself, a re-review, and the way back.
+Invented names and figures only."""
+
+from datetime import UTC, date, datetime
+from decimal import Decimal
+
+import pytest
+from sqlalchemy import func, select
+
+from app.models import (
+    AppSetting,
+    Connection,
+    DividendPayment,
+    EsppLot,
+    PortfolioAccount,
+    PortfolioLink,
+    PortfolioLinkChange,
+    PortfolioLinkPosition,
+    PositionTransaction,
+    PriceHistory,
+    Security,
+)
+from app.schemas.connections import PortfolioLinkIn
+from app.services.connections.mapping import NotFound, Refused
+from app.services.connections.position_link import (
+    NOT_READY,
+    NotReady,
+    plan_link,
+    remove_link,
+    remove_login_links,
+    save_link,
+)
+from app.services.portfolio_accounts import resolve_portfolio_account
+from tests import connections_factories as cf
+from tests.test_position_store import folded, held, lines_of, positions_of, read, rows_in, security
+
+D = Decimal
+TODAY = date(2027, 1, 14)
+NOW = datetime(2027, 1, 14, 22, 0, tzinfo=UTC)
+TAXABLE = "Example Taxable"
+PLAN = "Example Plan"
+ESPP = "Example ESPP"
+AWARDS = "Example Awards"
+
+
+async def brokerage(
+    db, entries, *, kind="investment", external_id="st-1", connection=None, **reading
+):
+    """A SnapTrade account with today's reading of `entries` (None: no reading)."""
+    if connection is None:
+        connection = await cf.login(
+            db, "auth-1", provider="snaptrade", institution="Example Brokerage"
+        )
+    row = await cf.external(db, connection, external_id, kind=kind, name="Individual")
+    await db.commit()
+    if entries is not None:
+        await read(db, row, entries, **reading)
+    return row
+
+
+async def typed(
+    db,
+    label: str,
+    ticker: str,
+    shares: str,
+    price: str,
+    *,
+    type: str = "buy",
+    source: str = "ui",
+    fees: str | None = None,
+    txn_date: date | None = None,
+    sort_index: int = 10,
+) -> PositionTransaction:
+    account, _ = await resolve_portfolio_account(db, label)
+    sec = await db.scalar(select(Security).where(Security.ticker == ticker))
+    txn = PositionTransaction(
+        security_id=sec.id,
+        portfolio_account=account,
+        type=type,
+        txn_date=txn_date,
+        shares=D(shares),
+        price=D(price),
+        fees=None if fees is None else D(fees),
+        sort_index=sort_index,
+        source=source,
+        import_key=sort_index if source == "import" else None,
+    )
+    db.add(txn)
+    await db.commit()
+    return txn
+
+
+def body(account: str = TAXABLE, **values) -> PortfolioLinkIn:
+    return PortfolioLinkIn(account=account, **values)
+
+
+async def plan(db, row, **values):
+    return (await plan_link(db, row.id, body(**values), today=TODAY)).preview
+
+
+async def save(db, row, **values) -> None:
+    await save_link(db, row.id, body(**values), today=TODAY, now=NOW)
+    await db.commit()
+
+
+def by_key(preview) -> dict:
+    return {r.key: r for r in preview.rows}
+
+
+def figures(r) -> tuple:
+    return (
+        None if r.before is None else (r.before.shares, r.before.avg_cost, str(r.before.cost)),
+        None if r.after is None else (r.after.shares, r.after.avg_cost, str(r.after.cost)),
+    )
+
+
+async def link_row(db, row) -> PortfolioLink:
+    return await db.scalar(
+        select(PortfolioLink)
+        .where(PortfolioLink.connection_account_id == row.id)
+        .execution_options(populate_existing=True)
+    )
+
+
+async def count(db, model, *where) -> int:
+    return await db.scalar(select(func.count()).select_from(model).where(*where))
+
+
+# --- ready or not ------------------------------------------------------------------------------
+
+
+async def test_an_account_whose_holdings_were_read_before_costs_is_not_ready(db):
+    row = await brokerage(db, None)
+    await cf.reading(db, row, TODAY, "300.00", holdings=[("ACMT", "12", "25.00")])
+    await db.commit()
+    preview = await plan(db, row)
+    assert preview.ready is False and preview.reason == NOT_READY
+    assert preview.model_dump(exclude={"ready", "reason"}) == {
+        "read_on": None,
+        "read_at": None,
+        "institution": None,
+        "account_name": None,
+        "account": None,
+        "rest_account": None,
+        "award_cost": None,
+        "linked": False,
+        "new_accounts": [],
+        "awards": None,
+        "tiles": None,
+        "cost_before": None,
+        "cost_after": None,
+        "value_before": None,
+        "value_after": None,
+        "rows": [],
+        "left_out": [],
+        "dividends_removed": 0,
+    }
+    with pytest.raises(NotReady):
+        await save_link(db, row.id, body(), today=TODAY, now=NOW)
+
+
+async def test_an_account_never_read_is_not_ready_and_an_empty_list_is(db):
+    row = await brokerage(db, None)
+    assert (await plan(db, row)).ready is False
+    await read(db, row, [])
+    preview = await plan(db, row)
+    assert preview.ready is True and preview.rows == [] and preview.new_accounts == [TAXABLE]
+
+
+# --- a plain first link ------------------------------------------------------------------------
+
+
+async def plain_setup(db):
+    await security(db, "ACMT", price="25.00")
+    await security(db, "ACMY", price="40.00")
+    await security(db, "ACMZ", price="5.00")
+    await typed(db, TAXABLE, "ACMT", "10", "20", sort_index=10)
+    await typed(db, TAXABLE, "ACMY", "6", "30", sort_index=20, source="import")
+    await typed(db, TAXABLE, "ACMY", "1", "36", type="sell", sort_index=30, source="import")
+    await typed(db, TAXABLE, "ACMZ", "4", "5", sort_index=40)
+    return await brokerage(
+        db,
+        [
+            held("ACMT", "12", "25.00", "20.5", kind="etf", name="Acme Total Market"),
+            held("ACMX", "3.5", "10.00", "7.123456", name="Acme Index"),
+            held("CASHX", "250", "1.00", "1", cash_equivalent=True, name="Core Money Market"),
+        ],
+        cash="0",
+    )
+
+
+async def test_a_first_link_previews_what_the_save_then_writes(db):
+    row = await plain_setup(db)
+    preview = await plan(db, row)
+    assert preview.ready and preview.linked is False
+    assert (preview.institution, preview.account_name, preview.read_on) == (
+        "Example Brokerage",
+        "Individual",
+        TODAY,
+    )
+    assert preview.new_accounts == []
+    rows = by_key(preview)
+    assert set(rows) == {
+        "all:ACMT",
+        "all:ACMX",
+        f"removed:{TAXABLE}:ACMY",
+        f"removed:{TAXABLE}:ACMZ",
+    }
+    acmt = rows["all:ACMT"]
+    assert (acmt.status, acmt.cost_source, acmt.public, acmt.new_security) == (
+        "shares",
+        "reported",
+        True,
+        False,
+    )
+    assert figures(acmt) == (("10", "20.0000", "200.00"), ("12", "20.5000", "246.00"))
+    acmx = rows["all:ACMX"]
+    assert (acmx.status, acmx.new_security, acmx.security_id, acmx.before) == (
+        "added",
+        True,
+        None,
+        None,
+    )
+    assert figures(acmx)[1] == ("3.5", "7.1229", "24.93")
+    acmy = rows[f"removed:{TAXABLE}:ACMY"]
+    assert (acmy.status, acmy.kept, acmy.after, str(acmy.realized)) == (
+        "removed",
+        False,
+        None,
+        "6.00",
+    )
+    assert rows[f"removed:{TAXABLE}:ACMZ"].realized is None
+    assert preview.tiles.model_dump() == {
+        "same": 0,
+        "shares": 1,
+        "cost": 0,
+        "removed": 2,
+        "added": 1,
+    }
+    assert [(e.symbol, e.name, str(e.value)) for e in preview.left_out] == [
+        ("CASHX", "Core Money Market", "250.00")
+    ]
+    # 200 + 5 × 30 + 20; 10 × 25 + 5 × 40 + 4 × 5 before; the new ACMX at the read's price after.
+    assert (str(preview.cost_before), str(preview.cost_after)) == ("370.00", "270.93")
+    assert (str(preview.value_before), str(preview.value_after)) == ("470.00", "335.00")
+
+    await save(db, row)
+    assert await folded(db, TAXABLE) == {
+        "ACMT": (D("12"), D("246.00")),
+        "ACMX": (D("3.5"), D("24.93")),
+    }
+    assert await rows_in(db, TAXABLE, "ui") == {}
+    assert await rows_in(db, TAXABLE, "import") == {}
+    link = await link_row(db, row)
+    assert (link.status, link.account, link.rest_account, link.award_cost) == (
+        "active",
+        TAXABLE,
+        None,
+        "close",
+    )
+    assert link.before == [
+        {
+            "ticker": "ACMT",
+            "account": TAXABLE,
+            "type": "buy",
+            "txn_date": None,
+            "shares": "10.000000",
+            "price": "20.0000",
+            "fees": None,
+            "split_factor": None,
+            "notes": None,
+            "source": "ui",
+        },
+        {**link.before[1], "ticker": "ACMY", "type": "buy", "source": "import"},
+        {**link.before[2], "ticker": "ACMY", "type": "sell", "source": "import"},
+        {**link.before[3], "ticker": "ACMZ", "type": "buy", "source": "ui"},
+    ]
+    # One line for the save, none per holding.
+    assert await lines_of(db, link) == [
+        (
+            "linked",
+            TAXABLE,
+            None,
+            "Linked: 0 stay as they are, 1 share counts change, 0 average costs change, "
+            "2 no longer held, 1 added",
+            None,
+        )
+    ]
+
+    again = await plan(db, row)
+    assert again.linked is True
+    assert again.tiles.model_dump() == {"same": 2, "shares": 0, "cost": 0, "removed": 0, "added": 0}
+    assert str(again.cost_before) == str(preview.cost_after)
+    assert str(again.value_before) == str(preview.value_after)
+
+
+async def test_kept_positions_stay_as_typed_rows_and_an_imported_one_becomes_typed(db):
+    row = await plain_setup(db)
+    acmy = await db.scalar(select(Security.id).where(Security.ticker == "ACMY"))
+    keep = [{"account": TAXABLE, "security_id": acmy}]
+    preview = await plan(db, row, keep=keep)
+    rows = by_key(preview)
+    assert rows[f"removed:{TAXABLE}:ACMY"].kept is True
+    assert rows[f"removed:{TAXABLE}:ACMZ"].kept is False
+    assert str(preview.cost_after) == "420.93"  # ACMY's 150 stays
+    await save(db, row, keep=keep)
+    assert set(await rows_in(db, TAXABLE, "ui")) == {"ACMY"}
+    assert await rows_in(db, TAXABLE, "import") == {}
+    assert (await folded(db, TAXABLE))["ACMY"] == (D("5"), D("150.00"))
+    assert [entry["ticker"] for entry in (await link_row(db, row)).before] == ["ACMT", "ACMZ"]
+
+
+async def test_a_preview_writes_nothing(db, forbid_writes):
+    row = await plain_setup(db)
+    before = await count(db, PositionTransaction)
+    with forbid_writes():
+        await plan(db, row, positions=[{"part": "all", "symbol": "ACMX", "left_off": True}])
+    assert await count(db, PositionTransaction) == before
+    assert await count(db, PortfolioLink) == 0
+    assert await count(db, PortfolioAccount) == 1
+
+
+async def test_a_new_label_is_named_and_made_only_by_the_save(db):
+    row = await brokerage(db, [held("ACMT", "2", "25.00", "20")])
+    preview = await plan(db, row, account="  Example New  ")
+    assert (preview.account, preview.new_accounts) == ("Example New", ["Example New"])
+    assert await count(db, PortfolioAccount) == 0
+    await save(db, row, account="Example New")
+    assert await count(db, PortfolioAccount, PortfolioAccount.label == "Example New") == 1
+
+
+async def test_left_off_and_a_choice_for_a_holding_not_listed(db):
+    row = await brokerage(db, [held("ACMT", "2", "25.00", "20"), held("ACMX", "1", "10.00", "9")])
+    positions = [
+        {"part": "all", "symbol": "acmx", "left_off": True},
+        {"part": "all", "symbol": "ACMQ", "left_off": True},  # not listed: ignored
+    ]
+    preview = await plan(db, row, positions=positions)
+    assert by_key(preview)["all:ACMX"].status == "left_off"
+    assert preview.tiles.added == 1
+    await save(db, row, positions=positions)
+    assert set(await rows_in(db, TAXABLE)) == {"ACMT"}
+    stored = await positions_of(db, await link_row(db, row))
+    assert stored[("all", "ACMX")].left_off is True
+    assert ("all", "ACMQ") not in stored
+
+
+# --- refusals ----------------------------------------------------------------------------------
+
+
+async def refused(db, row, **values) -> str:
+    with pytest.raises(Refused) as caught:
+        await plan_link(db, row.id, body(**values), today=TODAY)
+    return caught.value.message
+
+
+async def test_refusals_say_why(db):
+    await security(db, "ACMX", price="50.00")
+    row = await brokerage(
+        db,
+        [
+            held("PLN1", "40", "25.00", exchange=None, kind="other"),
+            held("PLN2", "10", "10.00", exchange=None, kind="other"),
+            held("ACMT", "1", "10.00", "9"),
+        ],
+    )
+    assert "1 to 80" in await refused(db, row, account="   ")
+    assert "1 to 80" in await refused(db, row, account="x" * 81)
+    assert "two different" in await refused(db, row, account=ESPP, rest_account=f" {ESPP}")
+    assert "No security has the ticker ACMQ" in await refused(
+        db, row, positions=[{"part": "all", "symbol": "PLN1", "shown_as": "acmq"}]
+    )
+    both = [
+        {"part": "all", "symbol": "PLN1", "shown_as": "ACMX"},
+        {"part": "all", "symbol": "PLN2", "shown_as": "ACMX"},
+    ]
+    assert "cannot both be shown as ACMX" in await refused(db, row, positions=both)
+    assert "not carried" in await refused(
+        db, row, positions=[{"part": "all", "symbol": "ACMT", "cost": "5"}]
+    )
+    assert "below zero" in await refused(
+        db, row, positions=[{"part": "all", "symbol": "PLN1", "cost": "-1"}]
+    )
+    assert "Set the ESPP ticker" in await refused(db, row, account=ESPP, rest_account=AWARDS)
+    db.add(AppSetting(key="espp_ticker", value={"value": "ACME"}))
+    await db.commit()
+    assert "does not hold ACME" in await refused(db, row, account=ESPP, rest_account=AWARDS)
+
+
+async def test_a_label_kept_by_another_account_is_refused(db):
+    first = await brokerage(db, [held("ACMT", "1", "10.00", "9")])
+    await save(db, first, account=ESPP, rest_account=None)
+    connection = await db.get(Connection, first.connection_id)
+    second = await brokerage(
+        db, [held("ACMT", "1", "10.00", "9")], external_id="st-2", connection=connection
+    )
+    assert (
+        await refused(db, second, account=ESPP)
+        == f"{ESPP} is already kept up to date by Individual."
+    )
+    link = await link_row(db, first)
+    link.rest_account = AWARDS
+    await db.commit()
+    assert "already kept" in await refused(db, second, account=TAXABLE, rest_account=AWARDS)
+    # The account's own link is no conflict.
+    assert (await plan(db, first, account=ESPP)).ready
+
+
+async def test_only_a_snaptrade_account_that_is_not_a_card_or_loan_can_link(db):
+    bank = await cf.login(db, "item-1")
+    plaid_row = await cf.external(db, bank, "a-1", kind="investment")
+    card = await brokerage(db, [held("ACMT", "1", "10.00", "9")], kind="credit")
+    await db.commit()
+    assert "SnapTrade" in await refused(db, plaid_row)
+    assert "SnapTrade" in await refused(db, card)
+    with pytest.raises(NotFound):
+        await plan_link(db, 9999, body(), today=TODAY)
+
+
+# --- holdings with no public quote ---------------------------------------------------------------
+
+
+async def fund_setup(db):
+    await security(db, "ACMX", price="50.00")
+    await security(db, "ACMT", price="30.00")
+    await security(db, "ACMV", price="40.00")
+    # Worth 900, 150 and 1500: ACMX within 25% of PLN1 (1000) and PLN3 (750), ACMT not of
+    # PLN2's 100, ACMV of none.
+    await typed(db, PLAN, "ACMX", "18", "38.8888", sort_index=10)
+    await typed(db, PLAN, "ACMT", "5", "20", sort_index=20)
+    await typed(db, PLAN, "ACMV", "37.5", "20", sort_index=30)
+    return await brokerage(
+        db,
+        [
+            held("PLN1", "40", "25.00", exchange=None, kind="other", name="Plan Fund One"),
+            held("PLN2", "10", "10.00", exchange=None, kind="other"),
+            held("PLN3", "30", "25.00", exchange=None, kind="other"),
+        ],
+    )
+
+
+async def test_a_first_link_suggests_stand_ins_and_seeds_their_carried_cost(db):
+    row = await fund_setup(db)
+    preview = await plan(db, row, account=PLAN)
+    rows = by_key(preview)
+    pln1, pln2, pln3 = rows["all:PLN1"], rows["all:PLN2"], rows["all:PLN3"]
+    # ACMX is 10% from PLN1 and 17% from PLN3: suggested once, to the closer.
+    assert (pln1.ticker, pln1.stand_in.suggested, pln1.public) == ("ACMX", True, False)
+    assert pln1.stand_in.model_dump() == {
+        "units": "40",
+        "price": "25.0000",
+        "value": D("1000.00"),
+        "quote": "50.0000",
+        "suggested": True,
+    }
+    assert (pln3.ticker, pln3.stand_in) == ("PLN3", None)
+    assert (pln2.ticker, pln2.new_security, pln2.cost_source) == ("PLN2", True, "carried")
+    # 20 shares as ACMX against 18 typed: 700.00 typed + 2 × 50 at the quote, an estimate.
+    assert figures(pln1) == (("18", "38.8889", "700.00"), ("20", "40.0000", "800.00"))
+    assert pln1.carried.model_dump() == {
+        "before": D("700.00"),
+        "added": D("100.00"),
+        "estimate": True,
+        "parts": [{"on": None, "units": "2", "of": None, "close": "50.0000", "cost": D("100.00")}],
+    }
+    # No typed position: everything costed at the read's price.
+    assert pln2.carried.before is None and str(pln2.carried.added) == "100.00"
+    assert {r.key for r in preview.rows if r.status == "removed"} == {
+        f"removed:{PLAN}:ACMT",
+        f"removed:{PLAN}:ACMV",
+    }
+
+    await save(db, row, account=PLAN)
+    assert await folded(db, PLAN) == {
+        "ACMX": (D("20"), D("800.00")),
+        "PLN2": (D("10"), D("100.00")),
+        "PLN3": (D("30"), D("750.00")),
+    }
+    stored = await positions_of(db, await link_row(db, row))
+    assert (stored[("all", "PLN1")].shown_as, stored[("all", "PLN1")].carried_cost) == (
+        "ACMX",
+        D("800.00"),
+    )
+    # A re-review suggests nothing, and keeps the stored choice.
+    again = by_key(await plan(db, row, account=PLAN))
+    assert again["all:PLN1"].ticker == "ACMX" and again["all:PLN1"].stand_in.suggested is False
+    assert again["all:PLN1"].status == "same"
+
+
+async def test_the_carried_seed_averages_out_when_the_row_will_hold_fewer_shares(db):
+    await security(db, "ACMX", price="50.00")
+    await typed(db, PLAN, "ACMX", "25", "40", sort_index=10)  # 1000, against PLN1's 1000
+    row = await brokerage(db, [held("PLN1", "40", "25.00", exchange=None, kind="other")])
+    pln1 = by_key(await plan(db, row, account=PLAN))["all:PLN1"]
+    # 20 shares of 25 typed: 1000 × 20 ÷ 25.
+    assert figures(pln1)[1] == ("20", "40.0000", "800.00")
+    assert pln1.carried.model_dump() == {
+        "before": D("1000.00"),
+        "added": D("0.00"),
+        "estimate": False,
+        "parts": [],
+    }
+
+
+async def test_a_carried_cost_the_reader_types_is_used_as_is(db):
+    await security(db, "ACMX", price="50.00")
+    row = await brokerage(db, [held("PLN1", "40", "25.00", exchange=None, kind="other")])
+    positions = [{"part": "all", "symbol": "PLN1", "shown_as": "ACMX", "cost": "777.777"}]
+    pln1 = by_key(await plan(db, row, account=PLAN, positions=positions))["all:PLN1"]
+    assert pln1.stand_in.suggested is False
+    assert figures(pln1)[1] == ("20", "38.8890", "777.78")
+    await save(db, row, account=PLAN, positions=positions)
+    assert await folded(db, PLAN) == {"ACMX": (D("20"), D("777.78"))}
+
+
+async def test_a_fund_whose_symbol_a_quote_fed_security_has_needs_a_choice(db):
+    await security(db, "PLN1", price="9.00")
+    row = await brokerage(db, [held("PLN1", "40", "25.00", exchange=None, kind="other")])
+    pln1 = by_key(await plan(db, row, account=PLAN))["all:PLN1"]
+    assert (pln1.status, pln1.ticker, pln1.after, pln1.carried) == (
+        "needs_choice",
+        None,
+        None,
+        None,
+    )
+    await save(db, row, account=PLAN)
+    assert await rows_in(db, PLAN) == {}
+    assert (await positions_of(db, await link_row(db, row)))[("all", "PLN1")].needs_choice
+
+
+async def test_the_automatic_dividends_of_a_stand_in_are_deleted(db):
+    acmx = await security(db, "ACMX", price="50.00")
+    await typed(db, PLAN, "ACMX", "20", "40", sort_index=10)
+    account = await db.scalar(select(PortfolioAccount).where(PortfolioAccount.label == PLAN))
+    for source, day in (
+        ("auto", date(2026, 12, 1)),
+        ("auto", date(2026, 9, 1)),
+        ("manual", date(2026, 6, 1)),
+    ):
+        db.add(
+            DividendPayment(
+                security_id=acmx.id,
+                portfolio_account=account,
+                pay_date=day,
+                ex_date=day if source == "auto" else None,
+                amount=D("3.00"),
+                source=source,
+            )
+        )
+    await db.commit()
+    row = await brokerage(db, [held("PLN1", "40", "25.00", exchange=None, kind="other")])
+    preview = await plan(db, row, account=PLAN)
+    assert preview.dividends_removed == 2
+    await save(db, row, account=PLAN)
+    assert await count(db, DividendPayment) == 1
+    assert await count(db, DividendPayment, DividendPayment.source == "manual") == 1
+
+
+# --- an awards account -------------------------------------------------------------------------
+
+
+async def awards_setup(db, *, deposits=None):
+    db.add(AppSetting(key="espp_ticker", value={"value": "ACME"}))
+    acme = await security(db, "ACME", price="20.00")
+    for bought, shares, price in ((date(2026, 6, 30), "10", "8.5"), (date(2026, 12, 31), "5", "9")):
+        db.add(
+            EsppLot(
+                purchase_date=bought,
+                qualifying_date=date(2028, 6, 30),
+                shares=D(shares),
+                subscription_price=D(price),
+                purchase_fmv=D("12"),
+                purchase_price=D(price),
+            )
+        )
+    db.add(PriceHistory(security_id=acme.id, price_date=date(2027, 1, 7), close=D("18.00")))
+    await db.commit()
+    return await brokerage(db, [held("ACME", "40", "20.00")], deposits=deposits)
+
+
+async def test_an_awards_link_divides_the_employers_stock_and_costs_the_vests_at_the_close(db):
+    deposits = [{"on": "2027-01-08", "units": "10", "award": True}]
+    row = await awards_setup(db, deposits=deposits)
+    preview = await plan(db, row, account=ESPP, rest_account=AWARDS)
+    assert preview.awards.model_dump() == {
+        "ticker": "ACME",
+        "held": "40",
+        "lot_units": "15",
+        "lots": [
+            {
+                "purchase_date": date(2026, 6, 30),
+                "units": "10",
+                "price": "8.5000",
+                "cost": D("85.00"),
+            },
+            {
+                "purchase_date": date(2026, 12, 31),
+                "units": "5",
+                "price": "9.0000",
+                "cost": D("45.00"),
+            },
+        ],
+        "deposits_read": True,
+    }
+    rows = by_key(preview)
+    espp, rest = rows["espp:ACME"], rows["rest:ACME"]
+    assert (espp.account, espp.cost_source, figures(espp)[1]) == (
+        ESPP,
+        "lots",
+        ("15", "8.6667", "130.00"),
+    )
+    # 10 at the 7th's close (the 8th has none), 15 no vest explains at the read's price.
+    assert (rest.account, rest.cost_source) == (AWARDS, "carried")
+    assert figures(rest)[1] == ("25", "19.2000", "480.00")
+    assert rest.carried.estimate is True
+    assert [(p.on, p.units, p.of, p.close) for p in rest.carried.parts] == [
+        (date(2027, 1, 8), "10", "10", "18.0000"),
+        (None, "15", None, "20.0000"),
+    ]
+    await save(db, row, account=ESPP, rest_account=AWARDS)
+    assert await folded(db, ESPP) == {"ACME": (D("15"), D("130.00"))}
+    assert await folded(db, AWARDS) == {"ACME": (D("25"), D("480.00"))}
+
+
+async def test_award_shares_with_no_cost_and_vests_not_read(db):
+    row = await awards_setup(db)
+    preview = await plan(db, row, account=ESPP, rest_account=AWARDS, award_cost="none")
+    assert preview.awards.deposits_read is False
+    rest = by_key(preview)["rest:ACME"]
+    assert (rest.cost_source, figures(rest)[1], rest.carried) == (
+        "none",
+        ("25", "0.0000", "0.00"),
+        None,
+    )
+    close = by_key(await plan(db, row, account=ESPP, rest_account=AWARDS))["rest:ACME"]
+    assert [(p.on, p.units) for p in close.carried.parts] == [(None, "25")]
+
+
+async def test_the_awards_block_is_offered_before_the_link_is_an_awards_link(db):
+    row = await awards_setup(db)
+    preview = await plan(db, row, account=ESPP)
+    assert preview.awards is not None and by_key(preview)["all:ACME"].cost_source == "carried"
+
+
+# --- re-reviewing ------------------------------------------------------------------------------
+
+
+async def test_a_re_review_that_changes_nothing_records_nothing(db):
+    row = await plain_setup(db)
+    await save(db, row)
+    link = await link_row(db, row)
+    await save(db, row)
+    assert [line[0] for line in await lines_of(db, link)] == ["linked"]
+
+
+async def test_a_re_review_applies_a_changed_setting_and_restarts_a_paused_link(db):
+    row = await plain_setup(db)
+    await save(db, row)
+    link = await link_row(db, row)
+    link.status, link.paused_reason = "paused", "Paused for a test."
+    await db.commit()
+    # A typed row of a ticker the link writes, added since: the review takes it over.
+    await typed(db, TAXABLE, "ACMT", "1", "1", sort_index=500)
+    positions = [{"part": "all", "symbol": "ACMX", "left_off": True}]
+    preview = await plan(db, row, positions=positions)
+    assert by_key(preview)["all:ACMX"].status == "left_off"
+    assert by_key(preview)["all:ACMT"].status == "shares"
+    await save(db, row, positions=positions)
+    link = await link_row(db, row)
+    assert (link.status, link.paused_reason) == ("active", None)
+    assert set(await rows_in(db, TAXABLE)) == {"ACMT"}
+    assert await rows_in(db, TAXABLE, "ui") == {}
+    assert [entry["ticker"] for entry in link.before] == ["ACMT", "ACMY", "ACMY", "ACMZ", "ACMT"]
+    assert [line[3].split(":")[0] for line in await lines_of(db, link)] == ["Linked", "Reviewed"]
+
+
+async def test_a_re_review_changes_the_cost_of_award_shares(db):
+    row = await awards_setup(db)
+    await save(db, row, account=ESPP, rest_account=AWARDS, award_cost="none")
+    assert await folded(db, AWARDS) == {"ACME": (D("25"), D("0.00"))}
+    await save(db, row, account=ESPP, rest_account=AWARDS, award_cost="close")
+    assert (await link_row(db, row)).award_cost == "close"
+    assert await folded(db, AWARDS) == {"ACME": (D("25"), D("500.00"))}
+    # Left out, award_cost is kept as stored.
+    preview = await plan_link(
+        db, row.id, PortfolioLinkIn(account=ESPP, rest_account=AWARDS), today=TODAY
+    )
+    assert preview.preview.award_cost == "close"
+
+
+async def test_by_default_a_linked_account_keeps_typed_positions_no_longer_held(db):
+    row = await brokerage(db, [held("ACMT", "2", "25.00", "20")])
+    await save(db, row)
+    await security(db, "ACMY", price="40.00")
+    await typed(db, TAXABLE, "ACMY", "1", "30", sort_index=600)
+    acmy = by_key(await plan(db, row))[f"removed:{TAXABLE}:ACMY"]
+    assert (acmy.status, acmy.kept) == ("removed", True)
+    await save(db, row)
+    assert set(await rows_in(db, TAXABLE, "ui")) == {"ACMY"}
+
+
+async def test_moving_a_link_to_another_label_releases_the_old_rows_as_typed_rows(db):
+    row = await brokerage(db, [held("ACMT", "2", "25.00", "20")])
+    await save(db, row)
+    await save(db, row, account="Example Other")
+    assert set(await rows_in(db, TAXABLE, "ui")) == {"ACMT"}
+    assert set(await rows_in(db, "Example Other")) == {"ACMT"}
+
+
+# --- the way back ------------------------------------------------------------------------------
+
+
+async def test_unlinking_keeps_the_rows_as_typed_rows(db):
+    row = await plain_setup(db)
+    await save(db, row)
+    link = await link_row(db, row)
+    assert await remove_link(db, row.id, rows="keep") == 0
+    await db.commit()
+    assert await count(db, PortfolioLink) == 0
+    assert await count(db, PortfolioLinkPosition) == 0
+    assert await count(db, PortfolioLinkChange) == 0
+    assert await rows_in(db, TAXABLE) == {}
+    assert set(await rows_in(db, TAXABLE, "ui")) == {"ACMT", "ACMX"}
+    assert link.id is not None
+
+
+async def test_unlinking_with_restore_puts_back_the_rows_from_before_in_their_order(db):
+    row = await plain_setup(db)
+    await save(db, row)
+    link = await link_row(db, row)
+    link.before = [
+        *link.before,
+        {**link.before[0], "ticker": "ACMQ"},  # its security is gone
+        {**link.before[0], "account": "Example Old", "txn_date": "2026-03-02", "fees": "1.50"},
+    ]
+    await db.commit()
+    assert await remove_link(db, row.id, rows="restore") == 1
+    await db.commit()
+    assert await rows_in(db, TAXABLE) == {}
+    txns = list(
+        (
+            await db.execute(
+                select(PositionTransaction).order_by(
+                    PositionTransaction.sort_index, PositionTransaction.id
+                )
+            )
+        ).scalars()
+    )
+    assert [(t.account, t.source, t.type, t.shares) for t in txns] == [
+        (TAXABLE, "ui", "buy", D("10")),
+        (TAXABLE, "ui", "buy", D("6")),
+        (TAXABLE, "ui", "sell", D("1")),
+        (TAXABLE, "ui", "buy", D("4")),
+        ("Example Old", "ui", "buy", D("10")),
+    ]
+    assert (txns[-1].txn_date, txns[-1].fees) == (date(2026, 3, 2), D("1.50"))
+    assert await folded(db, TAXABLE) == {
+        "ACMT": (D("10"), D("200.00")),
+        "ACMY": (D("5"), D("150.00")),
+        "ACMZ": (D("4"), D("20.00")),
+    }
+
+
+async def test_removing_a_login_removes_its_links_and_keeps_their_rows(db):
+    row = await brokerage(db, [held("ACMT", "2", "25.00", "20")])
+    await save(db, row)
+    await remove_login_links(db, row.connection_id)
+    await db.commit()
+    assert await count(db, PortfolioLink) == 0
+    assert set(await rows_in(db, TAXABLE, "ui")) == {"ACMT"}
+
+
+async def test_unlinking_an_account_with_no_link_changes_nothing_and_an_unknown_one_is_404(db):
+    row = await brokerage(db, [held("ACMT", "2", "25.00", "20")])
+    assert await remove_link(db, row.id, rows="restore") == 0
+    with pytest.raises(NotFound):
+        await remove_link(db, 9999, rows="keep")
