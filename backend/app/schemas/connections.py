@@ -14,6 +14,10 @@ from typing import Annotated, Literal
 from pydantic import BaseModel, Field, PlainSerializer, model_validator
 
 CENT = Decimal("0.01")
+# A carried cost is kept in a Numeric(14,2) column (portfolio_link_positions.carried_cost): a
+# figure past it is refused as a 422, not a database error. Positions (schemas/positions.py)
+# refuses the same figure the same way.
+CARRIED_LIMIT = Decimal("1e12")
 
 # Two places always: a Numeric(14,2) column already reads that way, but a value computed in
 # Python (a sum, a negation of zero) may not, and the browser compares the strings.
@@ -398,7 +402,11 @@ class PortfolioPositionIn(BaseModel):
     symbol: str = Field(min_length=1, max_length=64)
     shown_as: str | None = Field(default=None, max_length=20)
     left_off: bool | None = None
-    cost: Decimal | None = Field(default=None, allow_inf_nan=False)
+    # Bounded both ways by what the column holds; a negative figure within them reaches the
+    # service, which refuses it with its own sentence.
+    cost: Decimal | None = Field(
+        default=None, allow_inf_nan=False, gt=-CARRIED_LIMIT, lt=CARRIED_LIMIT
+    )
 
 
 class PortfolioKeepIn(BaseModel):

@@ -430,7 +430,9 @@ Writes nothing. Body `PortfolioLinkIn`:
   characters). `rest_account` makes it an awards link; it is refused unless the ESPP ticker is set and the
   account's newest reading holds that ticker.
 - `positions`: only the holdings the reader chose something for; each field is optional. `shown_as: ""`
-  means "itself". `cost` is a carried cost in dollars and is refused for a holding whose cost is not carried.
+  means "itself". `cost` is a carried cost in dollars and is refused for a holding whose cost is not carried;
+  its size is below 10¹² (`CARRIED_LIMIT`, what `carried_cost` holds, as Positions' carried cost is), a
+  figure past it a 422 from the schema, and a negative one within it refused by the plan's own sentence.
 - `keep`: the typed positions no longer held that stay as typed rows. Omitted (null) means the default: none
   on a first link, all of them when the account is already linked.
 

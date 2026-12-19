@@ -1970,6 +1970,28 @@ async def test_a_linked_account_is_not_moved_to_other_portfolio_accounts(
     assert again.json()["portfolio"]["award_cost"] == "none"
 
 
+@pytest.mark.parametrize("cost", ["1e30", "5000000000000", "-1e30"])
+async def test_a_carried_cost_past_what_the_column_holds_is_refused(
+    auth_client, db, providers, cost
+):
+    row_id = await linkable(db, [held("PLN1", "10", "30.00", exchange=None, kind="other")])
+    body = {**LINK_BODY, "positions": [{"part": "all", "symbol": "PLN1", "cost": cost}]}
+    for method, path in (("POST", "/portfolio/preview"), ("PUT", "/portfolio")):
+        resp = await auth_client.request(method, f"{BASE}/accounts/{row_id}{path}", json=body)
+        assert resp.status_code == 422, resp.text
+    assert (await db.execute(select(func.count()).select_from(PortfolioLink))).scalar_one() == 0
+    assert (await db.execute(select(PositionTransaction))).first() is None
+
+
+async def test_a_negative_carried_cost_is_refused_by_the_services_sentence(
+    auth_client, db, providers
+):
+    row_id = await linkable(db, [held("PLN1", "10", "30.00", exchange=None, kind="other")])
+    body = {**LINK_BODY, "positions": [{"part": "all", "symbol": "PLN1", "cost": "-1"}]}
+    resp = await auth_client.post(f"{BASE}/accounts/{row_id}/portfolio/preview", json=body)
+    assert sentence(resp) == "A cost basis cannot be below zero."
+
+
 async def test_a_holding_whose_symbol_is_too_long_for_a_ticker_can_be_shown_as_one(
     auth_client, db, providers
 ):

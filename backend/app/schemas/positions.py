@@ -11,7 +11,7 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, PlainSerializer
 
-from app.schemas.connections import Money
+from app.schemas.connections import CARRIED_LIMIT, Money
 from app.schemas.portfolio import TransactionOut
 
 UNIT = Decimal("0.000001")
@@ -33,7 +33,8 @@ PerShare = Annotated[Decimal, _places(PER_SHARE)]
 # cost Numeric(14,2). A figure past them is refused as a 422, not a database error.
 SHARES_LIMIT = Decimal("1e10")
 PER_SHARE_LIMIT = Decimal("1e10")
-CARRIED_LIMIT = Decimal("1e12")
+# CARRIED_LIMIT (the carried cost's) comes from schemas/connections.py: the link's body bounds a
+# carried cost by the same figure.
 
 
 class PositionLinkOut(BaseModel):
