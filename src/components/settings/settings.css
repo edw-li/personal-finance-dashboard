@@ -1007,6 +1007,8 @@
 .settings-scroll.connections-link-changes { max-height: min(40vh, 22rem); }
 .settings-scroll.connections-link-funds { max-height: min(40vh, 22rem); }
 .connections-link-table td { vertical-align: top; overflow-wrap: anywhere; }
+/* A figure never breaks inside itself: where the columns do not fit, the box scrolls sideways. */
+.connections-link-table .num { white-space: nowrap; overflow-wrap: normal; }
 .connections-link-holding { display: flex; flex-direction: column; gap: 0.1rem; }
 .connections-link-keep { display: flex; align-items: center; gap: 0.35rem; margin-top: 0.3rem; font-size: 0.8rem; }
 .connections-link-same { display: flex; flex-wrap: wrap; align-items: center; gap: 0.4rem; margin: 0; }

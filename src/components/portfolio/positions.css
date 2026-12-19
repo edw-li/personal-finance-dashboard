@@ -177,6 +177,11 @@
   gap: 0.4rem;
 }
 
+/* A choice of ticker reads from the left, as a name does; only figures sit to the right. */
+.position-dialog select.field-input {
+  text-align: left;
+}
+
 .position-dialog-foot {
   display: flex;
   flex-wrap: wrap;
