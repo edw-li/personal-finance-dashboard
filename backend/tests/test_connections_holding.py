@@ -297,14 +297,15 @@ def test_a_stored_cost_or_flag_of_the_wrong_kind_reads_as_none_or_false(extra, e
         (holdings_to_json(HELD), True),
         ([{"symbol": "ACMT", "units": "1"}, {"symbol": "ACME", "units": "2", "cost": None}], True),
         ([{"symbol": "ACMT", "name": None, "units": "10", "price": "100.00"}], False),
-        ([], False),
+        ([], True),
         (None, False),
         ("x", False),
         ([None], False),
     ],
 )
 def test_costs_were_read_when_any_stored_entry_has_a_cost_key(stored, expected):
-    # A list read before costs were read has no entry with the key, and cannot seed a link.
+    # A list read before costs were read has no entry with the key, and cannot seed a link. An
+    # account that holds nothing has nothing to cost, so its empty list can.
     assert costs_read(stored) is expected
 
 

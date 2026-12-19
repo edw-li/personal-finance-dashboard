@@ -223,11 +223,12 @@ def holdings_from_json(stored: object) -> tuple[Holding, ...] | None:
 
 
 def costs_read(stored: object) -> bool:
-    """Whether stored holdings were read after costs were (positions spec §4.5): some entry has
-    the "cost" key. A list in which none has it, or nothing at all, cannot seed a link."""
-    return isinstance(stored, list) and any(
-        isinstance(entry, dict) and "cost" in entry for entry in stored
-    )
+    """Whether stored holdings can seed a link (positions spec §4.5): some entry has the "cost"
+    key, so the list was read after costs were, or the list is empty, so there is nothing to
+    cost. A list in which no entry has the key, or nothing stored at all, cannot."""
+    if not isinstance(stored, list):
+        return False
+    return not stored or any(isinstance(entry, dict) and "cost" in entry for entry in stored)
 
 
 def deposits_to_json(deposits: Sequence[Deposit] | None) -> list[dict[str, Any]] | None:

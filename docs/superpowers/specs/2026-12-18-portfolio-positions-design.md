@@ -167,8 +167,9 @@ true}]`. `award` is false when the description names a purchase plan.
 ### 4.5 `balance_readings.holdings` entries
 
 Each stored entry gains `"cost"` (decimal string or null), `"cash_equivalent"` (bool), `"kind"`, `"exchange"`.
-No schema change (JSONB). An entry stored before this change has no `"cost"` key; a list in which no entry
-has that key was read before this change and cannot seed a link (§7.1 `ready`).
+No schema change (JSONB). An entry stored before this change has no `"cost"` key; a list with entries of
+which none has that key was read before this change and cannot seed a link (§7.1 `ready`). An empty list
+can: an account that holds nothing has nothing to cost.
 
 ### 4.6 `position_transactions`
 
