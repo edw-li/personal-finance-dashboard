@@ -1943,6 +1943,35 @@ async def test_a_refused_link_is_a_sentence_and_an_unknown_account_404(auth_clie
     assert (await db.execute(select(func.count()).select_from(PortfolioLink))).scalar_one() == 0
 
 
+async def test_a_holding_whose_symbol_is_too_long_for_a_ticker_can_be_shown_as_one(
+    auth_client, db, providers
+):
+    """A plan fund can come under a name no ticker is as long as. It waits for a choice, and
+    the body that makes the choice names it by that symbol."""
+    long_symbol = "EXAMPLE TARGET DATE 2055 FUND"
+    assert len(long_symbol) > 20
+    row_id = await linkable(
+        db, [held(long_symbol, "10", "30.00", exchange=None, kind="fund", name="Target 2055")]
+    )
+    waiting = await auth_client.post(f"{BASE}/accounts/{row_id}/portfolio/preview", json=LINK_BODY)
+    assert waiting.status_code == 200, waiting.text
+    assert [row["ticker"] for row in waiting.json()["rows"]] == [None]
+
+    body = {
+        **LINK_BODY,
+        "positions": [{"part": "all", "symbol": long_symbol, "shown_as": "ACMT"}],
+    }
+    preview = await auth_client.post(f"{BASE}/accounts/{row_id}/portfolio/preview", json=body)
+    assert preview.status_code == 200, preview.text
+    assert [row["ticker"] for row in preview.json()["rows"]] == ["ACMT"]
+    saved = await auth_client.put(f"{BASE}/accounts/{row_id}/portfolio", json=body)
+    assert saved.status_code == 200, saved.text
+    assert (saved.json()["portfolio"]["stand_ins"], saved.json()["portfolio"]["needs_choice"]) == (
+        ["ACMT"],
+        0,
+    )
+
+
 async def test_a_link_waits_for_no_read(auth_client, db, providers):
     row_id = await linkable(db)
     async with sync._LOCK:

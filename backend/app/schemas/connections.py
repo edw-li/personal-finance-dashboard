@@ -393,7 +393,9 @@ class PortfolioPositionIn(BaseModel):
     `shown_as: ""` means "itself"; `cost` is a carried cost in dollars."""
 
     part: Literal["all", "espp", "rest"]
-    symbol: str = Field(min_length=1, max_length=20)
+    # The brokerage's symbol, as long as a position remembers one (position_rules.SYMBOL_LENGTH):
+    # a plan fund's can be longer than any ticker, and that is the one a ticker is chosen for.
+    symbol: str = Field(min_length=1, max_length=64)
     shown_as: str | None = Field(default=None, max_length=20)
     left_off: bool | None = None
     cost: Decimal | None = Field(default=None, allow_inf_nan=False)
