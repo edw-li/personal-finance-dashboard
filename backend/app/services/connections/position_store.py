@@ -173,7 +173,8 @@ def _q(value: Decimal | None, quantum: Decimal) -> Decimal | None:
     return None if value is None else value.quantize(quantum, rounding=ROUND_HALF_UP) + ZERO
 
 
-def _remembered(row: PortfolioLinkPosition) -> Remembered:
+def remembered_of(row: PortfolioLinkPosition) -> Remembered:
+    """What the rules are given of a stored position (the link's plan reads it the same way)."""
     return Remembered(
         part=row.part,
         symbol=row.symbol,
@@ -202,17 +203,37 @@ def _remembered(row: PortfolioLinkPosition) -> Remembered:
     )
 
 
-async def _context(
+async def prices_known(
     db: AsyncSession,
-    link: PortfolioLink,
+) -> tuple[dict[str, Security], dict[int, tuple[Decimal, str]]]:
+    """Every security by ticker, and each one's latest price and its source by security id.
+    Plain values for the prices, not rows: set_manual_price expires the LatestPrice rows of the
+    session."""
+    securities = {sec.ticker: sec for sec in (await db.execute(select(Security))).scalars()}
+    latest = {
+        security_id: (price, source)
+        for security_id, price, source in await db.execute(
+            select(LatestPrice.security_id, LatestPrice.price, LatestPrice.source)
+        )
+    }
+    return securities, latest
+
+
+async def read_context(
+    db: AsyncSession,
     reading: BalanceReading,
     holdings: Sequence,
     securities: dict[str, Security],
     latest: dict[int, tuple[Decimal, str]],
     *,
+    rest_account: str | None,
+    award_cost: str,
     today: date,
     lapse: bool,
 ) -> Context:
+    """The context a reading is worked out in (spec §5.1) for a link naming `rest_account` and
+    `award_cost`. The link's plan (position_link.py) asks this same function, so a preview is
+    worked out exactly as the save then applies it."""
     employer = await read_employer_ticker(db)
     lots = (
         await db.execute(
@@ -245,9 +266,9 @@ async def _context(
     return Context(
         today=today,
         lapse=lapse,
-        awards=link.rest_account is not None,
+        awards=rest_account is not None,
         employer=employer,
-        award_cost=link.award_cost,
+        award_cost=award_cost,
         lots=tuple(LotHeld(units=shares, price=price) for shares, price in lots),
         deposits=deposits,
         quotes={
@@ -259,7 +280,7 @@ async def _context(
     )
 
 
-def _wants_row(outcome: Outcome) -> bool:
+def wants_row(outcome: Outcome) -> bool:
     """Whether the outcome's figures make a ledger row (spec §6.3 step 4)."""
     return (
         outcome.ticker is not None
@@ -273,7 +294,7 @@ def _wants_row(outcome: Outcome) -> bool:
     )
 
 
-def _figures(outcome: Outcome) -> tuple[Decimal, Decimal, Decimal, Decimal | None] | None:
+def row_of(outcome: Outcome) -> tuple[Decimal, Decimal, Decimal, Decimal | None] | None:
     """The row's shares, cost, price and fees, or None when the price would not fit the
     column (a cost per share past PRICE_LIMIT: then there is no cost to give it this read)."""
     assert outcome.shares is not None and outcome.cost is not None
@@ -436,12 +457,20 @@ def _store(row: PortfolioLinkPosition, outcome: Outcome, *, shares, cost, needs_
 
 
 async def apply_link(
-    db: AsyncSession, link: PortfolioLink, *, today: date, now: datetime, lapse: bool
+    db: AsyncSession,
+    link: PortfolioLink,
+    *,
+    today: date,
+    now: datetime,
+    lapse: bool,
+    quiet: bool = False,
 ) -> int:
     """Apply the newest reading of the link's account to its Portfolio accounts (spec §6.3).
     `lapse` only when a successful read is being applied: a figure of the reader's lapses then
     and only then (§5.6). Returns how many change lines were written; 0 when nothing was applied
-    (a paused link, or no reading with holdings). Never commits."""
+    (a paused link, or no reading with holdings). `quiet` applies everything the same and
+    records no line: a link's save records one line of its own (§7.2 step 5), not one per
+    holding it writes. Never commits."""
     if link.status != "active":
         return 0
     reading = await db.scalar(
@@ -463,16 +492,17 @@ async def apply_link(
         )
     ).scalar_one()
 
-    securities = {sec.ticker: sec for sec in (await db.execute(select(Security))).scalars()}
-    # Plain values, not rows: set_manual_price expires the LatestPrice rows of the session.
-    latest = {
-        security_id: (price, source)
-        for security_id, price, source in await db.execute(
-            select(LatestPrice.security_id, LatestPrice.price, LatestPrice.source)
-        )
-    }
-    context = await _context(
-        db, link, reading, holdings, securities, latest, today=today, lapse=lapse
+    securities, latest = await prices_known(db)
+    context = await read_context(
+        db,
+        reading,
+        holdings,
+        securities,
+        latest,
+        rest_account=link.rest_account,
+        award_cost=link.award_cost,
+        today=today,
+        lapse=lapse,
     )
     stored = {
         (row.part, row.symbol): row
@@ -482,7 +512,7 @@ async def apply_link(
             )
         ).scalars()
     }
-    outcomes = work_out(holdings, [_remembered(row) for row in stored.values()], context)
+    outcomes = work_out(holdings, [remembered_of(row) for row in stored.values()], context)
 
     def label_of(outcome: Outcome) -> str:
         label = link.account if outcome.account == MAIN else link.rest_account
@@ -496,7 +526,7 @@ async def apply_link(
     chosen: set[int] = set()
     taken: set[tuple[str, str]] = set()
     for index, outcome in enumerate(outcomes):
-        if not _wants_row(outcome):
+        if not wants_row(outcome):
             continue
         assert outcome.ticker is not None
         key = (label_of(outcome), outcome.ticker)
@@ -504,7 +534,7 @@ async def apply_link(
             chosen.add(index)
             continue
         taken.add(key)
-        figures = _figures(outcome)
+        figures = row_of(outcome)
         if figures is None:
             # No cost it can be written at: the row stays as the last read left it.
             mem = stored.get((outcome.part, outcome.symbol))
@@ -557,7 +587,7 @@ async def apply_link(
             )
             await db.flush()
             position_id = old.id
-        for kind, text, detail in said:
+        for kind, text, detail in [] if quiet else said:
             await record_change(
                 db,
                 link,

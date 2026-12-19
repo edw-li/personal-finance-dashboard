@@ -313,6 +313,18 @@ async def test_a_second_identical_application_writes_nothing(db):
     assert (await link_of(db, link)).applied_at == later
 
 
+async def test_a_quiet_application_writes_the_rows_and_records_no_line(db):
+    # A link's save records one line of its own (positions spec §7.2 step 5), not one per row.
+    link, _ = await linked(db, [held("ACMT", "12", "25.00", "20.5")])
+    fresh = await db.get(PortfolioLink, link.id, populate_existing=True)
+    assert await apply_link(db, fresh, today=TODAY, now=NOW, lapse=False, quiet=True) == 0
+    await db.commit()
+    assert await folded(db, TAXABLE) == {"ACMT": (D("12"), D("246.00"))}
+    assert set(await positions_of(db, link)) == {("all", "ACMT")}
+    assert await lines_of(db, link) == []
+    assert (await link_of(db, link)).applied_at == NOW
+
+
 async def test_a_changed_count_or_reported_cost_rewrites_the_row_and_says_so(db):
     link, row = await linked(
         db,
