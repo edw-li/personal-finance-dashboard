@@ -1,0 +1,189 @@
+/* Portfolio › Manage › Positions (2026-12-18 portfolio positions spec §10): one line per holding,
+   grouped by account in ONE table so the columns line up down the whole list. Tokens only; both
+   themes. The table keeps TableScroll's default cap: the list is long, unlike the ledger's short box. */
+
+/* An account's heading: an opaque band — a sticky cell needs a solid fill or the rows would ghost
+   through — pinned just under the column header while the account's lines scroll (the dividend month
+   line's idiom, dividends.css; TableScroll measures the header into --table-head-h). Passed headings
+   stack at that one offset, the newest over the rest. z 1, the column header's own: never above it,
+   and the header's pinned corners (z 2, tableScroll.css) stay over the band's action cell. Its bottom
+   hairline is an outer shadow, so a pinned band has an edge where the lines slide under it. */
+.position-account-row > th,
+.position-account-row > td {
+  position: sticky;
+  top: var(--table-head-h, 0px);
+  z-index: 1;
+  background: var(--surface-2);
+  box-shadow: 0 1px 0 var(--border);
+}
+
+/* The band's action stays at the right edge with the lines' own pinned actions when the table scrolls
+   sideways. */
+.position-account-row > td:last-child {
+  right: 0;
+}
+
+.position-account-row > th {
+  font-weight: 400;
+  text-align: start;
+}
+
+.position-account-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.2rem 0.9rem;
+}
+
+.position-account-name {
+  font-weight: 600;
+  color: var(--text);
+}
+
+/* A status always carries words, and a mark beside the colour: colour never says it alone. */
+.position-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  color: var(--muted);
+}
+
+.position-status[data-tone="ok"] .position-status-mark {
+  color: var(--positive);
+}
+
+.position-status[data-tone="warn"] {
+  color: var(--warn);
+}
+
+.position-status-mark {
+  flex: none;
+}
+
+.position-account-count {
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.position-note-row > td {
+  color: var(--muted);
+  font-size: 0.8rem;
+}
+
+.position-note-row p {
+  margin: 0;
+}
+
+/* A line's sub-lines: what it stands in for, how its shares were worked out, where its cost comes
+   from. */
+.position-sub {
+  display: block;
+  color: var(--muted);
+  font-size: 0.75rem;
+  font-weight: 400;
+}
+
+/* A figure of the reader's: a tag in words ("yours until Jan 1, 2027"), what it would follow, and the
+   way back. */
+.position-own {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: end;
+  align-items: baseline;
+  gap: 0.15rem 0.4rem;
+}
+
+.position-tag {
+  display: inline-block;
+  padding: 0 0.4rem;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--fill);
+  color: var(--text);
+  font-size: 0.72rem;
+  white-space: nowrap;
+}
+
+.position-follow-again {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--accent);
+  font: inherit;
+  font-size: 0.75rem;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+.position-follow-again[aria-disabled="true"] {
+  cursor: default;
+  color: var(--muted);
+}
+
+/* A padding-free text button keeps its focus ring outside, as the capped tables' others do
+   (tableScroll.css): the inset ring would cross its label. */
+.table-scroll > .positions-table .position-follow-again:focus-visible {
+  outline-offset: 2px;
+}
+
+/* A line sits under TWO pinned rows — the column header and its account's band — so a Tab, a keyboard
+   move or a scrollIntoView lands it clear of both (2.5rem is at least one band; a band that wraps is
+   uncovered by the panel's own focus handler). (0,3,2) outranks tableScroll.css's body margin. */
+.table-scroll > .positions-table > tbody > tr:not(.position-account-row) * {
+  scroll-margin-top: calc(var(--table-head-h, 0px) + 2.5rem);
+}
+
+.positions-empty {
+  margin-top: 0.6rem;
+}
+
+/* The dialogs (rendered in the dialog layer, so nothing here is scoped to the page). */
+.position-choices {
+  display: grid;
+  gap: 0.45rem;
+  margin: 0 0 1rem;
+  padding: 0;
+  border: 0;
+  min-width: 0;
+}
+
+.position-choice {
+  display: flex;
+  align-items: baseline;
+  gap: 0.5rem;
+  cursor: pointer;
+}
+
+.position-choice-figure {
+  margin-inline-start: 0.5rem;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.position-choice-detail,
+.position-choice-note {
+  margin-inline-start: 1.6rem;
+}
+
+.position-choice-detail {
+  display: grid;
+  gap: 0.35rem;
+  max-width: 22rem;
+}
+
+.position-keep {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+.position-dialog-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.position-dialog-aside {
+  margin-inline-end: auto;
+}
