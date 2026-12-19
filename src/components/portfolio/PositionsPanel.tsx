@@ -96,7 +96,9 @@ export default function PositionsPanel({
   // a reload under an open dialog shows the server's figures, and a line that went closes it.
   const [editing, setEditing] = useState<string | null>(null)
   const [typed, setTyped] = useState<TypedPositionTarget | null>(null)
-  // A dialog mounts once its target exists; `open` is the flag the Dialog closes on, so its exit runs.
+  // A dialog mounts once its target exists; `open` is the flag the Dialog closes on, so a save's
+  // close runs the dialog's exit with its Saved beat rather than an unmount.
+  const [editOpen, setEditOpen] = useState(false)
   const [typedOpen, setTypedOpen] = useState(false)
   const returnTo = useRef<HTMLElement | null>(null)
   const sectionRef = useRef<HTMLElement>(null)
@@ -149,6 +151,15 @@ export default function PositionsPanel({
 
   const opener = (event: { currentTarget: HTMLElement }) => {
     returnTo.current = event.currentTarget
+  }
+  // A menu item is hidden once chosen (RowActions hands the caret to the row's kebab first): the dialog
+  // it opens gives the caret back to that kebab.
+  const openerInMenu = (row: PositionRowOut) => {
+    returnTo.current = rowElement(row.key)?.querySelector<HTMLElement>('[data-row-more]') ?? null
+  }
+  const openEdit = (row: PositionRowOut) => {
+    setEditing(row.key)
+    setEditOpen(true)
   }
 
   /** One PATCH from a line's own controls (follow again, leave off, put back). */
@@ -296,7 +307,7 @@ export default function PositionsPanel({
             inert={locked}
             onClick={(event) => {
               opener(event)
-              setEditing(row.key)
+              openEdit(row)
             }}
           >
             Edit
@@ -411,8 +422,8 @@ export default function PositionsPanel({
           aria-haspopup="dialog"
           aria-label={`Duplicate ${label} in ${group.account} as new`}
           inert={locked}
-          onClick={(event) => {
-            opener(event)
+          onClick={() => {
+            openerInMenu(row)
             openTyped({ mode: 'add', seed })
           }}
         >
@@ -609,12 +620,12 @@ export default function PositionsPanel({
       {positions !== null && positions.changes.length > 0 && <PositionChanges changes={positions.changes} />}
       {edited !== null && (
         <EditPositionDialog
-          open
+          open={editOpen}
           row={edited.row}
           group={edited.group}
           securities={securities}
           returnTo={returnTo}
-          onClose={() => setEditing(null)}
+          onClose={() => setEditOpen(false)}
           onSaved={() => onChangedRef.current()}
         />
       )}
