@@ -134,7 +134,8 @@
 /* Keep the whole category visible on a phone, including an assignment to a person. */
 @media (max-width: 600px) {
   .txn-search { max-width: none; }
-  .txn-table .txn-row .txn-date { display: none; }
+  .txn-table .txn-date { display: none; }
+  .txn-where { min-width: 7rem; }
   .txn-date-inline { display: inline; }
   .txn-table, .txn-table tbody, .txn-table .txn-note-row { display: block; }
   .txn-table thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
@@ -145,9 +146,8 @@
     padding: .7rem 0;
     border-top: 1px solid var(--rule);
   }
-  .txn-table .txn-row td, .txn-table .txn-note-row td {
+  .txn-table .txn-row td:not(.txn-date), .txn-table .txn-note-row td {
     display: block;
-    min-width: 0;
     width: auto;
     padding: 0 .25rem;
     border: none;
