@@ -47,6 +47,7 @@ from app.services.connections.holding import deposits_from_json, holdings_from_j
 from app.services.connections.position_rules import (
     CARRIED,
     COST,
+    COST_LIMIT,
     ESPP,
     LOTS,
     MAIN,
@@ -62,6 +63,7 @@ from app.services.connections.position_rules import (
     Remembered,
     is_whole,
     row_figures,
+    switch_cost,
     work_out,
 )
 from app.services.employer_ticker import read_employer_ticker
@@ -82,10 +84,9 @@ REPORTED_PLACES = Decimal("0.00000001")
 # position_transactions.price and price_history.close are Numeric(14,4): a per-share figure at
 # or past this cannot be stored.
 PRICE_LIMIT = Decimal("1e10")
-# position_transactions.shares is Numeric(16,6) and portfolio_link_positions.cost Numeric(14,2):
-# a count or a cost basis at or past these cannot be stored either.
+# position_transactions.shares is Numeric(16,6): a count at or past this cannot be stored
+# either, nor a cost basis at or past position_rules.COST_LIMIT.
 SHARES_LIMIT = Decimal("1e10")
-COST_LIMIT = Decimal("1e12")
 # The change lines' columns (portfolio_link_changes).
 TEXT_LENGTH = 200
 TICKER_LENGTH = 20
@@ -352,10 +353,13 @@ def _lines(
     *,
     institution: str,
     put_back: bool = False,
+    read: bool = False,
 ) -> list[tuple[str, str, str | None]]:
     """The change lines one position's outcome is worth (spec §6.3 step 6): (kind, text,
     detail). `row` is the shares and cost its ledger row holds after this read (None = no
-    row). `put_back` when the reader is putting the position back on the page right now."""
+    row). `put_back` when the reader is putting the position back on the page right now;
+    `read` when a read is being applied, not a change of the reader's (which is recorded
+    where they make it)."""
     if outcome.remove:
         if old is None:
             return []
@@ -373,7 +377,7 @@ def _lines(
             added = f"Added: {_shares_text(shares)} shares at {_per_share(cost / shares)}"
             lines.append(("added", added, f"{institution} reported"))
     elif outcome.held_over is None:
-        lines += _moved(outcome, old, row, institution=institution)
+        lines += _moved(outcome, old, row, institution=institution, read=read)
     following = (
         "following your ESPP lots again"
         if outcome.part == ESPP
@@ -383,7 +387,10 @@ def _lines(
         if figure == SHARES:
             lines.append(("lapsed", "Your share count lapsed", following))
         elif figure == COST:
-            lines.append(("lapsed", "Your average cost lapsed", following))
+            # An average that stood aside while no cost is reported has nothing to follow again.
+            carried = outcome.cost_source == CARRIED
+            detail = "the cost basis is carried in dollars" if carried else following
+            lines.append(("lapsed", "Your average cost lapsed", detail))
     return lines
 
 
@@ -393,11 +400,13 @@ def _moved(
     row: tuple[Decimal, Decimal] | None,
     *,
     institution: str,
+    read: bool = False,
 ) -> list[tuple[str, str, str | None]]:
     """The lines for a position read before: its brokerage count, a reported cost per share
     that moved by a cent or more, a cost the brokerage stopped or started reporting, a carried
     cost that grew or shrank, the lots' cost. A stand-in's count is its plan units, so a quote
-    that moves its shares is not news."""
+    that moves its shares is not news. At a read (`read`), also a figure the reader set or
+    dropped while the holding could not be counted, when it reaches the row."""
     lines: list[tuple[str, str, str | None]] = []
     units_moved = (
         old.units is not None
@@ -415,12 +424,8 @@ def _moved(
                 else None
             )
             lines.append(("shares", f"Plan units {change}", detail))
-        elif outcome.part == ESPP:
-            lines.append(("shares", f"Shares {change}", "from your ESPP lots"))
-        elif outcome.part == REST:
-            lines.append(("shares", f"Shares {change}", f"{institution} less ESPP"))
         else:
-            lines.append(("shares", f"Shares {change}", f"{institution} reported"))
+            lines.append(("shares", f"Shares {change}", _count_words(outcome, institution)))
     elif old.units is None and old.shares is not None and row is not None:
         # A typed position the link took over before it could count or value the holding
         # (position_link.plan_link): the first read that can says what its count moved by.
@@ -430,12 +435,8 @@ def _moved(
             change = f"{_shares_text(was)} → {_shares_text(now)}"
             if outcome.stand_in:
                 detail = f"as {outcome.ticker}, first valued at this read"
-            elif outcome.part == ESPP:
-                detail = "from your ESPP lots"
-            elif outcome.part == REST:
-                detail = f"{institution} less ESPP"
             else:
-                detail = f"{institution} reported"
+                detail = _count_words(outcome, institution)
             lines.append(("shares", f"Shares {change}", detail))
 
     was_cost, now_cost = old.reported_cost, outcome.reported_cost
@@ -456,11 +457,15 @@ def _moved(
         # Carried from the cost it last reported (position_rules.was_reported): one line says
         # so, whatever the carried figure was before the brokerage reported one. A position
         # with no row (left off the page, waiting for a ticker) has no cost to say it of.
-        # Where an average cost of the reader's was the row's cost, that is what is carried.
-        theirs = old.own_cost is not None and outcome.own_cost is None
+        # Where an average cost of the reader's was the row's cost, that is what is carried
+        # (position_rules.switch_cost): it still stands at this read, and comes to another
+        # figure than the brokerage's.
+        theirs = (
+            outcome.own_cost is not None and switch_cost(old, outcome.own_cost) != old.follow_cost
+        )
         detail = (
             f"from your average cost: {institution} no longer reports one"
-            if theirs and COST not in outcome.lapsed
+            if theirs
             else f"{institution} no longer reports an average cost"
         )
         lines.append(("cost", "Cost basis now carried in dollars", detail))
@@ -477,7 +482,14 @@ def _moved(
             text = f"Average cost {_per_share(old.cost / old.shares)} → {now}"
         else:
             text = f"Average cost {now}"
-        lines.append(("cost", text, f"{institution} now reports it"))
+        # An average of the reader's that stood aside while no cost was reported is the cost
+        # (position_rules._listed).
+        detail = (
+            f"at your average cost, now that {institution} reports one"
+            if outcome.own_cost is not None
+            else f"{institution} now reports it"
+        )
+        lines.append(("cost", text, detail))
     elif outcome.cost_source == CARRIED and old.carried_cost is not None:
         was, now = _q(old.carried_cost, CENT), _q(outcome.carried_cost, CENT)
         if was is not None and now is not None and was != now:
@@ -493,34 +505,81 @@ def _moved(
                 ("cost", f"Cost basis {_money(was)} → {_money(now)}", "from your ESPP lots")
             )
     if (
+        read
+        and row is not None
+        and old.shares is not None
+        and (outcome.own_shares is not None or not outcome.stand_in)
+        and SHARES not in outcome.lapsed
+        and _q(old.shares, UNIT) != row[0]
+        and not any(kind == "shares" for kind, _, _ in lines)
+    ):
+        # The row's count moved with nothing above to say so: a share count the reader set, or
+        # dropped, while the holding could not be counted or valued reaches its row at this
+        # read. (Without a count of theirs a stand-in's shares move with its quote, which is
+        # not news.)
+        detail = (
+            "at your share count"
+            if outcome.own_shares is not None
+            else _count_words(outcome, institution)
+        )
+        text = f"Shares {_shares_text(old.shares)} → {_shares_text(row[0])}"
+        lines.append(("shares", text, detail))
+    said = {kind for kind, _, _ in lines}
+    if (
         row is not None
         and old.cost is not None
         and abs(row[1] - old.cost) >= CENT
-        and (old.units is None or old.cost_source != outcome.cost_source)
-        and not any(kind == "cost" for kind, _, _ in lines)
+        and (
+            old.units is None
+            or old.cost_source != outcome.cost_source
+            or (outcome.cost_source == CARRIED and old.carried_cost is None)
+            or (
+                read
+                and outcome.own_cost is not None
+                and outcome.cost_source != CARRIED
+                and not outcome.stand_in
+                and "shares" not in said
+            )
+        )
+        and "cost" not in said
     ):
         # A cost basis that moved with nothing above to say so: a typed position the link took
-        # over, first counted at another cost than the typed one, or a cost that now comes from
+        # over, first counted at another cost than the typed one; a cost that now comes from
         # somewhere else (award shares the brokerage no longer reports a cost for, counted at
-        # none). No row's cost changes without a line.
+        # none); a cost first carried at this read (award shares set to cost their close while
+        # their count could not be read); or an average cost the reader set while the holding
+        # could not be counted, reaching its row at this read (a count that moved under their
+        # average says only the count, as for any other holding).
         lines.append(
             (
                 "cost",
                 f"Cost basis {_money(old.cost)} → {_money(row[1])}",
-                _cost_words(outcome.cost_source, institution),
+                _cost_words(outcome, institution),
             )
         )
     return lines
 
 
-def _cost_words(source: str, institution: str) -> str:
+def _count_words(outcome: Outcome, institution: str) -> str:
+    """Where a count comes from, for a change line's detail."""
+    if outcome.part == ESPP:
+        return "from your ESPP lots"
+    if outcome.part == REST:
+        return f"{institution} less ESPP"
+    return f"{institution} reported"
+
+
+def _cost_words(outcome: Outcome, institution: str) -> str:
     """Where a cost basis comes from, for a change line's detail."""
+    source = outcome.cost_source
+    if source == CARRIED:
+        return _grown(outcome.added)[:TEXT_LENGTH] if outcome.added else "carried in dollars"
+    if outcome.own_cost is not None:
+        return "at your average cost"
     if source == LOTS:
         return "from your ESPP lots"
     if source == NONE:
         return "award shares at no cost"
-    if source == CARRIED:
-        return "carried in dollars"
     return f"{institution} reported"
 
 
@@ -674,6 +733,7 @@ async def apply_link(
             None if shares is None else (shares, cost),
             institution=institution,
             put_back=old is not None and put_back is not None and old.id == put_back,
+            read=lapse,
         )
         label = label_of(outcome)
         ticker = outcome.ticker or outcome.symbol

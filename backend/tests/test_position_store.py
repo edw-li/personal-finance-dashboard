@@ -140,9 +140,17 @@ async def linked(
     return link, row
 
 
-async def apply(db, link, *, today: date = TODAY, now: datetime = NOW, lapse: bool = False) -> int:
+async def apply(
+    db,
+    link,
+    *,
+    today: date = TODAY,
+    now: datetime = NOW,
+    lapse: bool = False,
+    quiet: bool = False,
+) -> int:
     fresh = await db.get(PortfolioLink, link.id, populate_existing=True)
-    written = await apply_link(db, fresh, today=today, now=now, lapse=lapse)
+    written = await apply_link(db, fresh, today=today, now=now, lapse=lapse, quiet=quiet)
     await db.commit()
     return written
 
@@ -179,9 +187,8 @@ async def set_quote(db, ticker: str, price: str) -> None:
 
 
 async def remember(db, link, part: str, symbol: str, **values) -> PortfolioLinkPosition:
-    position = PortfolioLinkPosition(
-        link_id=link.id, part=part, symbol=symbol, cost_source="carried", **values
-    )
+    values = {"cost_source": "carried"} | values
+    position = PortfolioLinkPosition(link_id=link.id, part=part, symbol=symbol, **values)
     db.add(position)
     await db.commit()
     return position
@@ -535,7 +542,12 @@ async def test_the_readers_average_cost_is_carried_on_when_the_brokerage_stops_r
         D("800.00"),
         D("10"),
     )
-    assert (position.own_cost, position.own_cost_on, position.own_cost_keep) == (None, None, False)
+    # Their average stays stored through the gap.
+    assert (position.own_cost, position.own_cost_on, position.own_cost_keep) == (
+        D("80"),
+        TODAY,
+        True,
+    )
     assert (await lines_of(db, link))[-1] == (
         "cost",
         TAXABLE,
@@ -544,17 +556,107 @@ async def test_the_readers_average_cost_is_carried_on_when_the_brokerage_stops_r
         "from your average cost: Example Brokerage no longer reports one",
     )
 
-    # Reported again: the row follows the brokerage, and the line says from what.
+    # Reported again: their average is the cost again, so the row does not move.
     day3 = TODAY + timedelta(days=2)
     await read(db, row, [held("ACMT", "10", "110.00", "100")], day=day3)
+    assert await apply(db, link, today=day3, lapse=True) == 0
+    assert await folded(db, TAXABLE) == {"ACMT": (D("10"), D("800.00"))}
+    position = (await positions_of(db, link))[("all", "ACMT")]
+    assert (position.cost_source, position.own_cost, position.own_cost_keep) == (
+        "reported",
+        D("80"),
+        True,
+    )
+
+
+async def test_the_readers_average_cost_is_the_cost_again_when_the_brokerage_reports_again(db):
+    link, row = await linked(db, [held("ACMT", "10", "110.00", "100")])
+    await remember(db, link, "all", "ACMT", own_cost=D("80"), own_cost_on=TODAY, own_cost_keep=True)
+    await apply(db, link)
+
+    # Two more shares while no cost is reported: 800.00 of theirs and 2 at the read's 110.00.
+    day2 = TODAY + timedelta(days=1)
+    await read(db, row, [held("ACMT", "12", "110.00")], day=day2)
+    assert await apply(db, link, today=day2, lapse=True) == 2
+    assert await folded(db, TAXABLE) == {"ACMT": (D("12"), D("1020.00"))}
+
+    # Reported again: 12 shares at their 80.00, and the line says whose figure it is.
+    day3 = TODAY + timedelta(days=2)
+    await read(db, row, [held("ACMT", "12", "110.00", "100")], day=day3)
     assert await apply(db, link, today=day3, lapse=True) == 1
-    assert await folded(db, TAXABLE) == {"ACMT": (D("10"), D("1000.00"))}
+    assert await folded(db, TAXABLE) == {"ACMT": (D("12"), D("960.00"))}
     assert (await lines_of(db, link))[-1] == (
         "cost",
         TAXABLE,
         "ACMT",
-        "Average cost $80.00 → $100.00",
-        "Example Brokerage now reports it",
+        "Average cost $85.00 → $80.00",
+        "at your average cost, now that Example Brokerage reports one",
+    )
+
+
+async def test_an_average_cost_that_lapses_while_the_cost_is_carried_says_the_cost_stays(db):
+    link, row = await linked(db, [held("ACMT", "10", "110.00", "100")])
+    await remember(db, link, "all", "ACMT", own_cost=D("80"), own_cost_on=TODAY)
+    await apply(db, link)
+    day2 = TODAY + timedelta(days=1)
+    await read(db, row, [held("ACMT", "10", "110.00")], day=day2)
+    await apply(db, link, today=day2, lapse=True)
+
+    # The 1st of the next month, still with no cost reported: theirs lapses, the 800.00 stays.
+    first = date(2027, 2, 1)
+    await read(db, row, [held("ACMT", "10", "110.00")], day=first)
+    assert await apply(db, link, today=first, lapse=True) == 1
+    assert await folded(db, TAXABLE) == {"ACMT": (D("10"), D("800.00"))}
+    assert (await lines_of(db, link))[-1] == (
+        "lapsed",
+        TAXABLE,
+        "ACMT",
+        "Your average cost lapsed",
+        "the cost basis is carried in dollars",
+    )
+    assert (await positions_of(db, link))[("all", "ACMT")].own_cost is None
+
+
+async def test_an_average_cost_too_large_to_carry_on_is_no_error(db):
+    link, row = await linked(db, [held("ACMT", "1000", "110.00", "100")])
+    # 5,000,000,000.00 a share for 1,000 shares: more than a cost basis holds, so no row.
+    await remember(db, link, "all", "ACMT", own_cost=D("5000000000"), own_cost_on=TODAY)
+    await apply(db, link)
+    assert await rows_in(db, TAXABLE) == {}
+
+    # No cost reported: what the brokerage last reported is carried on, and nothing fails.
+    day2 = TODAY + timedelta(days=1)
+    await read(db, row, [held("ACMT", "1000", "110.00")], day=day2)
+    await apply(db, link, today=day2, lapse=True)
+    assert await folded(db, TAXABLE) == {"ACMT": (D("1000"), D("100000.00"))}
+    position = (await positions_of(db, link))[("all", "ACMT")]
+    assert (position.carried_cost, position.carried_units) == (D("100000.00"), D("1000"))
+    assert (await link_of(db, link)).problem is None
+
+
+async def test_a_cost_first_counted_at_the_readers_average_says_whose_figure_it_is(db):
+    link, _ = await linked(db, [held("ACMT", "10", "110.00", "100")])
+    # A typed position the link took over before it could count the holding, 500.00 for 10,
+    # with an average cost of the reader's set since.
+    await remember(
+        db,
+        link,
+        "all",
+        "ACMT",
+        shares=D("10"),
+        cost=D("500.00"),
+        cost_source="reported",
+        own_cost=D("80"),
+        own_cost_on=TODAY,
+    )
+    assert await apply(db, link) == 1
+    assert await folded(db, TAXABLE) == {"ACMT": (D("10"), D("800.00"))}
+    assert (await lines_of(db, link))[-1] == (
+        "cost",
+        TAXABLE,
+        "ACMT",
+        "Cost basis $500.00 → $800.00",
+        "at your average cost",
     )
 
 
@@ -642,6 +744,54 @@ async def test_award_shares_at_no_cost_say_what_their_cost_became_when_none_is_r
     )
 
 
+async def test_award_shares_set_to_cost_nothing_while_unread_cost_nothing_at_once(db):
+    link, row = await awards_setup(db, award_cost="close")
+    await apply(db, link)
+    assert await folded(db, AWARDS) == {"ACME": (D("25"), D("500.00"))}
+
+    # The reader chooses no cost on a day the employer's count could not be read.
+    link = await link_of(db, link)
+    link.award_cost = "none"
+    await db.commit()
+    day2 = TODAY + timedelta(days=1)
+    await read(db, row, [held("ACME", None, "20.00")], day=day2)
+    await apply(db, link, today=day2, quiet=True)
+    assert await folded(db, AWARDS) == {"ACME": (D("25"), D("0.00"))}
+
+    # The read that counts it again has nothing left to move, and nothing to say.
+    day3 = TODAY + timedelta(days=2)
+    await read(db, row, [held("ACME", "40", "20.00")], day=day3)
+    assert await apply(db, link, today=day3) == 0
+    assert await folded(db, AWARDS) == {"ACME": (D("25"), D("0.00"))}
+
+
+async def test_award_shares_set_to_cost_the_close_while_unread_say_what_they_came_to(db):
+    link, row = await awards_setup(db, award_cost="none")
+    await apply(db, link)
+    assert await folded(db, AWARDS) == {"ACME": (D("25"), D("0.00"))}
+
+    link = await link_of(db, link)
+    link.award_cost = "close"
+    await db.commit()
+    day2 = TODAY + timedelta(days=1)
+    await read(db, row, [held("ACME", None, "20.00")], day=day2)
+    # Nothing to cost them by until they are counted.
+    await apply(db, link, today=day2, quiet=True)
+    assert await folded(db, AWARDS) == {"ACME": (D("25"), D("0.00"))}
+
+    day3 = TODAY + timedelta(days=2)
+    await read(db, row, [held("ACME", "40", "20.00")], day=day3)
+    assert await apply(db, link, today=day3) == 1
+    assert await folded(db, AWARDS) == {"ACME": (D("25"), D("500.00"))}
+    assert (await lines_of(db, link))[-1] == (
+        "cost",
+        AWARDS,
+        "ACME",
+        "Cost basis $0.00 → $500.00",
+        "25 at $20.00",
+    )
+
+
 async def test_award_shares_cost_the_close_of_each_deposit_newest_first(db):
     deposits = [
         {"on": "2027-01-08", "units": "10", "award": True},  # no close that day: the 7th's
@@ -702,6 +852,131 @@ async def test_a_figure_of_the_readers_stands_and_lapses_only_on_a_read(db):
         )
     ]
     assert (await positions_of(db, link))[("all", "ACMT")].own_shares is None
+
+
+async def _set_while_unread(db, **figures):
+    """ACMT, 12 shares reported at 20.00, then a day its count could not be read, on which the
+    reader sets `figures`: the row stays as it was, as when Positions applies their change."""
+    link, row = await linked(db, [held("ACMT", "12", "25.00", "20")])
+    await apply(db, link)
+    day2 = TODAY + timedelta(days=1)
+    await read(db, row, [held("ACMT", None, "25.00", "20")], day=day2)
+    await apply(db, link, today=day2, lapse=True)
+    position = (await positions_of(db, link))[("all", "ACMT")]
+    for name, value in figures.items():
+        setattr(position, name, value)
+    await db.commit()
+    assert await apply(db, link, today=day2) == 0
+    return link, row
+
+
+async def test_a_share_count_set_while_the_count_was_unread_says_so_when_it_reaches_the_row(db):
+    day2 = TODAY + timedelta(days=1)
+    link, row = await _set_while_unread(db, own_shares=D("15"), own_shares_on=day2)
+    assert await folded(db, TAXABLE) == {"ACMT": (D("12"), D("240.00"))}
+
+    day3 = TODAY + timedelta(days=2)
+    await read(db, row, [held("ACMT", "12", "25.00", "20")], day=day3)
+    assert await apply(db, link, today=day3, lapse=True) == 1
+    assert await folded(db, TAXABLE) == {"ACMT": (D("15"), D("300.00"))}
+    assert (await lines_of(db, link))[-1] == (
+        "shares",
+        TAXABLE,
+        "ACMT",
+        "Shares 12 → 15",
+        "at your share count",
+    )
+    # From here it stands: the next read has nothing to say.
+    day4 = TODAY + timedelta(days=3)
+    await read(db, row, [held("ACMT", "12", "25.00", "20")], day=day4)
+    assert await apply(db, link, today=day4, lapse=True) == 0
+
+
+async def test_an_average_cost_set_while_the_count_was_unread_says_so_when_it_reaches_the_row(db):
+    day2 = TODAY + timedelta(days=1)
+    link, row = await _set_while_unread(db, own_cost=D("30"), own_cost_on=day2)
+    assert await folded(db, TAXABLE) == {"ACMT": (D("12"), D("240.00"))}
+
+    day3 = TODAY + timedelta(days=2)
+    await read(db, row, [held("ACMT", "12", "25.00", "20")], day=day3)
+    assert await apply(db, link, today=day3, lapse=True) == 1
+    assert await folded(db, TAXABLE) == {"ACMT": (D("12"), D("360.00"))}
+    assert (await lines_of(db, link))[-1] == (
+        "cost",
+        TAXABLE,
+        "ACMT",
+        "Cost basis $240.00 → $360.00",
+        "at your average cost",
+    )
+
+
+async def test_a_share_count_dropped_while_the_count_was_unread_says_so_at_the_next_count(db):
+    link, row = await linked(db, [held("ACMT", "12", "25.00", "20")])
+    await remember(db, link, "all", "ACMT", own_shares=D("15"), own_shares_on=TODAY)
+    await apply(db, link)
+    assert await folded(db, TAXABLE) == {"ACMT": (D("15"), D("300.00"))}
+    day2 = TODAY + timedelta(days=1)
+    await read(db, row, [held("ACMT", None, "25.00", "20")], day=day2)
+    await apply(db, link, today=day2, lapse=True)
+    position = (await positions_of(db, link))[("all", "ACMT")]
+    position.own_shares, position.own_shares_on = None, None
+    await db.commit()
+
+    day3 = TODAY + timedelta(days=2)
+    await read(db, row, [held("ACMT", "12", "25.00", "20")], day=day3)
+    assert await apply(db, link, today=day3, lapse=True) == 1
+    assert await folded(db, TAXABLE) == {"ACMT": (D("12"), D("240.00"))}
+    assert (await lines_of(db, link))[-1] == ("shares", TAXABLE, "ACMT", "Shares 15 → 12", SAID)
+
+
+async def test_a_share_count_set_for_a_stand_in_that_could_not_be_valued_says_so_once_it_can(db):
+    await security(db, "ACMX", price="50.00")
+    fund = {"exchange": None, "kind": "other"}
+    link, row = await linked(db, [held("PLN1", "40", "25.00", **fund)], account="Example Plan")
+    await remember(
+        db, link, "all", "PLN1", shown_as="ACMX", carried_cost=D("900"), carried_units=D("40")
+    )
+    await apply(db, link)
+    assert await folded(db, "Example Plan") == {"ACMX": (D("20"), D("900.00"))}
+
+    # No price for the fund the next day, and the reader sets their own count of the stand-in.
+    day2 = TODAY + timedelta(days=1)
+    await read(db, row, [held("PLN1", "40", None, **fund)], day=day2, balance="1000.00")
+    await apply(db, link, today=day2, lapse=True)
+    position = (await positions_of(db, link))[("all", "PLN1")]
+    position.own_shares, position.own_shares_on = D("15"), day2
+    await db.commit()
+    assert await apply(db, link, today=day2) == 0
+    assert await folded(db, "Example Plan") == {"ACMX": (D("20"), D("900.00"))}
+
+    # Valued again: their 15 shares at the average of the 20 the plan's units come to.
+    day3 = TODAY + timedelta(days=2)
+    await read(db, row, [held("PLN1", "40", "25.00", **fund)], day=day3)
+    assert await apply(db, link, today=day3, lapse=True) == 1
+    assert await folded(db, "Example Plan") == {"ACMX": (D("15"), D("675.00"))}
+    assert (await lines_of(db, link))[-1] == (
+        "shares",
+        "Example Plan",
+        "ACMX",
+        "Shares 20 → 15",
+        "at your share count",
+    )
+    # A quote that moves the shares the plan's units come to is still not news.
+    await set_quote(db, "ACMX", "55.00")
+    day4 = TODAY + timedelta(days=3)
+    await read(db, row, [held("PLN1", "40", "25.00", **fund)], day=day4)
+    assert await apply(db, link, today=day4, lapse=True) == 0
+
+
+async def test_units_that_move_under_an_average_cost_of_the_readers_say_only_the_count(db):
+    link, row = await linked(db, [held("ACMT", "12", "25.00", "20")])
+    await remember(db, link, "all", "ACMT", own_cost=D("30"), own_cost_on=TODAY)
+    await apply(db, link)
+    day2 = TODAY + timedelta(days=1)
+    await read(db, row, [held("ACMT", "14", "25.00", "20")], day=day2)
+    assert await apply(db, link, today=day2, lapse=True) == 1
+    assert await folded(db, TAXABLE) == {"ACMT": (D("14"), D("420.00"))}
+    assert (await lines_of(db, link))[-1] == ("shares", TAXABLE, "ACMT", "Shares 12 → 14", SAID)
 
 
 async def test_a_kept_figure_does_not_lapse(db):

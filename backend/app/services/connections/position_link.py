@@ -557,12 +557,17 @@ async def plan_link(
             # last read is carried on instead of it (position_rules.was_reported). It covers
             # the units of this reading; for a holding this reading cannot count or value, the
             # units remembered are an older count, so it has none beside it: "as of" the read
-            # that next counts it (§5.5), and its row's cost at once.
+            # that next counts it (§5.5), and its row's cost at once. An average of theirs
+            # standing aside since the brokerage stopped reporting a cost is dropped: this is
+            # their newest figure.
             remembered[key] = replace(
                 remembered.get(key) or Remembered(part=key[0], symbol=key[1]),
                 carried_cost=_cents(entry.cost),
                 carried_units=None if outcome.held_over is not None else outcome.units,
                 reported_cost=None,
+                own_cost=None,
+                own_cost_on=None,
+                own_cost_keep=False,
             )
             given.add(key)
             continue
@@ -1089,8 +1094,14 @@ async def save_link(
             # The typed position as it stands: the application writes the link's row with it.
             values |= {"shares": mem.shares, "cost": mem.cost}
         if key in plan.given:
-            # The reader's carried cost stands over one the brokerage reported at the last read.
-            values["reported_cost"] = None
+            # The reader's carried cost stands over one the brokerage reported at the last
+            # read, and over an average of theirs standing aside.
+            values |= {
+                "reported_cost": None,
+                "own_cost": None,
+                "own_cost_on": None,
+                "own_cost_keep": False,
+            }
         for name, value in values.items():
             if getattr(position, name) != value:
                 setattr(position, name, value)

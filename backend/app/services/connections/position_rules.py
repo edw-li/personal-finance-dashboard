@@ -17,7 +17,8 @@ The rules, in short:
   quote-fed security already has waits for the reader's choice.
 - Its cost is reported by the brokerage, paid for the ESPP lots, nothing (award shares counted as
   income), or else carried in dollars from one read to the next. A cost the brokerage stops
-  reporting is carried on from the row's last cost: the one it reported, or the reader's own.
+  reporting is carried on from the row's last cost: the one it reported, or the reader's own,
+  which stays stored and is the cost again when the brokerage reports one again.
 - A figure of the reader's stands until the first read on or after the 1st of the next month,
   unless kept.
 - A holding is never removed on a doubtful answer: one the brokerage stops listing goes only when
@@ -68,6 +69,9 @@ ZERO = Decimal("0")
 CENT = Decimal("0.01")
 UNIT = Decimal("0.000001")
 PER_SHARE = Decimal("0.0001")
+# portfolio_link_positions.cost, carried_cost and follow_cost are Numeric(14,2): a cost basis at
+# or past this cannot be stored.
+COST_LIMIT = Decimal("1e12")
 
 
 @dataclass(frozen=True)
@@ -395,20 +399,26 @@ def _base(
 
 
 def _held_over(base: Outcome, mem: Remembered, why: str, **changes) -> Outcome:
-    """The position stays as it was at this read (`why`), with one exception: a carried cost
-    the reader set with no count beside it ("as of now", §5.5) is the cost of its row at once.
-    Their figure does not wait for the read that can next count or value the holding, and that
-    read carries it on unchanged. A position with no row has none to give it to, and one under
-    a share count of the reader's keeps its row until a read can scale the cost by that count."""
-    if (
-        base.cost_source == CARRIED
-        and mem.carried_cost is not None
-        and mem.carried_units is None
-        and mem.own_shares is None
-        and base.shares is not None
-        and base.cost is not None
-    ):
-        changes |= {"cost": mem.carried_cost, "follow_cost": mem.carried_cost}
+    """The position stays as it was at this read (`why`), but for what the reader has decided
+    since, which does not wait for the read that can next count or value the holding:
+
+    - a carried cost they set with no count beside it ("as of now", §5.5) is the cost of its
+      row at once, and that read carries it on unchanged. Under a share count of theirs the row
+      holds their count at the figure's average for the shares it last followed, as a read
+      would make it; with no such count to scale by, the figure itself;
+    - award shares they chose to count at no cost cost nothing at once, unless an average cost
+      of theirs stands.
+
+    A position with no row has none to give a cost to."""
+    if base.shares is None or base.cost is None:
+        return replace(base, held_over=why, **changes)
+    if base.cost_source == CARRIED and mem.carried_cost is not None and mem.carried_units is None:
+        cost = mem.carried_cost
+        if mem.own_shares is not None and mem.follow_shares is not None and mem.follow_shares > 0:
+            cost = _cents(base.shares * mem.carried_cost / mem.follow_shares)
+        changes |= {"cost": cost, "follow_cost": mem.carried_cost}
+    elif base.cost_source == NONE and mem.own_cost is None:
+        changes |= {"cost": _cents(ZERO), "follow_cost": _cents(ZERO)}
     return replace(base, held_over=why, **changes)
 
 
@@ -420,7 +430,8 @@ def _carry(
     by_deposits: bool,
 ) -> tuple[Decimal | None, Decimal | None, tuple[Added, ...]]:
     """The carry rule (§5.5): the carried cost and the brokerage units it covers after this
-    read, and what it grew by. Nothing is carried when units to add have no cost this read."""
+    read, and what it grew by. Nothing is carried when units to add have no cost this read, or
+    a cost that would take the figure past what a cost basis can hold (COST_LIMIT)."""
     carried, covered = mem.carried_cost, mem.carried_units
     if carried is not None and covered is None:
         # A carried cost the reader set with no count beside it is "as of now".
@@ -438,7 +449,7 @@ def _carry(
         closes=context.closes,
         by_deposits=by_deposits,
     )
-    if grown is None:
+    if grown is None or _cents(before + grown[0]) >= COST_LIMIT:
         return carried, covered, ()
     return _cents(before + grown[0]), units, grown[1]
 
@@ -455,11 +466,15 @@ def switch_cost(mem, own_cost: Decimal | None) -> Decimal | None:
     none (§5.5), for the units that read counted; None when the last read found none. It is
     the row's cost at that read without a share count of the reader's: their own average
     (`own_cost`, when it still stands at this read) for the shares it followed, else the cost
-    the brokerage reported. `mem` is a Remembered, or a stored position."""
+    the brokerage reported. An average of theirs that comes to more than a cost basis can hold
+    (COST_LIMIT) is no cost of any row, so the brokerage's is carried on. `mem` is a
+    Remembered, or a stored position."""
     if not was_reported(mem):
         return None
     if own_cost is not None and mem.follow_shares is not None:
-        return _cents(own_cost * mem.follow_shares)
+        theirs = _cents(own_cost * mem.follow_shares)
+        if theirs < COST_LIMIT:
+            return theirs
     return mem.follow_cost
 
 
@@ -544,11 +559,11 @@ def _listed(
             # The brokerage reported a cost at the last read and no longer does: the carry
             # starts from the row's cost then, for the units it covered, never from a carried
             # figure older than that. Where the reader's average was that cost, theirs is
-            # what is carried on, so the row's cost does not move at the switch; from here it
-            # is a dollar total (which they can set), and no longer stands as a figure per
-            # share: a carried cost has none.
+            # what is carried on, so the row's cost does not move at the switch for the same
+            # count. From here the cost is a dollar total (which they can set); their average
+            # stays stored and stands aside (a carried cost has no figure per share), lapsing
+            # like any other, and is the cost again when the brokerage reports one again.
             start = replace(mem, carried_cost=last, carried_units=mem.units)
-            own_cost, own_cost_on, own_cost_keep = None, None, False
         carried, covered, added = _carry(units, start, holding.price, context, by_deposits)
         follow_cost = carried
 
@@ -565,9 +580,6 @@ def _listed(
         cost = follow_cost
     return replace(
         outcome,
-        own_cost=own_cost,
-        own_cost_on=own_cost_on,
-        own_cost_keep=own_cost_keep,
         carried_cost=carried,
         carried_units=covered,
         added=added,

@@ -303,13 +303,68 @@ def test_the_readers_average_cost_is_what_is_carried_on_when_the_brokerage_stops
         D("10"),
         D("800.00"),
     )
-    # It is a dollar total from here on, no longer a figure per share of theirs.
+    # Theirs stays stored and stands aside while the cost is a dollar total: it is the cost
+    # again when the brokerage reports one again.
     assert (result.own_cost, result.own_cost_on, result.own_cost_keep, result.lapsed) == (
-        None,
-        None,
-        False,
+        D("80"),
+        date(2026, 12, 3),
+        True,
         (),
     )
+
+
+def carried_from_mine(**fields) -> Remembered:
+    """ACMT after a read with no reported cost: 12 units, 1,020.00 carried on from the reader's
+    80.00 a share, which is still stored."""
+    values = {
+        "units": D("12"),
+        "carried_cost": D("1020.00"),
+        "carried_units": D("12"),
+        "follow_shares": D("12"),
+        "follow_cost": D("1020.00"),
+        "shares": D("12"),
+        "cost": D("1020.00"),
+        "own_cost": D("80"),
+        "own_cost_on": date(2026, 12, 3),
+        "own_cost_keep": True,
+    }
+    return remembered(**(values | fields))
+
+
+def test_the_readers_average_cost_is_the_cost_again_when_the_brokerage_reports_one_again():
+    (result,) = work_out(
+        [held(units="12", price="120.00", cost="100")], [carried_from_mine()], context(lapse=True)
+    )
+    assert (result.cost_source, result.follow_cost, result.cost) == (
+        REPORTED,
+        D("1200.00"),
+        D("960.00"),
+    )
+    assert (result.own_cost, result.own_cost_keep, result.lapsed) == (D("80"), True, ())
+
+
+def test_an_average_cost_standing_aside_lapses_like_any_other():
+    mine = carried_from_mine(own_cost_on=date(2026, 11, 20), own_cost_keep=False)
+    (result,) = work_out(
+        [held(units="12", price="120.00")], [mine], context(today=date(2026, 12, 1), lapse=True)
+    )
+    # The dollar total it was carried on as stays: there is nothing reported to follow again.
+    assert (result.lapsed, result.own_cost, result.cost) == ((COST,), None, D("1020.00"))
+
+
+def test_an_average_cost_too_large_to_carry_on_leaves_the_brokerages_to_be_carried():
+    # 5,000,000,000.00 a share for 1,000 shares is past what a cost basis can hold.
+    huge = replace(
+        reported_last(own_cost=D("5000000000"), own_cost_on=date(2026, 12, 3)),
+        units=D("1000"),
+        follow_shares=D("1000"),
+        follow_cost=D("100000.00"),
+        shares=D("1000"),
+        cost=D("100000.00"),
+    )
+    assert switch_cost(huge, D("5000000000")) == D("100000.00")
+    (result,) = work_out([held(units="1000", price="120.00")], [huge], context())
+    assert (result.carried_cost, result.carried_units) == (D("100000.00"), D("1000"))
 
 
 def test_the_cost_a_carry_starts_from_is_the_rows_cost_at_the_last_read():
@@ -358,6 +413,17 @@ def test_an_average_cost_that_lapses_as_the_brokerage_stops_reporting_is_not_car
         (COST,),
         D("1000.00"),
         D("1000.00"),
+    )
+
+
+def test_a_carried_cost_that_would_grow_past_what_a_cost_basis_holds_does_not_grow():
+    full = carried(units="10", cost="999999999999.99")
+    (result,) = work_out([plan_fund(units="11", price="120.00")], [full], context())
+    # Nothing is carried this read, as when new units have no price to cost them at.
+    assert (result.carried_cost, result.carried_units, result.added) == (
+        D("999999999999.99"),
+        D("10"),
+        (),
     )
 
 
@@ -751,12 +817,66 @@ def test_a_carried_cost_set_as_of_now_gives_no_row_to_a_holding_held_over_withou
     assert (result.held_over, result.shares, result.cost) == (UNVALUED, None, None)
 
 
-def test_a_share_count_of_the_readers_keeps_a_held_over_row_as_it_was():
+def test_a_carried_cost_set_under_a_share_count_of_the_readers_is_scaled_by_it_at_once():
     known = context(manual={"ACMX": False}, quotes={"ACMX": D("50.25")})
     mine = as_of_now(own_shares=D("3"), own_shares_on=date(2026, 12, 3), shares=D("3"))
     (result,) = work_out([plan_fund(units="12", price=None)], [mine], known)
-    # Their count scales the cost at the read that can value it; until then the row stands.
-    assert (result.held_over, result.shares, result.cost) == (UNVALUED, D("3"), D("140.00"))
+    # Their 3 shares at the average 900.00 gives the 2.9 it last followed, as a read would.
+    assert (result.held_over, result.shares, result.cost, result.follow_cost) == (
+        UNVALUED,
+        D("3"),
+        D("931.03"),
+        D("900.00"),
+    )
+
+
+def test_a_carried_cost_set_under_a_share_count_with_nothing_to_scale_it_by_is_the_cost():
+    known = context(manual={"ACMX": False}, quotes={"ACMX": D("50.25")})
+    never_valued = as_of_now(
+        own_shares=D("3"),
+        own_shares_on=date(2026, 12, 3),
+        shares=D("3"),
+        units=None,
+        follow_shares=None,
+        follow_cost=None,
+    )
+    (result,) = work_out([plan_fund(units="12", price=None)], [never_valued], known)
+    assert (result.held_over, result.shares, result.cost) == (UNVALUED, D("3"), D("900.00"))
+
+
+def awards_unread(**fields) -> list[Outcome]:
+    """An awards link whose award shares are to cost nothing, at a read that could not count
+    the employer's stock: the rest part was last 40 shares at a carried 450.00."""
+    rest = {
+        "units": D("40"),
+        "shares": D("40"),
+        "cost": D("450.00"),
+        "follow_shares": D("40"),
+        "follow_cost": D("450.00"),
+        "carried_cost": D("450.00"),
+        "carried_units": D("40"),
+    }
+    kept = (
+        remembered("ACME", ESPP, units=D("60"), shares=D("60"), cost=D("650.00")),
+        remembered("ACME", REST, **(rest | fields)),
+    )
+    return work_out(
+        [held("ACME", None, "30.00")], list(kept), awards(lots=LOTS_HELD, award_cost=AWARD_NONE)
+    )
+
+
+def test_award_shares_set_to_cost_nothing_cost_nothing_at_once_while_their_count_is_unread():
+    outcomes = awards_unread()
+    rest = outcome(outcomes, "ACME", REST)
+    assert (rest.held_over, rest.cost_source, rest.shares) == (UNREAD, NONE, D("40"))
+    assert (rest.cost, rest.follow_cost) == (D("0.00"), D("0.00"))
+    # The ESPP part is the lots' cost, which a read works out: it stays as it was.
+    assert outcome(outcomes, "ACME", ESPP).cost == D("650.00")
+
+
+def test_an_average_cost_of_the_readers_stands_over_no_cost_while_the_count_is_unread():
+    mine = awards_unread(own_cost=D("5"), own_cost_on=date(2026, 12, 3), cost=D("200.00"))
+    assert outcome(mine, "ACME", REST).cost == D("200.00")
 
 
 # --- what is not a position ----------------------------------------------------------------------

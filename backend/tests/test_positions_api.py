@@ -754,6 +754,61 @@ async def test_an_own_average_cost_and_its_refusal_for_a_carried_cost(auth_clien
     ]
 
 
+async def _no_cost_reported(db, link, row, symbol: str) -> None:
+    """The next day's reading, the same but for no cost reported for `symbol`, applied."""
+    entries = (
+        await db.scalar(
+            select(BalanceReading).where(
+                BalanceReading.connection_account_id == row.id,
+                BalanceReading.reading_date == TODAY,
+            )
+        )
+    ).holdings
+    bare = [dict(e, cost=None) if e["symbol"] == symbol else e for e in entries]
+    await read(db, row, bare, day=TODAY + timedelta(days=1))
+    await apply(db, link, today=TODAY + timedelta(days=1))
+
+
+async def test_an_average_cost_standing_aside_is_not_shown_and_a_cost_set_drops_it(auth_client, db):
+    link, row = await taxable_setup(db)
+    acmt = await position_of(db, link, "ACMT")
+    await patch(auth_client, acmt.id, {"cost": {"mode": "own", "value": "22", "keep": True}})
+
+    # No cost reported the next day: the 264.00 of theirs is carried on in dollars, and their
+    # average stays stored without being shown as the figure the row holds.
+    await _no_cost_reported(db, link, row, "ACMT")
+    shown = row_of(group_of(await answer(auth_client), TAXABLE), "ticker", "ACMT")
+    assert (shown["cost_source"], shown["cost_basis"], shown["own_cost"]) == (
+        "carried",
+        "264.00",
+        None,
+    )
+    assert (await position_of(db, link, "ACMT")).own_cost == D("22")
+
+    # A cost set for it is their newest figure: the average is dropped, not kept for later.
+    answered = await patch(auth_client, acmt.id, {"cost": {"mode": "carried", "value": "300"}})
+    assert (answered["cost_basis"], answered["own_cost"]) == ("300.00", None)
+    stored = await position_of(db, link, "ACMT")
+    assert (stored.own_cost, stored.own_cost_on, stored.own_cost_keep) == (None, None, False)
+
+
+async def test_an_average_cost_standing_aside_is_dropped_by_following_again(auth_client, db):
+    link, row = await taxable_setup(db)
+    acmt = await position_of(db, link, "ACMT")
+    await patch(auth_client, acmt.id, {"cost": {"mode": "own", "value": "22", "keep": True}})
+    await _no_cost_reported(db, link, row, "ACMT")
+
+    answered = await patch(auth_client, acmt.id, {"cost": {"mode": "follow"}})
+    # The cost stays the dollars carried on; only the average kept for later goes.
+    assert (answered["cost_basis"], answered["own_cost"]) == ("264.00", None)
+    assert (await position_of(db, link, "ACMT")).own_cost is None
+    assert (await set_lines(db, link))[-1] == (
+        "ACMT",
+        "Your average cost dropped",
+        "the cost basis is carried in dollars",
+    )
+
+
 async def test_a_carried_cost_is_set_as_of_today_and_refused_when_not_carried(auth_client, db):
     link, row = await taxable_setup(db)
     plan = await position_of(db, link, "PLN1")

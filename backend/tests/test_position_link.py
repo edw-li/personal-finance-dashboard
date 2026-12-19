@@ -704,6 +704,43 @@ async def test_a_cost_typed_later_for_a_taken_over_stand_in_is_its_rows_cost_at_
     assert (stored.carried_cost, stored.carried_units) == (D("700.00"), D("40"))
 
 
+async def test_a_cost_typed_in_a_review_drops_an_average_cost_standing_aside(db):
+    await security(db, "ACMT", price="110.00")
+    row = await brokerage(db, [held("ACMT", "10", "110.00", "100")])
+    await save(db, row)
+    link = await link_row(db, row)
+    position = (await positions_of(db, link))[("all", "ACMT")]
+    mine = PositionPatch.model_validate({"cost": {"mode": "own", "value": "80", "keep": True}})
+    await edit_position(db, position.id, mine, today=TODAY, now=NOW)
+    await db.commit()
+
+    # No cost reported the next day: their 800.00 is carried on, their average kept for later.
+    day2 = TODAY + timedelta(days=1)
+    await read(db, row, [held("ACMT", "10", "110.00")], day=day2)
+    await apply_link(db, await link_row(db, row), today=day2, now=NOW, lapse=True)
+    await db.commit()
+    assert await folded(db, TAXABLE) == {"ACMT": (D("10"), D("800.00"))}
+
+    # A cost typed for it in a review is their newest figure, and the only one from here.
+    again = [{"part": "all", "symbol": "ACMT", "cost": "900"}]
+    await save(db, row, positions=again)
+    assert await folded(db, TAXABLE) == {"ACMT": (D("10"), D("900.00"))}
+    stored = (await positions_of(db, await link_row(db, row)))[("all", "ACMT")]
+    assert (stored.carried_cost, stored.own_cost, stored.own_cost_on, stored.own_cost_keep) == (
+        D("900.00"),
+        None,
+        None,
+        False,
+    )
+
+    # Reported again: the row follows the brokerage, with no average of theirs in the way.
+    day3 = TODAY + timedelta(days=2)
+    await read(db, row, [held("ACMT", "10", "110.00", "100")], day=day3)
+    await apply_link(db, await link_row(db, row), today=day3, now=NOW, lapse=True)
+    await db.commit()
+    assert await folded(db, TAXABLE) == {"ACMT": (D("10"), D("1000.00"))}
+
+
 @pytest.mark.parametrize("how", ["review", "positions"])
 async def test_a_cost_typed_for_a_holding_held_over_covers_whatever_it_is_next_counted_at(db, how):
     await security(db, "ACMX", price="50.00")
@@ -945,23 +982,27 @@ async def test_taken_over_award_parts_say_what_their_costs_became_when_first_cou
     row = await awards_setup(db)
     await typed(db, ESPP, "ACME", "15", "10", sort_index=10)
     await typed(db, AWARDS, "ACME", "25", "18", sort_index=20)
-    # The count of the employer's stock was not read: both parts are taken over as typed.
+    # The count of the employer's stock was not read: both parts are taken over as typed, but
+    # for the cost the reader chooses here for the award shares, which is theirs at once.
     await read(db, row, [held("ACME", None, "20.00")])
+    preview = by_key(await plan(db, row, account=ESPP, rest_account=AWARDS, award_cost="none"))
+    assert (preview["espp:ACME"].status, preview["rest:ACME"].status) == ("same", "cost")
+    after = preview["rest:ACME"].after
+    assert (after.shares, str(after.cost)) == ("25", "0.00")
     await save(db, row, account=ESPP, rest_account=AWARDS, award_cost="none")
     assert await folded(db, ESPP) == {"ACME": (D("15"), D("150.00"))}
-    assert await folded(db, AWARDS) == {"ACME": (D("25"), D("450.00"))}
+    assert await folded(db, AWARDS) == {"ACME": (D("25"), D("0.00"))}
 
     day2 = TODAY + timedelta(days=1)
     await read(db, row, [held("ACME", "40", "20.00")], day=day2)
     link = await link_row(db, row)
     await apply_link(db, link, today=day2, now=NOW, lapse=True)
     await db.commit()
-    # The same counts, at the lots' cost and at no cost: each cost that moved says so.
+    # The same counts, at the lots' cost and still at no cost: the cost that moved says so.
     assert await folded(db, ESPP) == {"ACME": (D("15"), D("130.00"))}
     assert await folded(db, AWARDS) == {"ACME": (D("25"), D("0.00"))}
     assert (await lines_of(db, link))[1:] == [
         ("cost", ESPP, "ACME", "Cost basis $150.00 → $130.00", "from your ESPP lots"),
-        ("cost", AWARDS, "ACME", "Cost basis $450.00 → $0.00", "award shares at no cost"),
     ]
 
 

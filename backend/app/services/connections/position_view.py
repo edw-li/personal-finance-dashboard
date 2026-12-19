@@ -288,7 +288,11 @@ def _linked_row(
         own_shares=_own(
             position.own_shares, position.own_shares_on, position.own_shares_keep, facts.today
         ),
-        own_cost=_own(position.own_cost, position.own_cost_on, position.own_cost_keep, facts.today),
+        # An average of the reader's stored while the cost is carried in dollars stands aside
+        # (position_rules._listed): it is not a figure the row holds, so it is not shown as one.
+        own_cost=None
+        if position.cost_source == CARRIED
+        else _own(position.own_cost, position.own_cost_on, position.own_cost_keep, facts.today),
         stands_for=stands_for,
         held=held,
         lot_units=lot_units,
@@ -621,13 +625,18 @@ async def edit_position(
         # count beside it, the carry rule's "as of now", §5.5), not `units`, which is the last
         # APPLIED read's and can be older than the newest reading (a paused link, a reading that
         # could not be applied). Later reads grow or shrink it from there (§5.5, §5.6).
+        # It is their newest figure for the cost: an average of theirs standing aside since
+        # the brokerage stopped reporting one is dropped, not kept to come back later.
         position.carried_cost = _q(patch.cost.value, CENT)
         position.carried_units = None
+        position.own_cost, position.own_cost_on, position.own_cost_keep = None, None, False
         said.append((f"Cost basis set to {_money(position.carried_cost)}", "as of today"))
     elif patch.cost is not None and position.own_cost is not None:
         position.own_cost, position.own_cost_on, position.own_cost_keep = None, None, False
         if position.cost_source == NONE:
             said.append(("Back to no cost", "average cost"))
+        elif carried:
+            said.append(("Your average cost dropped", "the cost basis is carried in dollars"))
         else:
             who = "your ESPP lots" if position.cost_source == LOTS else institution
             said.append((f"Following {who} again", "average cost"))
