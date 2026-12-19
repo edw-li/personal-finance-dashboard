@@ -13,8 +13,8 @@ dividend ingest and a restore each ask one question of the links here:
   removed login or a restore never leaves a row nobody can edit.
 - pause_links: every active link stops writing until its preview is confirmed again (after a
   restore, RESTORED says why).
-- forget_rows_from_before: after a restore to a ledger from before a link wrote anything, the
-  link forgets the typed rows it took over, which that ledger holds again.
+- forget_rows_from_before: after a restore, a link forgets the typed rows it took over that
+  the restored ledger holds again as typed rows.
 
 Links name Portfolio accounts by label and securities by ticker (models/positions.py), so the
 names are resolved here, when used. Nothing here commits: every caller owns its transaction.
@@ -106,27 +106,41 @@ async def release_orphans(db: AsyncSession) -> int:
 
 
 async def forget_rows_from_before(db: AsyncSession) -> int:
-    """After a restore: each link whose Portfolio accounts hold no sync row forgets its rows
-    from before (`portfolio_links.before`). The restored ledger is then from before the link
-    wrote anything, so it already holds those typed rows; kept, a re-review would add them to
-    `before` a second time and an unlink with restore would put them back twice. A link whose
-    accounts do hold sync rows keeps them. Answers how many links forgot theirs."""
-    links = list(
-        (await db.execute(select(PortfolioLink).where(PortfolioLink.before.is_not(None)))).scalars()
-    )
+    """After a restore: each link forgets the rows from before (`portfolio_links.before`) that
+    the restored ledger holds again as typed rows. Decided holding by holding (a ticker in a
+    Portfolio account): one the ledger has a typed row for and no sync row is back as it was
+    typed, from before the link took it over. Kept, a re-review would add those rows to
+    `before` a second time and an unlink with restore would put them back twice.
+
+    The rows of every other holding are kept, since nothing else has them: one the ledger has
+    a sync row for (the link's own, written after it took the typed rows over) and one it has
+    no row for at all (typed rows that went as no longer held). Answers how many links forgot
+    any."""
+    links = [
+        link
+        for link in (
+            await db.execute(select(PortfolioLink).where(PortfolioLink.before.is_not(None)))
+        ).scalars()
+        if link.before
+    ]
+    if not links:
+        return 0
+    held = (
+        await db.execute(
+            select(PortfolioAccount.label, Security.ticker, PositionTransaction.source == "sync")
+            .select_from(PositionTransaction)
+            .join(PortfolioAccount, PortfolioAccount.id == PositionTransaction.portfolio_account_id)
+            .join(Security, Security.id == PositionTransaction.security_id)
+            .distinct()
+        )
+    ).all()
+    synced = {(label, ticker) for label, ticker, sync in held if sync}
+    again = {(label, ticker) for label, ticker, sync in held if not sync} - synced
     forgot = 0
     for link in links:
-        if not link.before:
-            continue
-        labels = [label for label in (link.account, link.rest_account) if label is not None]
-        synced = await db.scalar(
-            select(PositionTransaction.id)
-            .join(PortfolioAccount, PortfolioAccount.id == PositionTransaction.portfolio_account_id)
-            .where(PositionTransaction.source == "sync", PortfolioAccount.label.in_(labels))
-            .limit(1)
-        )
-        if synced is None:
-            link.before = None
+        kept = [entry for entry in link.before if (entry["account"], entry["ticker"]) not in again]
+        if len(kept) != len(link.before):
+            link.before = kept or None
             forgot += 1
     await db.flush()
     return forgot
