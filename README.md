@@ -137,7 +137,9 @@ full-page visit that returns to the Connections page, which then asks SnapTrade 
 for new logins** in the title row's menu does the same by hand). Link from a **desktop browser**: Plaid's sign-in
 runs in a popup, and phone browsers are not supported in this version. A new login's accounts start
 on **Nothing yet**; choose what each one fills (one dashboard account, a split of a 401(k) total
-across its source accounts, a split of a stock plan account by ESPP shares, or ignore it).
+across its source accounts, a split of a stock plan account by ESPP shares, or ignore it). A
+brokerage account can also keep Portfolio's holdings up to date, in its own **Portfolio** column; see
+Portfolio from brokerage accounts below.
 
 **A stock plan account kept in two rows.** A brokerage lists a stock plan as one account, while the
 books may keep it in two: the shares bought through the ESPP, and everything else (vested award
@@ -301,6 +303,69 @@ browser. Only your own browser is ever sent a transaction.
 To roll back, step the revision back first with the new image (`alembic downgrade f12026121701`, which
 drops the six tables and everything in them; `alembic stamp f12026121701` keeps them instead), then check
 out the previous commit and rebuild: old code cannot boot on a revision it does not know.
+
+### Portfolio from brokerage accounts
+
+The same daily read of a brokerage login already asks what each account holds. A linked brokerage
+account can also keep **Portfolio** up to date: every holding's share count and cost basis follow the
+brokerage, with no typing. Design record:
+[`docs/superpowers/specs/2026-12-18-portfolio-positions-design.md`](docs/superpowers/specs/2026-12-18-portfolio-positions-design.md).
+
+**The Portfolio column.** On the Connections page each brokerage account has a **Portfolio** column,
+beside what it fills and independent of it: **Not on Portfolio**, or the Portfolio account it keeps (a
+Portfolio account is kept by one brokerage account at most), or **New Portfolio account…**. Choosing
+one opens a preview of exactly what changes today: share counts and average costs that move, holdings
+no longer held (each can be kept as a typed row), holdings added, the cost basis and value before and
+after. Saving it is the only confirmation; from then on each read is applied on its own, and Portfolio ›
+Manage › **Positions** keeps a record of what each read changed, for reading, not approving. **Review**
+reopens the preview. Only SnapTrade accounts report holdings; Plaid logins are not involved.
+
+**What a read writes.** Each linked holding is one row in the Portfolio ledger that the link owns (an
+undated buy), rewritten when a read changes it; holdings, allocation, the weekly value, dividends and the
+tax what-if read it like any other row, and the Transactions tab does not list it. Its cost:
+
+- the brokerage's **average cost per share**, where it reports one (retail brokerage and HSA accounts);
+- otherwise a **cost carried in dollars** (a workplace plan reports none): it starts from what was typed
+  for that ticker, and each later contribution adds its units at the day's price, so it is an estimate the
+  reader can correct once in the preview or on Positions;
+- for an equity awards account, which can keep two Portfolio accounts: the **ESPP shares** are counted
+  from the unsold ESPP lots and cost what the lots paid; the **award shares** (the rest) cost the close on
+  the day each vests, read from the account's deposits, or no cost at all, as chosen.
+
+A fund with no public quote (a plan fund) is shown as a public ticker it tracks, a stand-in, with as many
+shares as keep the brokerage's value; the account's cash position is left off. A holding the brokerage
+stops listing is removed only once a whole read on a later day still leaves it out (the reader can remove
+it at once).
+
+**What it never touches.** A read changes only the rows its link owns, in the accounts it keeps. Typed
+rows are changed once, when the preview is confirmed: the typed rows of the tickers the link will write,
+in that account, are replaced, and kept so they can be put back. A figure the reader sets on Positions
+(shares, cost) stands until the first read on or after the 1st of the next month unless it is kept; a
+holding can be left off the page. Closed months are not involved: this is Portfolio, not the Monthly
+update. An unlinked Portfolio account stays typed exactly as before.
+
+**Stopping.** **Not on Portfolio** on a linked account asks what stays: **Keep the rows as typed rows**
+(the default), or **Put back the rows from before the link** (the rows it replaced, as they were typed;
+what the reads wrote goes). Removing the login keeps the rows as typed rows.
+
+**Privacy and storage.** The three new tables (`portfolio_links`, `portfolio_link_positions`,
+`portfolio_link_changes`) are connection-side: like the other connection tables they are left out of the
+export files and snapshots, and nothing held (a symbol, a count, a price, a cost) is written to the logs.
+The ledger rows a link writes are ordinary Portfolio rows and travel with the ledger. After a restore from a
+snapshot every link is **paused** until its preview is reviewed and saved again, and rows no link names
+become typed rows.
+
+**For the operator.** Nothing new to configure: the same SnapTrade keys. Migration `f12026121801`
+(chained on `f12026121705`) is additive: it creates the three tables, adds `balance_readings.deposits`,
+and creates the partial unique index `ux_position_txn_sync` (one link row per security per Portfolio
+account); no existing row is rewritten. A newly linked account needs one read after the deploy before
+its preview is ready (**Read balances now** does it at once). Code from before this revision must not
+run on a database at it: it would treat the links' rows as ledger rows it may edit. So a rollback is:
+stop the backend (`docker compose -f docker-compose.prod.yml stop backend`), step the revision back with
+the new image (`docker compose -f docker-compose.prod.yml run --rm --no-deps backend alembic downgrade
+f12026121705`, which first turns every row a link wrote into a typed row, so the holdings stay, then
+drops the index, the column and the three tables, and with them the links and what they remember), then
+check out the previous commit and rebuild.
 
 ## Time model
 

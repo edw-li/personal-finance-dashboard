@@ -1298,6 +1298,7 @@ is. Invented figures and names only.
 
 Spending and transactions (phase 2, now its own record:
 [`2026-12-17-spending-from-transactions-design.md`](2026-12-17-spending-from-transactions-design.md)). Entering provider keys in Settings. Plaid webhooks and real-time balance
-refresh. Linking from a phone browser. Holdings and positions, beyond the one share count §8.5 reads. Cards readable only from a phone app. A Content-Security-Policy for nginx
+refresh. Linking from a phone browser. Holdings and positions, beyond the one share count §8.5 reads (now their own record:
+[`2026-12-18-portfolio-positions-design.md`](2026-12-18-portfolio-positions-design.md)). Cards readable only from a phone app. A Content-Security-Policy for nginx
 (none exists today; adding one unattended risks blocking the app, so it is left as a follow-up to do with the
 Plaid script's origin allowed).
