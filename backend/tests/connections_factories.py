@@ -367,8 +367,9 @@ class FakeProviders:
     raise); `plaid_refreshed[token]` is when Plaid says it last refreshed that login (an ISO
     string; absent = Plaid does not say); `authorizations` and `snaptrade_accounts` answer
     SnapTrade's two listing calls, `positions[account id]` answers that account's
-    /positions/all (nothing set = an account that holds nothing), and `balances[account id]`
-    its /balances (nothing set = no balance rows, so no cash figure).
+    /positions/all (nothing set = an account that holds nothing), `balances[account id]` its
+    /balances (nothing set = no balance rows, so no cash figure), and `activities[account id]`
+    its /activities (nothing set = no activity at all).
 
     /transactions/sync serves `transaction_pages[token]` in order, one answer per request, and
     keeps the cursor each request sent in `sync_cursors[token]` (None when it sent none). With
@@ -386,6 +387,7 @@ class FakeProviders:
         self.snaptrade_accounts: list[dict] = []
         self.positions: dict[str, Answer] = {}
         self.balances: dict[str, Answer] = {}
+        self.activities: dict[str, Answer] = {}
         self.requests: list[httpx.Request] = []
 
     def install(self, monkeypatch) -> None:
@@ -429,6 +431,8 @@ class FakeProviders:
             return _respond(self.positions.get(parts[2], {"results": []}))
         if parts[1] == "accounts" and parts[3:] == ["balances"]:
             return _respond(self.balances.get(parts[2], []))
+        if parts[1] == "accounts" and parts[3:] == ["activities"]:
+            return _respond(self.activities.get(parts[2], snaptrade_activities()))
         return httpx.Response(404, json={"detail": "not found"})
 
 
@@ -478,14 +482,25 @@ def snaptrade_holding(
     *,
     kind: str | None = "stock",
     description: str | None = None,
+    exchange: str | None = None,
+    **extra,
 ) -> dict:
-    """One entry of /positions/all's `results`, with the instrument's description."""
+    """One entry of /positions/all's `results`, with the instrument's description and market.
+    `extra` adds fields beside the figures (`cost_basis`, `cash_equivalent`)."""
     instrument: dict[str, Any] = {"symbol": symbol, "raw_symbol": symbol}
     if kind is not None:
         instrument["kind"] = kind
     if description is not None:
         instrument["description"] = description
-    return {"instrument": instrument, "units": units, "price": price, "currency": "USD"}
+    if exchange is not None:
+        instrument["exchange"] = exchange
+    return {
+        "instrument": instrument,
+        "units": units,
+        "price": price,
+        "currency": "USD",
+        **extra,
+    }
 
 
 def snaptrade_balances(*rows: tuple[str, object]) -> list[dict]:
@@ -494,3 +509,29 @@ def snaptrade_balances(*rows: tuple[str, object]) -> list[dict]:
         {"currency": {"code": code, "name": code}, "cash": cash, "buying_power": cash}
         for code, cash in rows
     ]
+
+
+def snaptrade_deposit(
+    symbol: str,
+    units: str,
+    trade_date: str,
+    *,
+    description: str = "RESTRICTED STOCK DEPOSIT",
+    kind: str = "DEPOSIT",
+) -> dict:
+    """One row of /accounts/{id}/activities' `data` (positions spec §3)."""
+    return {
+        "id": f"activity-{symbol}-{trade_date}",
+        "type": kind,
+        "description": description,
+        "symbol": {"id": "symbol-1", "symbol": symbol, "raw_symbol": symbol},
+        "units": units,
+        "price": 0,
+        "amount": None,
+        "trade_date": f"{trade_date}T00:00:00Z",
+    }
+
+
+def snaptrade_activities(*rows: dict) -> dict:
+    """One /activities answer: every row in one page, newest first as the service answers."""
+    return {"data": list(rows), "pagination": {"offset": 0, "limit": 1000, "total": len(rows)}}

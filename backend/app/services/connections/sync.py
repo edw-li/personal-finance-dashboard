@@ -4,20 +4,25 @@ run_sync reads every linked login once, one login at a time, and records what ha
 
 1. One run at a time: a second caller gets SyncBusy (the route answers 409). The app runs one
    process, which is what the in-process scheduler assumes too.
-2. prune_dangling, so no reading is applied through a mapping whose account is gone.
+2. prune_dangling, so no reading is applied through a mapping whose account is gone; then
+   release_orphans, so a sync row no link names is a typed row before any link is applied.
 3. Plaid, when configured: every login of the server's environment that is not removed is
    decrypted, fetched and applied. A login of the other environment is skipped and reported.
 4. SnapTrade, when configured: one listing. A login not seen before is created; a known one
    the listing no longer has needs a reconnect; a removed one stays removed. Each account
    read is also asked what it holds and its cash (spec §8.6) and, while the ESPP ticker is
-   set, how many shares of that stock it holds (§8.5); the answers are stored on the day's
-   reading. A part that cannot be read costs the reading nothing: the balance is stored
-   without it.
+   set, how many shares of that stock it holds (§8.5), and, when it holds that stock with no
+   cost reported, the deposits of it (2026-12-18 portfolio positions spec §6.2); the answers
+   are stored on the day's reading. A part that cannot be read costs the reading nothing: the
+   balance is stored without it.
 5. Each login commits on its own, so a failure loses nothing already read. A Plaid login read
    and left `active` then has its transactions pulled (transactions.py, 2026-12-17
    spending-from-transactions spec §5.3), in a transaction of their own: a pull that fails
-   changes nothing about the login, its balances or the run's `ok`.
-6. Readings older than READING_RETENTION_DAYS are deleted.
+   changes nothing about the login, its balances or the run's `ok`. A SnapTrade login read and
+   left `active` then has its links to Portfolio applied (position_store.apply_read, positions
+   spec §6.2), each link in a transaction of its own and with the same posture.
+6. Readings older than READING_RETENTION_DAYS are deleted, and the record of what the reads
+   changed on Portfolio older than position_store.CHANGE_RETENTION_DAYS.
 7. The automatic month record (recorder.py), when enabled, then the month's spending
    (spending_recorder.py).
 8. The run record is stored (runs.py). A run with no provider configured and no logins
@@ -48,8 +53,10 @@ from app.services import clock
 from app.services.connections import factory
 from app.services.connections.books import prune_dangling
 from app.services.connections.crypto import SecretUnreadable, decrypt
-from app.services.connections.holding import holdings_to_json
+from app.services.connections.holding import deposits_to_json, holdings_to_json
 from app.services.connections.keys import READING_RETENTION_DAYS
+from app.services.connections.position_guards import release_orphans
+from app.services.connections.position_store import apply_read, drop_old_changes
 from app.services.connections.providers.base import (
     ProviderAccount,
     ProviderError,
@@ -149,6 +156,18 @@ async def _with_transactions(
     return entry
 
 
+async def _with_positions(
+    db: AsyncSession, connection_id: int, entry: dict, *, today: date, now: datetime
+) -> dict:
+    """Apply the Portfolio links of a SnapTrade login whose balances were just read and
+    committed, when the read left it `active` (positions spec §6.2). apply_read never raises
+    and commits each link on its own: a link that cannot be applied changes nothing about the
+    login, its reading or the entry, whose shape stays the run record's."""
+    if entry["ok"]:
+        await apply_read(db, connection_id, today=today, now=now)
+    return entry
+
+
 def _other_environment(environment: str, resolved: str) -> str:
     made, read = PLAID_PLACES.get(environment, environment), PLAID_PLACES[resolved]
     return f"This login was made in {made}; this server reads {read}."
@@ -245,9 +264,11 @@ async def apply_login(
             "stock_symbol": None if held is None else held.symbol[:20],
             "stock_units": None if held is None else held.units,
             "stock_price": None if held is None else held.price,
-            # What the account held and its cash follow the same rule (spec §8.6).
+            # What the account held and its cash follow the same rule (spec §8.6), and so do
+            # the deposits of the employer's stock (positions spec §6.2).
             "holdings": holdings_to_json(provided.holdings),
             "cash": provided.cash,
+            "deposits": deposits_to_json(provided.deposits),
         }
         # One reading per account per product day: a later read the same day replaces it.
         await db.execute(
@@ -380,36 +401,46 @@ async def _counted(
 ) -> ProviderLogin:
     """`login` with each account that will be read asked what it holds and its cash (spec
     §8.6) and, while the ESPP ticker is set, how many shares of `ticker` (the employer's stock)
-    it holds (§8.5): the positions once, the cash once. Nothing is asked of a login that is
-    listed but not read. A part that cannot be read is logged by its code alone and left out:
-    the balance is still a reading, and only a split needs the rest. Once the service does not
-    answer for the positions (a timeout, a 5xx, a rate limit) the login's remaining accounts
-    are not asked, for either: each would wait out the same timeout while the run holds its
-    lock, and the browser's wait for the read is shorter than a few of those. Once it does not
-    answer for the cash alone, only the cash is no longer asked: the positions, which a split
-    by ESPP shares needs, were answered a moment before and are still read."""
+    it holds (§8.5) and, when it holds them with no cost reported, their deposits (positions
+    spec §6.2): the positions once, the deposits and the cash at most once each. Nothing is
+    asked of a login that is listed but not read. A part that cannot be read is logged by its
+    code alone and left out: the balance is still a reading, and only a split or a link needs
+    the rest. Once the service does not answer for the positions (a timeout, a 5xx, a rate
+    limit) the login's remaining accounts are not asked, for anything: each would wait out the
+    same timeout while the run holds its lock, and the browser's wait for the read is shorter
+    than a few of those. Once it does not answer for the cash or the deposits alone, only that
+    is no longer asked: the positions, which a split by ESPP shares needs, were answered a
+    moment before and are still read."""
     if login.needs_reconnect or login.broken:
         return login
     accounts = []
-    positions = cash = True
+    positions = cash = deposits = True
     for account in login.accounts:
         if positions and account.balance is not None:
-            account, positions, cash = await _held(client, account, ticker, ask_cash=cash)
+            account, positions, cash, deposits = await _held(
+                client, account, ticker, ask_cash=cash, ask_deposits=deposits
+            )
         accounts.append(account)
     return replace(login, accounts=tuple(accounts))
 
 
 async def _held(
-    client: SnapTradeClient, account: ProviderAccount, ticker: str | None, *, ask_cash: bool
-) -> tuple[ProviderAccount, bool, bool]:
-    """One account's positions and (when `ask_cash`) its cash, added to it; then whether the
-    service still answers for the positions, and for the cash. Nothing read here is logged:
-    a failure is logged by its code or class name only."""
+    client: SnapTradeClient,
+    account: ProviderAccount,
+    ticker: str | None,
+    *,
+    ask_cash: bool,
+    ask_deposits: bool,
+) -> tuple[ProviderAccount, bool, bool, bool]:
+    """One account's positions, (when `ask_deposits`) the deposits of the employer's stock
+    and (when `ask_cash`) its cash, added to it; then whether the service still answers for
+    the positions, for the cash and for the deposits. Nothing read here is logged: a failure
+    is logged by its code or class name only."""
     try:
         read = await client.positions(account.external_id, ticker, account.currency)
     except ProviderUnavailable as exc:
         logger.warning("SnapTrade share counts not read (%s)", exc.code)
-        return account, False, False
+        return account, False, False, False
     except ProviderError as exc:
         logger.warning("SnapTrade share count not read (%s)", exc.code)
     except Exception as exc:
@@ -419,20 +450,53 @@ async def _held(
         if read.position_error is not None:
             logger.warning("SnapTrade share count not read (%s)", read.position_error)
         account = replace(account, position=read.position, holdings=read.holdings)
+    if ask_deposits and _wants_deposits(account, ticker):
+        assert ticker is not None
+        account, ask_deposits = await _deposits(client, account, ticker)
     if not ask_cash:
-        return account, True, False
+        return account, True, False, ask_deposits
     try:
         cash = await client.cash(account.external_id, account.currency)
     except ProviderUnavailable as exc:
         logger.warning("SnapTrade cash not read (%s)", exc.code)
-        return account, True, False
+        return account, True, False, ask_deposits
     except ProviderError as exc:
         logger.warning("SnapTrade cash not read (%s)", exc.code)
     except Exception as exc:
         logger.error("SnapTrade cash read failed (%s)", type(exc).__name__)
     else:
         account = replace(account, cash=cash)
-    return account, True, True
+    return account, True, True, ask_deposits
+
+
+def _wants_deposits(account: ProviderAccount, ticker: str | None) -> bool:
+    """Whether the account holds the employer's stock with no cost reported (positions spec
+    §6.2): the deposits are then what costs the award shares a link carries."""
+    if ticker is None or account.holdings is None:
+        return False
+    return any(
+        held.symbol == ticker and held.units is not None and held.units > 0 and held.cost is None
+        for held in account.holdings
+    )
+
+
+async def _deposits(
+    client: SnapTradeClient, account: ProviderAccount, ticker: str
+) -> tuple[ProviderAccount, bool]:
+    """The account with the deposits of `ticker` added to it; then whether the service still
+    answers for the deposits. A failure leaves them unread (None), logged by its code."""
+    try:
+        deposits = await client.deposits(account.external_id, ticker)
+    except ProviderUnavailable as exc:
+        logger.warning("SnapTrade deposits not read (%s)", exc.code)
+        return account, False
+    except ProviderError as exc:
+        logger.warning("SnapTrade deposits not read (%s)", exc.code)
+    except Exception as exc:
+        logger.error("SnapTrade deposits read failed (%s)", type(exc).__name__)
+    else:
+        account = replace(account, deposits=deposits)
+    return account, True
 
 
 def _snaptrade_reader(client: SnapTradeClient, connection: Connection, ticker: str | None):
@@ -476,9 +540,11 @@ async def sync_one(db: AsyncSession, connection: Connection, *, today: date, now
             connection.id, provider, connection.institution_name, error=NOT_SET_UP[provider]
         )
     ticker = await read_employer_ticker(db)
-    return await _attempt(
+    connection_id = connection.id
+    entry = await _attempt(
         db, connection, _snaptrade_reader(snaptrade, connection, ticker), today=today, now=now
     )
+    return await _with_positions(db, connection_id, entry, today=today, now=now)
 
 
 async def _sync_plaid(
@@ -583,7 +649,8 @@ async def sync_snaptrade(
         connection = await db.get(Connection, connection_id, populate_existing=True)
         assert connection is not None
         read = _given(client, login, ticker)
-        entries.append(await _attempt(db, connection, read, today=today, now=now))
+        entry = await _attempt(db, connection, read, today=today, now=now)
+        entries.append(await _with_positions(db, connection_id, entry, today=today, now=now))
     listed_ids = {login.external_id for login in listed}
     for connection_id, external_id, row_status, name in known:
         if row_status != "removed" and external_id not in listed_ids:
@@ -637,6 +704,7 @@ async def _run(db: AsyncSession, *, trigger: str, actor: str | None) -> dict:
 
     try:
         await prune_dangling(db)
+        await release_orphans(db)
         await db.commit()
         if plaid is not None:
             entries += await _sync_plaid(db, plaid, today=today, now=at, skipped=skipped)
@@ -644,6 +712,7 @@ async def _run(db: AsyncSession, *, trigger: str, actor: str | None) -> dict:
             listed, error = await sync_snaptrade(db, snaptrade, today=today, now=at)
             entries += listed
         await _drop_old_readings(db, today)
+        await drop_old_changes(db, today)
         await db.commit()
         month = await record_month(db, today=today, actor=actor)
         spending = await record_spending(db, today=today, actor=actor)

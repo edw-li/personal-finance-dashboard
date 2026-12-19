@@ -22,9 +22,15 @@ from app.models import (
     BankTransactionFeed,
     Connection,
     ConnectionAccount,
+    PortfolioAccount,
+    PortfolioLink,
+    PortfolioLinkChange,
+    PortfolioLinkPosition,
+    PositionTransaction,
+    Security,
 )
 from app.services import clock
-from app.services.connections import factory, sync
+from app.services.connections import factory, position_store, sync
 from app.services.connections.keys import LAST_SYNC_KEY, READING_RETENTION_DAYS
 from app.services.connections.providers.plaid import PlaidClient
 from app.services.connections.providers.snaptrade import SnapTradeClient
@@ -46,7 +52,9 @@ from tests.connections_factories import (
     plaid_transaction,
     reading,
     snaptrade_account,
+    snaptrade_activities,
     snaptrade_balances,
+    snaptrade_deposit,
     snaptrade_holding,
     snaptrade_login,
     snaptrade_positions,
@@ -1616,3 +1624,290 @@ async def test_nothing_held_is_logged(db, fake, monkeypatch, caplog):
     await run_sync(db, trigger="scheduled")
     for value in ("ZQXT", "317.25", "41.97", "Zqx Treasury", "123.45", "6150"):
         assert value not in caplog.text
+
+
+# --- costs, deposits and the links a read keeps up to date (positions spec §6.2) ------------
+
+
+def activity_paths(fake: FakeProviders) -> list[str]:
+    return [path for path in fake.paths() if path.endswith("/activities")]
+
+
+async def deposits_of(db, row_id: int) -> list:
+    rows = await db.execute(
+        select(BalanceReading.deposits)
+        .where(BalanceReading.connection_account_id == row_id)
+        .order_by(BalanceReading.reading_date)
+    )
+    return list(rows.scalars().all())
+
+
+async def test_a_brokerage_reading_stores_each_holdings_cost_and_market_and_the_deposits(
+    db, fake, monkeypatch
+):
+    configure_snaptrade(monkeypatch)
+    await set_ticker(db)
+    fake.authorizations = [snaptrade_login("auth-1")]
+    fake.snaptrade_accounts = [snaptrade_account("st-1", "auth-1", 6150)]
+    fake.positions["st-1"] = {
+        "results": [
+            snaptrade_holding(
+                "ACMT", "12", "25.00", kind="etf", exchange="ARCX", cost_basis="20.5"
+            ),
+            snaptrade_holding("ACME", "300", "20.00", exchange="XNYS"),
+        ]
+    }
+    fake.activities["st-1"] = snaptrade_activities(
+        snaptrade_deposit("ACME", "42", "2026-12-09"),
+        snaptrade_deposit("ACMT", "5", "2026-12-01"),  # another symbol: not the employer's
+        snaptrade_deposit(
+            "ACME", "17", "2026-11-30", description="EMPLOYEE STOCK PURCHASE PLAN DEPOSIT"
+        ),
+    )
+    record = await run_sync(db, trigger="scheduled")
+    assert record["ok"] is True
+    created = (await db.execute(select(Connection))).scalar_one()
+    row = (await accounts_of(db, created.id))["st-1"]
+    stored = (await held_of(db, row.id))[0][0]
+    assert stored[0] | {"name": None} == {
+        "symbol": "ACMT",
+        "name": None,
+        "units": "12",
+        "price": "25.00",
+        "cost": "20.50000000",  # read at 8 places (positions spec §6.1)
+        "cash_equivalent": False,
+        "kind": "etf",
+        "exchange": "ARCX",
+    }
+    assert (stored[1]["cost"], stored[1]["exchange"]) == (None, "XNYS")
+    assert await deposits_of(db, row.id) == [
+        [
+            {"on": "2026-12-09", "units": "42", "award": True},
+            {"on": "2026-11-30", "units": "17", "award": False},
+        ]
+    ]
+    assert activity_paths(fake) == ["/accounts/st-1/activities"]
+
+
+@pytest.mark.parametrize(
+    ("ticker", "held"),
+    [
+        ("ACME", snaptrade_holding("ACME", "300", "20.00", cost_basis="15")),  # a cost reported
+        ("ACME", snaptrade_holding("ACMT", "300", "20.00")),  # not the employer's stock
+        ("ACME", snaptrade_holding("ACME", "0", "20.00")),  # none of it
+        (None, snaptrade_holding("ACME", "300", "20.00")),  # no ESPP ticker
+    ],
+)
+async def test_deposits_are_asked_only_for_the_employers_stock_held_with_no_cost(
+    db, fake, monkeypatch, ticker, held
+):
+    configure_snaptrade(monkeypatch)
+    if ticker is not None:
+        await set_ticker(db, ticker)
+    fake.authorizations = [snaptrade_login("auth-1")]
+    fake.snaptrade_accounts = [snaptrade_account("st-1", "auth-1", 6150)]
+    fake.positions["st-1"] = {"results": [held]}
+    await run_sync(db, trigger="scheduled")
+    assert activity_paths(fake) == []
+    created = (await db.execute(select(Connection))).scalar_one()
+    row = (await accounts_of(db, created.id))["st-1"]
+    assert await deposits_of(db, row.id) == [None]
+
+
+@pytest.mark.parametrize(
+    ("answer", "asked_again"),
+    [
+        (httpx.Response(500, json={"detail": "broken"}), False),
+        (httpx.Response(410, json={"detail": "gone", "code": "1076"}), True),
+        (httpx.Response(200, json={"rows": []}), True),
+    ],
+)
+async def test_deposits_that_cannot_be_read_cost_the_reading_nothing(
+    db, fake, monkeypatch, caplog, answer, asked_again
+):
+    caplog.set_level(logging.DEBUG)
+    configure_snaptrade(monkeypatch)
+    await set_ticker(db)
+    fake.authorizations = [snaptrade_login("auth-1")]
+    fake.snaptrade_accounts = [
+        snaptrade_account("st-1", "auth-1", 6150),
+        snaptrade_account("st-2", "auth-1", 80),
+    ]
+    fake.positions["st-1"] = snaptrade_positions(("ACME", "300", "20.00"))
+    fake.positions["st-2"] = snaptrade_positions(("ACME", "4", "20.00"))
+    fake.balances["st-1"] = snaptrade_balances(("USD", "12"))
+    fake.balances["st-2"] = snaptrade_balances(("USD", "3"))
+    fake.activities["st-1"] = answer
+    fake.activities["st-2"] = snaptrade_activities(snaptrade_deposit("ACME", "4", "2026-12-09"))
+    record = await run_sync(db, trigger="scheduled")
+    assert (record["ok"], record["error"]) == (True, None)
+    created = (await db.execute(select(Connection))).scalar_one()
+    rows = await accounts_of(db, created.id)
+    assert await counts_of(db, rows["st-1"].id) == [
+        (TODAY, D("6150.00"), "ACME", D("300"), D("20.00"))
+    ]
+    assert await held_of(db, rows["st-1"].id) == [
+        ([stored_holding("ACME", None, "300", "20.00")], D("12.00"))
+    ]
+    assert await deposits_of(db, rows["st-1"].id) == [None]
+    # An unavailable service is not asked for the next account's deposits; its positions and
+    # cash are still read.
+    assert activity_paths(fake) == (
+        ["/accounts/st-1/activities", "/accounts/st-2/activities"]
+        if asked_again
+        else ["/accounts/st-1/activities"]
+    )
+    assert position_paths(fake) == ["/accounts/st-1/positions/all", "/accounts/st-2/positions/all"]
+    assert balance_paths(fake) == ["/accounts/st-1/balances", "/accounts/st-2/balances"]
+    assert await held_of(db, rows["st-2"].id) == [
+        ([stored_holding("ACME", None, "4", "20.00")], D("3.00"))
+    ]
+    assert "deposits not read" in caplog.text and "6150" not in caplog.text
+
+
+async def linked_login(db, *, status: str = "active", **position) -> PortfolioLink:
+    """A known SnapTrade login whose account st-1 keeps Example Taxable up to date."""
+    known = await login(db, "auth-1", provider="snaptrade", institution="Example Brokerage")
+    row = await external(db, known, "st-1", kind="investment", name="Individual")
+    link = PortfolioLink(
+        connection_account_id=row.id,
+        account="Example Taxable",
+        status=status,
+        paused_reason="Paused for a test." if status == "paused" else None,
+    )
+    db.add(link)
+    await db.flush()
+    if position:
+        db.add(
+            PortfolioLinkPosition(
+                link_id=link.id, part="all", symbol="ACMT", cost_source="reported", **position
+            )
+        )
+    await db.commit()
+    return link
+
+
+def holding_acmt(fake: FakeProviders, units: str = "12") -> None:
+    fake.authorizations = [snaptrade_login("auth-1")]
+    fake.snaptrade_accounts = [snaptrade_account("st-1", "auth-1", 300)]
+    fake.positions["st-1"] = {
+        "results": [snaptrade_holding("ACMT", units, "25.00", exchange="XNAS", cost_basis="20")]
+    }
+
+
+async def sync_rows(db) -> list[tuple]:
+    rows = await db.execute(
+        select(PortfolioAccount.label, Security.ticker, PositionTransaction.shares)
+        .join(PortfolioAccount, PortfolioAccount.id == PositionTransaction.portfolio_account_id)
+        .join(Security, Security.id == PositionTransaction.security_id)
+        .where(PositionTransaction.source == "sync")
+        .order_by(PositionTransaction.id)
+    )
+    return list(rows.tuples().all())
+
+
+async def test_a_read_applies_the_links_of_its_login_and_lapses_a_figure_there(
+    db, fake, monkeypatch
+):
+    configure_snaptrade(monkeypatch)
+    link = await linked_login(db, own_shares=D("10"), own_shares_on=date(2026, 12, 5))
+    holding_acmt(fake)
+    record = await run_sync(db, trigger="scheduled")
+    assert record["ok"] is True
+    # The figure set last month lapsed at this read: the row follows the brokerage.
+    assert await sync_rows(db) == [("Example Taxable", "ACMT", D("12"))]
+    stored = await fresh(db, PortfolioLink, link.id)
+    assert (stored.applied_reading, stored.problem) == (TODAY, None)
+    kinds = (await db.execute(select(PortfolioLinkChange.kind))).scalars().all()
+    assert "lapsed" in kinds
+
+
+async def test_sync_one_applies_the_links_of_the_login_it_read(db, fake, monkeypatch):
+    configure_snaptrade(monkeypatch)
+    link = await linked_login(db)
+    holding_acmt(fake)
+    known = (await db.execute(select(Connection))).scalar_one()
+    entry = await sync_one(db, known, today=TODAY, now=clock.product_now())
+    assert entry["ok"] is True
+    assert await sync_rows(db) == [("Example Taxable", "ACMT", D("12"))]
+    assert (await fresh(db, PortfolioLink, link.id)).applied_reading == TODAY
+
+
+async def test_a_paused_link_is_not_applied_by_a_read(db, fake, monkeypatch):
+    configure_snaptrade(monkeypatch)
+    link = await linked_login(db, status="paused")
+    holding_acmt(fake)
+    await run_sync(db, trigger="scheduled")
+    assert await sync_rows(db) == []
+    assert (await fresh(db, PortfolioLink, link.id)).applied_at is None
+
+
+async def test_a_link_that_cannot_be_applied_leaves_the_read_and_the_run_ok(
+    db, fake, monkeypatch, caplog
+):
+    caplog.set_level(logging.DEBUG)
+    configure_snaptrade(monkeypatch)
+    link = await linked_login(db)
+    holding_acmt(fake)
+
+    async def fails(*args, **kwargs):
+        raise RuntimeError("ACMT 12 shares, test-consumer-key")
+
+    monkeypatch.setattr(position_store, "apply_link", fails)
+    record = await run_sync(db, trigger="scheduled")
+    assert (record["ok"], record["error"]) == (True, None)
+    assert set(record) == RUN_KEYS and set(record["connections"][0]) == ENTRY_KEYS
+    known = (await db.execute(select(Connection))).scalar_one()
+    known = await fresh(db, Connection, known.id)
+    assert (known.status, known.status_detail) == ("active", None)
+    row = (await accounts_of(db, known.id))["st-1"]
+    assert await readings_of(db, row.id) == [(TODAY, D("300.00"))]
+    assert (await fresh(db, PortfolioLink, link.id)).problem == position_store.PROBLEM
+    assert "RuntimeError" in caplog.text
+    assert "ACMT" not in caplog.text and "test-consumer-key" not in caplog.text
+
+
+async def test_a_run_releases_sync_rows_no_link_names_and_drops_old_change_lines(
+    db, fake, monkeypatch
+):
+    configure_snaptrade(monkeypatch)
+    link = await linked_login(db)
+    holding_acmt(fake)
+    stray = Security(ticker="ACMY", name="ACMY", holding_type="etf")
+    gone = PortfolioAccount(label="Example Unlinked")
+    db.add_all([stray, gone])
+    await db.flush()
+    db.add(
+        PositionTransaction(
+            security_id=stray.id,
+            portfolio_account=gone,
+            type="buy",
+            shares=D("1"),
+            price=D("10"),
+            sort_index=10,
+            source="sync",
+        )
+    )
+    at = clock.product_now() - timedelta(days=position_store.CHANGE_RETENTION_DAYS + 30)
+    db.add(
+        PortfolioLinkChange(
+            link_id=link.id, at=at, account="Example Taxable", kind="set", text="Old."
+        )
+    )
+    await db.commit()
+
+    await run_sync(db, trigger="scheduled")
+    sources = (
+        (
+            await db.execute(
+                select(PositionTransaction.source)
+                .where(PositionTransaction.security_id == stray.id)
+                .execution_options(populate_existing=True)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    assert sources == ["ui"]
+    texts = (await db.execute(select(PortfolioLinkChange.text))).scalars().all()
+    assert "Old." not in texts
