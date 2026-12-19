@@ -13,6 +13,8 @@ dividend ingest and a restore each ask one question of the links here:
   removed login or a restore never leaves a row nobody can edit.
 - pause_links: every active link stops writing until its preview is confirmed again (after a
   restore, RESTORED says why).
+- forget_rows_from_before: after a restore to a ledger from before a link wrote anything, the
+  link forgets the typed rows it took over, which that ledger holds again.
 
 Links name Portfolio accounts by label and securities by ticker (models/positions.py), so the
 names are resolved here, when used. Nothing here commits: every caller owns its transaction.
@@ -101,6 +103,33 @@ async def release_orphans(db: AsyncSession) -> int:
         .execution_options(synchronize_session=False)
     )
     return result.rowcount
+
+
+async def forget_rows_from_before(db: AsyncSession) -> int:
+    """After a restore: each link whose Portfolio accounts hold no sync row forgets its rows
+    from before (`portfolio_links.before`). The restored ledger is then from before the link
+    wrote anything, so it already holds those typed rows; kept, a re-review would add them to
+    `before` a second time and an unlink with restore would put them back twice. A link whose
+    accounts do hold sync rows keeps them. Answers how many links forgot theirs."""
+    links = list(
+        (await db.execute(select(PortfolioLink).where(PortfolioLink.before.is_not(None)))).scalars()
+    )
+    forgot = 0
+    for link in links:
+        if not link.before:
+            continue
+        labels = [label for label in (link.account, link.rest_account) if label is not None]
+        synced = await db.scalar(
+            select(PositionTransaction.id)
+            .join(PortfolioAccount, PortfolioAccount.id == PositionTransaction.portfolio_account_id)
+            .where(PositionTransaction.source == "sync", PortfolioAccount.label.in_(labels))
+            .limit(1)
+        )
+        if synced is None:
+            link.before = None
+            forgot += 1
+    await db.flush()
+    return forgot
 
 
 async def pause_links(db: AsyncSession, reason: str) -> int:

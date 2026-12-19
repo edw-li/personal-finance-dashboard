@@ -46,7 +46,12 @@ from app.services.connections.books import (
     spending_reference_names,
 )
 from app.services.connections.keys import LAST_SYNC_KEY, SYNC_RUNS_KEY
-from app.services.connections.position_guards import RESTORED, pause_links, release_orphans
+from app.services.connections.position_guards import (
+    RESTORED,
+    forget_rows_from_before,
+    pause_links,
+    release_orphans,
+)
 from app.services.price_service import LAST_REFRESH_KEY, REFRESH_RUNS_KEY
 from app.services.snapshot import (
     EXPORTED_TABLES,
@@ -572,8 +577,10 @@ async def apply_restore(
     # The portfolio links (2026-12-18 portfolio positions spec §6.6) name accounts by label and
     # outlive the truncate too, but the restored ledger is not what they last wrote: each one
     # waits for its preview to be confirmed again, and a sync row no link names becomes a typed
-    # row the reader can edit.
+    # row the reader can edit. A link whose accounts hold no sync row in the restored ledger is
+    # older than it: that ledger holds the typed rows it took over again, so it forgets its copy.
     await pause_links(db, RESTORED)
+    await forget_rows_from_before(db)
     await release_orphans(db)
     # (6) This server's rows come back.
     if preserved_rows:

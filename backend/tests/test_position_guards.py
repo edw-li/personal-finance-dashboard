@@ -15,6 +15,7 @@ from app.models import (
 )
 from app.services.connections.position_guards import (
     RESTORED,
+    forget_rows_from_before,
     linked_labels,
     pause_links,
     release_orphans,
@@ -130,6 +131,48 @@ async def test_pause_links_pauses_every_active_link_with_one_line_each(db):
     assert RESTORED == (
         "The books were restored from a snapshot. Review this link to start it again."
     )
+
+
+BEFORE = [
+    {
+        "ticker": "ACMT",
+        "account": "Example Taxable",
+        "type": "buy",
+        "txn_date": None,
+        "shares": "4.000000",
+        "price": "10.0000",
+        "fees": None,
+        "split_factor": None,
+        "notes": None,
+        "source": "ui",
+    }
+]
+
+
+async def test_a_link_whose_accounts_hold_no_sync_row_forgets_its_rows_from_before(db):
+    sec = await _securities(db, "ACMT")
+    # A ledger from before the link: the typed row it took over is back, no sync row.
+    gone = await _link(db, "a", "Example Taxable", before=BEFORE)
+    db.add(_row(sec["ACMT"], "Example Taxable", "ui", shares="4"))
+    # Its awards twin: sync rows in its second account only still count.
+    kept = await _link(
+        db, "b", "Example ESPP", rest_account="Example Awards", before=[{**BEFORE[0]}]
+    )
+    db.add(_row(sec["ACMT"], "Example Awards", "sync"))
+    # Nothing to forget.
+    empty = await _link(db, "c", "Example IRA")
+    await db.commit()
+
+    assert await forget_rows_from_before(db) == 1
+    await db.commit()
+    links = {
+        link.id: link.before
+        for link in (
+            await db.execute(select(PortfolioLink).execution_options(populate_existing=True))
+        ).scalars()
+    }
+    assert links == {gone.id: None, kept.id: BEFORE, empty.id: None}
+    assert await forget_rows_from_before(db) == 0
 
 
 async def test_stand_in_pairs_name_the_stand_ins_security_and_portfolio_account(db):

@@ -602,6 +602,96 @@ async def test_a_restore_pauses_every_link_and_releases_the_rows_no_link_names(d
     assert [tuple(row) for row in rows] == [("Example Gone", "ui"), ("Example Taxable", "sync")]
 
 
+ROW_FROM_BEFORE = {
+    "ticker": "ACMT",
+    "account": "Example Taxable",
+    "type": "buy",
+    "txn_date": None,
+    "shares": "10.000000",
+    "price": "20.0000",
+    "fees": None,
+    "split_factor": None,
+    "notes": None,
+    "source": "ui",
+}
+
+
+async def _book_before_a_link(db) -> tuple[int, bytes, bytes]:
+    """A typed row in "Example Taxable", exported; then a link that took it over (kept in its
+    `before`) and wrote its own row, exported again. Returns the link's id and both exports."""
+    login = Connection(
+        provider="snaptrade",
+        environment="production",
+        external_id="login-1",
+        institution_name="Example Brokerage",
+    )
+    db.add(login)
+    await db.flush()
+    taxable = await _external(db, login, "tax", kind="investment")
+    security = Security(ticker="ACMT", name="Acme Total Market", holding_type="etf")
+    account = PortfolioAccount(label="Example Taxable")
+    db.add_all([security, account])
+    await db.flush()
+    typed = PositionTransaction(
+        security_id=security.id,
+        portfolio_account=account,
+        type="buy",
+        shares=Decimal("10"),
+        price=Decimal("20"),
+        sort_index=10,
+        source="ui",
+    )
+    db.add(typed)
+    security_id, account_id = security.id, account.id
+    await db.commit()
+    before_link = (await build_snapshot_zip(db)).payload
+
+    await db.delete(typed)
+    link = PortfolioLink(
+        connection_account_id=taxable.id, account="Example Taxable", before=[ROW_FROM_BEFORE]
+    )
+    db.add_all(
+        [
+            link,
+            PositionTransaction(
+                security_id=security_id,
+                portfolio_account_id=account_id,
+                type="buy",
+                shares=Decimal("12"),
+                price=Decimal("20.5"),
+                sort_index=20,
+                source="sync",
+            ),
+        ]
+    )
+    await db.commit()
+    after_link = (await build_snapshot_zip(db)).payload
+    return link.id, before_link, after_link
+
+
+async def _before_of(db, link_id: int):
+    return (await db.get(PortfolioLink, link_id, populate_existing=True)).before
+
+
+async def test_a_restore_to_a_ledger_from_before_a_link_forgets_its_rows_from_before(
+    db, seeded_user
+):
+    user_id = seeded_user.id
+    link_id, before_link, _ = await _book_before_a_link(db)
+    await _restore(db, before_link, user_id)
+    # The restored ledger holds the typed row again; the link no longer keeps a copy of it.
+    assert await _before_of(db, link_id) is None
+    rows = (await db.execute(select(PositionTransaction.source))).scalars().all()
+    assert rows == ["ui"]
+
+
+async def test_a_restore_to_a_ledger_the_link_wrote_keeps_its_rows_from_before(db, seeded_user):
+    user_id = seeded_user.id
+    link_id, _, after_link = await _book_before_a_link(db)
+    await _restore(db, after_link, user_id)
+    assert await _before_of(db, link_id) == [ROW_FROM_BEFORE]
+
+
 async def test_a_failed_restore_pauses_no_link(db, seeded_user, monkeypatch):
     user_id = seeded_user.id
     active_id, _, payload = await _linked_book(db, seeded_user)

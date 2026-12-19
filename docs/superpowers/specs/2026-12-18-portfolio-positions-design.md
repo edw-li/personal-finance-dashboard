@@ -400,7 +400,11 @@ leaves rows behind under labels its link stopped naming.
   brokerage's symbol) gets no automatic dividend rows: the fund it stands in for pays none into the plan.
 - **Restore** (`lifecycle/restore.py`): after the inserts, every link is paused ("The books were restored
   from a snapshot. Review this link to start it again.") and `release_orphans` runs. A paused link writes
-  nothing until its preview is confirmed again.
+  nothing until its preview is confirmed again. A link whose Portfolio accounts hold no `source = 'sync'`
+  row in the restored ledger is older than that ledger, which holds the typed rows it took over again: its
+  `before` is cleared (`position_guards.forget_rows_from_before`), so a re-review does not keep them twice
+  and an unlink with restore does not put them back twice. A link whose accounts do hold sync rows keeps
+  its `before`.
 - **Removing a login** (`DELETE /connections/{id}`): its links are removed first, rows kept as typed rows.
 - **Attention** (`attention.py`): one sentence per paused link, per link with a `problem`, and per link with
   holdings that need a choice.
