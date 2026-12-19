@@ -163,9 +163,8 @@ async def test_one_sync_row_per_security_and_account(db):
         i for i in PositionTransaction.__table__.indexes if i.name == "ux_position_txn_sync"
     )
     assert [c.name for c in index.columns] == ["portfolio_account_id", "security_id"]
-    assert index.unique and str(index.dialect_options["postgresql"]["where"]) == (
-        "source = 'sync'"
-    )
+    where = str(index.dialect_options["postgresql"]["where"])
+    assert index.unique and where == "source = 'sync'"
 
 
 async def test_one_close_per_day(db):
